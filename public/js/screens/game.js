@@ -124,6 +124,7 @@ import { CombatHud } from '../ui/combatHud.js';
 import { LeaderRank, loadLeaderRankHidden, saveLeaderRankHidden, useLeaderRankSpot } from '../ui/leaderRank.js';
 import { CombatMetricsPanel } from '../ui/combatMetrics.js';
 import { SettingsModal, settingsStore, useSettings } from '../ui/settings.js';
+import { ownerSkin } from '../ui/skins.js';
 import { ExitModal, AwayOverlay, awayStore } from '../ui/matchChrome.js';
 import { RoundPopup, PhasePopup, phasePopupOf, roundsToBoss, preloadPopupArt } from '../ui/matchPopups.js';
 import { usePrefabPack } from '../ui/prefab/view.js';
@@ -132,7 +133,7 @@ import { RegRoundResult, RegHelpBattle, RegYourTurn, packBanners } from '../ui/p
 import { openGuide } from '../ui/guide.js';
 import { actions, onRefreshBusy } from '../ui/gameActions.js';
 import { isHealingRange, rangeStyle } from '../ui/rangeStyle.js';
-import { FacingWheel, holdPiece, setPieceDir, syncPieceDirs, showRange, useTileScreen, ECHO_BAN_STYLE } from '../ui/facingWheel.js';
+import { RangeStripes, FacingWheel, holdPiece, setPieceDir, syncPieceDirs, showRange, useTileScreen, ECHO_BAN_STYLE } from '../ui/facingWheel.js';
 import { Underframe, underframeRect, TempRowNotice } from '../ui/underframe.js';
 import { StandInTags } from './game/standInTags.js';
 import { needsFacing, facingIntent, previewGrid, previewRecord, pieceDir, underframeActions, retreatSlot, itemDestroyable, rangeTiles } from '../ui/facing.js';
@@ -164,7 +165,7 @@ import '../ui/pluginFrame.js';
 import { isClientCombat, observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, sidesOf, resumedWatch, followedScout } from '../battle/observe.js';
 import { screenStrip, playerBonds, playerLayer, detailBondOwner, toggleBond, popupView } from '../ui/watchBonds.js';
 import { data, getMode, useData } from '../data.js';
-import { audio, resultSpeaker, resultVoiceSlot } from '../audio.js';
+import { audio, resultSpeaker, resultSpeakerOf, resultVoiceSlot } from '../audio.js';
 import { useDocClass, FullscreenButton, reducedMotion } from '../ui/device.js';
 import { TurnPopup, preloadTurnPopupArt, turnPopupArtReady, TURN_CUE_WAIT_MS, TURN_CUE_PLATE_WAIT_MS } from '../ui/turnPopup.js';
 import { spTurnCueKey } from '../ui/gameLogic/phases.js';
@@ -413,6 +414,56 @@ function MatchScreen() {
     return data.subscribe((name) => { if (name === 'local') read(); });
   }, []);
   const shopWebglCapable = shopCapability(shopWebglGroups, playerSettings.uiTheme).ok;
+  // A seat that can own a shop at all: a spectator has no m.private and an eliminated seat has no shop to draw.
+  // The preload is gated on this (a spectator / an eliminated seat must not install the theme's faces), not on the
+  // current turn: the runtime is cached, so a ready shop survives combat instead of flipping back to the DOM bar.
+  const seatHasShop = !!priv && alive;
+  // which shop renders here: the gate is fail-closed (official theme/pack capability, preloaded runtime);
+  // stand-ins and DIY are resolved by the card model, a spectator has no shop to draw.
+  const webglShopOn = shopWebglGate({
+    themeId: playerSettings.uiTheme,
+    groups: shopWebglGroups,
+    runtime: webglShop.status,
+  });
+  // The WebGL runtime (and the theme's @font-face sheet it installs) is preloaded only for a seat that can own a
+  // shop, and the sheet is dropped when that seat loses it: a later mount installs it again (ui/shop/host.js
+  // createShopHost), so nothing here has to know whether a canvas is currently mounted. The phase gate belongs to
+  // showShop (the mount), not here: gating the load on it would show the DOM bar at the first prep of the match.
+  useEffect(() => {
+    // A seat without a shop must not install the theme's faces: preloadShopRuntime installs them before any host
+    // exists, and a host that never mounts has no dispose to remove them. Leaving the seat or the match ends here.
+    // No WebGL2 is the same dead end, reached before the runtime (and its font faces) load: the mount would
+    // throw "WebGL2 is not available" and the sheet would have nothing to remove it.
+    const plan = prepareShopRuntimePreload({ capable: shopWebglCapable, seatHasShop });
+    if (plan.action !== 'load') {
+      if (plan.action === 'skip') {
+        setWebglShop((prev) => (prev.status === 'idle' ? prev : { status: 'idle', runtime: null }));
+      } else {
+        setWebglShop({ status: 'failed', runtime: null });
+      }
+      return undefined;
+    }
+    let dead = false;
+    setWebglShop((prev) => (prev.status === 'loading' || prev.status === 'ready' ? prev : { status: 'loading', runtime: null }));
+    preloadShopRuntime()
+      .then((runtime) => {
+        if (dead) {
+          uninstallThemeFontFaces();
+          return;
+        }
+        setWebglShop((prev) => (prev.status === 'ready' && prev.runtime === runtime ? prev : { status: 'ready', runtime }));
+      })
+      .catch((err) => {
+        if (dead) return;
+        failShopCanvasFonts();
+        setWebglShop({ status: 'failed', runtime: null });
+        console.warn('[shop-webgl] preload failed; keeping the DOM shop bar', err);
+      });
+    return () => {
+      dead = true;
+      uninstallThemeFontFaces();
+    };
+  }, [shopWebglCapable, seatHasShop, playerSettings.uiTheme]);
   const cc = isClientCombat(pub);
   const battleState = useStore((s) => s.match.battle, shallowEqual); // local battle runner (client-side combat)
 
@@ -460,6 +511,7 @@ function MatchScreen() {
   const pluginOffers = pluginOffersOf(pub?.offers);
   const hasOffers = pluginOffers.length > 0;
   const editable = !offerBlocksPrep(pluginOffers) && phase === PHASE.PREP && !!priv && alive && !priv.ready && !watchingOther && !hasPersonalChoice;
+  const roomSeats = useStore((s) => s.room?.seats ?? null);
   const showShop = !!priv && alive && (phase === PHASE.PREP || phase === PHASE.SP_DRAFT || phase === PHASE.ROUND_START) && !watchingOther;
   const layersDisabled = phase === PHASE.UNITE || isBossPhase(phase);
   const sp = phase === PHASE.SP_DRAFT ? normalizeSp(pub?.sp, players) : null;

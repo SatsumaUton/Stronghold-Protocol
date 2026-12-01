@@ -52,7 +52,7 @@ import { ResumeMatchButton } from '../ui/resumeMatch.js';
 import { findAccountRoom, resumeRoomUrl } from '../ui/accountRoom.js';
 import { parseSavedRunDetail, savedRunWarnText } from '../ui/diveWords.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
-import { DIFFICULTIES, DIFFICULTY_NAMES, DIFFICULTY_COLORS, ROOM_CODE_LEN, MAX_SEATS, MAX_SPECTATORS, modeIdFor, ERR } from '../../../shared/constants.js';
+import { DIFFICULTIES, DIFFICULTY_NAMES, DIFFICULTY_COLORS, ROOM_CODE_LEN, MAX_SEATS, MAX_SPECTATORS, spectatorSeatLimit, modeIdFor, ERR } from '../../../shared/constants.js';
 import { PLAYER_CAPACITIES } from '../../../shared/playerCapacity.js';
 import { html, confirmDialog, choiceDialog, Button, Icon, MicroLabel, Modal, PingPill, Spinner, DifficultyIcon, TextField } from '../ui/components.js';
 import { Sprite, Img } from '../ui/gameComponents.js';
@@ -73,6 +73,7 @@ import { Emblem } from './title.js';
 import { AllianceBackdrop, useLobbyArt } from '../ui/allianceScene.js';
 import { RegulationBackdrop, REGULATION, REGULATION_ART } from '../ui/regulationBackdrop.js';
 import { SettingsButton, useSettings } from '../ui/settings.js';
+import { LobbyPluginTag } from '../ui/pluginTag.js';
 import { ThemeEntry } from './themeScreen.js';
 import { RegModeGlyph, RegCrosshair, ModeChoiceIcon, RegHolo, RegSimSwitch, RegSlab, OUTER } from '../ui/regulationLobby.js';
 import { PwaInstallButton, detectFeatures, useMediaQuery, SHORT_SCREEN_QUERY } from '../ui/device.js';
@@ -90,8 +91,8 @@ import { RoomListDialog, markListPrompt } from '../ui/roomList.js';
 import { SearchPanel } from '../ui/matchFlow.js';
 import { currentNode } from '../ui/stickyNode.js';
 import { VersionSwitch } from '../ui/versionPicker.js';
-import { contentSet, retryContentSet } from '../content.js';
-import { DEFAULT_VERSION, ECHO_VERSIONS, lobbyVersion, offeredDifficulties, fallbackDifficulty, ladderModes, ladderPick, seasonOf, soloTimedOf, soloTimeMsgid, versionLabel } from '../versions.js';
+import { activeLobbyPlugins, contentSet, lobbyPreview, retryContentSet } from '../content.js';
+import { DEFAULT_VERSION, ECHO_VERSIONS, lobbyVersion, offeredDifficulties, fallbackDifficulty, ladderModes, ladderPick, seasonOf, soloTimedOf, soloTimeMsgid, versionContentStatus, versionLabel } from '../versions.js';
 
 /** Official mode texts (activity_table act2autochess.modeDataDict), fallback when config.json is absent. */
 export const MODE_TEXT = {
@@ -1516,7 +1517,9 @@ export function EchoSelect({ onClose, onStart, onPublic = null, onQuick = null, 
  */
 export function AllianceSelect({ onClose, onCreate, difficulty = 'FUNNY', code, onCode, codeOk, online, busy, onJoin, onSpectate, recent, marks, focusKey,
   testMode = false, asTest = false, onTest = () => {}, short = false, createLocked = false,
-  capacity = 4, onCapacity = null, onBrowse = null, onQuickMatch = null }) {
+  capacity = 4, onCapacity = null, onBrowse = null, onQuickMatch = null, maxSpectators = null }) {
+  // welcome.maxSpectators from the lobby (null: an old server, the default MAX_SPECTATORS)
+  const spectatorCap = spectatorSeatLimit(maxSpectators);
   const diffName = DIFFICULTY_NAMES[difficulty] ? t(DIFFICULTY_NAMES[difficulty]) : '';
   return html`<${Modal} open=${true} onClose=${onClose} class="ally" veilClass="proto-veil">
     <div class="ally__body">
@@ -1624,6 +1627,11 @@ export function LobbyScreen() {
   // the entry that opened it — 'fast' 极速模拟, 'solo' 独立模拟)
   const [allyOpen, setAllyOpen] = useState(false);
   const [soloOpen, setSoloOpen] = useState(false);
+  const [regOpen, setRegOpen] = useState(/** @type {null | 'fast' | 'solo'} */ (null));
+  // 规程's 个人模拟 | 联合模拟 switch (RegulationEntries), remembered in this browser
+  const [sim, setSim] = useState(() => (loadPref(SIM_KIND_PREF, 'coop') === 'solo' ? 'solo' : 'coop'));
+  // 设置「经典界面」: the remake's earlier 规程 screens (§37.398)
+  const classicUi = useSettings().classicUi === true;
   // 多人匹配：整屏（参考版同款「同盟集结」）。大厅入口和同盟模拟里的胶囊都开这一屏。
   const [matchOpen, setMatchOpen] = useState(false);
   // 多人匹配的范围（人数 / 规则）：上次的选择记在本地，默认标准 4 人 + 标准规则
@@ -1734,6 +1742,8 @@ export function LobbyScreen() {
   const [echoBrowseOpen, setEchoBrowseOpen] = useState(false);
   /** 「公开深潜」列表里点「开一间公开的」时用的难度（跟当前选的深潜难度一致） */
   const [echoPick, setEchoPick] = useState(null);
+  const openReg = (k) => { if (k === 'ally') setAllyOpen(true); else setRegOpen(k); };
+  const pickSim = (v) => { setSim(v); savePref(SIM_KIND_PREF, v); };
   const openMode = (m) => {
     if (m === 'deepecho') {
       // 「深渊回响」（2026-11-07 起对所有人开放）：直接进专属大厅（难度 / 排行榜 / 开始）。

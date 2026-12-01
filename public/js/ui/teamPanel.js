@@ -484,8 +484,11 @@ function BondsFlyout({ players, myId, open, onBond = null, flyOps = null, seatBo
  *     它的干员列只显示屏上的战场）
  *   online: 连接是否在线 —— false → true 的边沿会收起浮窗（服务端此时已丢弃订阅）
  */
-export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = false, observe = null, self: selfLive = null, cap = 10, uniteLocal = null, spMarks = null, onRosterOpen = null, badges = null }) {
+export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = false, observe = null, self: selfLive = null, cap = 10, uniteLocal = null, spMarks = null, flyOps = null, seatBonds = null, onBond = null, onOp = null, layersDisabled = false, onFlyToggle = null, online = null, onRosterOpen = null, badges = null }) {
   const [openPid, setOpenPid] = useState(null);
+  const [bondsOpen, setBondsOpen] = useState(false);
+  const [rowH, setRowH] = useState({});
+  const aside = useRef(null);
   const [rosterOpen, setRosterOpen] = useState(true);
   // 花名册开合状态交给 game.js：折起时表情改走弹幕（ui/danmaku.js），行内气泡让位
   useEffect(() => { onRosterOpen?.(rosterOpen); }, [rosterOpen]);

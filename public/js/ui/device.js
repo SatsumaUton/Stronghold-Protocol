@@ -27,7 +27,7 @@
 import { useEffect, useState } from '../../vendor/hooks.module.v2.js';
 import { pwaInstall } from '../pwa.js';
 import { apkUrl, shouldOfferApp } from './androidApp.js';
-import { html, Icon, Button } from './components.js';
+import { alertDialog, html, Icon, Button } from './components.js';
 import { t } from '../../../shared/i18n.js';
 
 /** A touch held this long without moving opens the detail (contextmenu) on DOM controls. */

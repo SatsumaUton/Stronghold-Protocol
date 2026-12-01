@@ -56,7 +56,7 @@
 // Texts go through t() (docs/I18N.md).
 
 import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
-import { DIFFICULTY_NAMES, DIFFICULTY_COLORS, MAX_SEATS, MAX_SPECTATORS } from '../../../shared/constants.js';
+import { DIFFICULTY_NAMES, DIFFICULTY_COLORS, MAX_SEATS, spectatorSeatLimit, MAX_SPECTATORS } from '../../../shared/constants.js';
 import {
   html, Button, Icon, MicroLabel, PingPill, AvatarFrame, DifficultyIcon, Tooltip, Spinner, confirmDialog, anyDialogOpen, doctorNo, Modal,
   TextField,
@@ -74,7 +74,7 @@ import { LoadoutButton } from './loadout.js';
 import { PluginTag, VersionTag, isModdedRoom } from '../ui/pluginTag.js';
 import { VersionVote, versionVoteOf } from '../ui/versionVote.js';
 import { VersionPicker } from '../ui/versionPicker.js';
-import { DEFAULT_VERSION, ECHO_VERSIONS, ladderModes, lobbyVersion, needsContent, offeredDifficulties, roomVersion, seasonOf, serverDefaultVersion, soloTimedOf, soloTimeMsgid, versionLabel } from '../versions.js';
+import { DEFAULT_VERSION, REGULATION_SEASON, ECHO_VERSIONS, ladderModes, lobbyVersion, needsContent, offeredDifficulties, roomVersion, seasonOf, serverDefaultVersion, soloTimedOf, soloTimeMsgid, versionLabel } from '../versions.js';
 import { hasScriptConsent, rememberScriptConsent, pageVersion } from '../content.js';
 import { net } from '../net.js';
 import { store, useStore, shallowEqual, emptyMatch, isSpectating, savePref } from '../store.js';
@@ -285,7 +285,8 @@ function CardThumb({ src, name }) {
     *  in the picker's tiles (room.css `.cardpick__name.is-long`): such a word is about as wide as the tile. */
    const longWord = (name) => String(name || '').split(/\s+/).some((w) => w.length >= 12 && /^[\x21-\x7e]+$/.test(w));
 
-function CardPicker({ current, list, m, localSkins = {}, onPick, onClose, echo = false }) {
+function CardPicker({ current, list, others = [], byChar = null, pending = false, rosterState = 'ready',
+  roomVersion: version = DEFAULT_VERSION, m, localSkins = {}, onPick, onClose, echo = false }) {
   const [q, setQ] = useState('');
   const [star, setStar] = useState(0);
   const groups = useMemo(() => cardGroups(list, others, version), [list, others, version]);
@@ -1153,6 +1154,8 @@ export function RoomScreen() {
   const me = useStore((s) => s.me, shallowEqual);
   // 规程's official 请选择模拟难度 for the difficulty pill, unless 设置「经典界面」 keeps the earlier one (§37.397)
   const classicUi = useSettings().classicUi === true;
+  // a 规程 room outside 设置「经典界面」 wears the official look (§37.397 / §37.402)
+  const officialProto = seasonOf(roomVersion(room)) === REGULATION_SEASON && !classicUi;
   const conn = useStore((s) => s.connection, shallowEqual);
   const [busy, setBusy] = useState(null);
   // 建房后进房问一次「要不要公开到同盟列表」（大厅 create 时用 sessionStorage 留了标记）。

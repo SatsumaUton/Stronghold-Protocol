@@ -106,6 +106,7 @@ import { LANE_BACK, LANE_EXIT, LANE_SPEED, heatwaveLanes } from './lanes.js';
 import { boardToUnity } from './math.js';
 import { fxSpec } from '../fx/kinds.js';
 import { unitPoint } from './mounts.js';
+import { coverStealth, uncoverStealth } from './stealthcover.js';
 import { ANIM, UF } from '../../../../shared/constants.js';
 
 /** A world-placed effect's root keeps no rotation of its own (the flights of wiring.js `_fly`). */
@@ -119,6 +120,16 @@ const LANE_SCALE = 0.5;
  * RIGHT 0、UP +90°、LEFT 180°、DOWN −90°（Unity 战斗帧 +y 是行增大方向）。
  */
 const LANE_YAW = Object.freeze({ RIGHT: 0, UP: Math.PI / 2, LEFT: Math.PI, DOWN: -Math.PI / 2 });
+
+/**
+ * The binding a kit fx plays. `cases` (菲亚梅塔 S2's two 'aoe' moments) merge over the entry; the case whose `tag`
+ * equals `extra.skill` plays, and none leaves the fx procedural. A binding without `cases` is itself.
+ */
+function pickBind(raw, extra) {
+  if (!raw) return null;
+  if (!Array.isArray(raw.cases)) return raw;
+  return bindList(raw).find((b) => !b.tag || extra.skill === b.tag) || null;
+}
 
 /** Battle seconds a held (non-oneshot) row of a skill's single cast lasts (FxWiring's CAST_LOOP_S for attacks). */
 export const SKILL_CAST_S = 0.6;

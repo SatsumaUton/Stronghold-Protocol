@@ -37,13 +37,14 @@
 import { progressLabel } from '../itemProgress.js';
 import { garrisonText, itemText } from './showTags.js';
 import { BondTimers } from './bondTimers.js';
+import { bondDisplay } from './bondStrip.js';
 // 盟约投影的说明要按「策略替换后的效果」解析（维护者 2026-11-21）：与盟约条 / 战斗同一条效果
 import { bondEffectRecord } from './bondEffect.js';
 import { useEffect, useMemo } from '../../vendor/hooks.module.v2.js';
 import { Button, Icon, MicroLabel, TierChip, confirmDialog, html, useTicker } from './components.js';
 import { BondGlyph, GIcon, Img, OperatorImage, RichText, TokenAvatar, UnitThumb, diyToken } from './gameComponents.js';
 import { confirmDestroy } from './destroyConfirm.js';
-import { attackInterval, bondTier, briefingBondTip, chessLoadout, diyRecordFor, fmtNum, grantedBonds, morphPairings, nextThreshold, ownDiyPick, ownDiyRecord, ownStandIn, pickGetter, pieceBondIds, rangeGridBox, standInForText, standInLabel, standInLoadout, standInOf, standInTip, tileKey, unitCultivation, unitPick } from './gameLogic.js';
+import { attackInterval, bondCountCap, bondTier, bondPhased, briefingBondTip, chessLoadout, diyRecordFor, fmtNum, grantedBonds, morphPairings, nextThreshold, ownDiyPick, ownDiyRecord, ownStandIn, pickGetter, pieceBondIds, rangeGridBox, standInForText, standInLabel, standInLoadout, standInOf, standInTip, tileKey, unitCultivation, unitPick } from './gameLogic.js';
 import { enemyIconUrl, factionIconUrl, itemIconUrl, moduleTypeIconUrl, profIconUrl, skillIconUrl, skillRecordIconUrl, subProfIconUrl, tokenAvatarUrl, uiUrl } from './assetUrls.js';
 import { abilityRows } from './abilityLines.js';
 import { data } from '../data.js';
@@ -333,7 +334,7 @@ export function BondChips({ bondIds, bonds = [], onBond = null, off = null, gran
       // 在场 n/cap: the popup's denominator (gameLogic bondCountCap: the first threshold, §37.342); is-max still marks the
       // top member threshold
       const next = nextThreshold(count, th);
-      const cap = next ?? th[th.length - 1] ?? null;
+      const cap = bondCountCap(th);
       const isProj = projId != null && id === projId;
       const isoTag = isProj ? t('（盟约投影）') : iso.has(id) ? t('（变形同构体）') : '';
       // the count holds 调和's +1 (the server's bond entry says so, DESIGN §21.26)
@@ -468,7 +469,7 @@ function ItemProgress({ progress }) {
   return label ? html`<p class="ditem__progress">${t('出售干员')} <strong>${label}</strong></p>` : null;
 }
 
-export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bonds, offBonds = null, loadout, onBond, live = null, hint = null, unitItems = null, unitItemProgress = null, standIn = null, diy = null, cultOpts = null, morphMode = 'official', onUnequip = null, ownerId, skin = null, echo = null, meId = null, watchTarget = null }) {
+export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bonds, offBonds = null, loadout, onBond, live = null, hint = null, unitItems = null, unitItemProgress = null, unitGarrisonTags = null, standIn = null, diy = null, cultOpts = null, morphMode = 'official', onUnequip = null, ownerId, skin = null, echo = null, meId = null, watchTarget = null }) {
   const m = data.get('assets');
   const hp = hpOf(live, snapHp);
   // 0.2.0 自选编队: `chess` is then the composed 自选 record (the operator, the slot's tier / price); its skill and module are
@@ -958,7 +959,7 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     const dr = pick ? diyRecordFor(c, pick, dd) : null;
     // 0.2.2: another player's unit says its 潜能 / 练度 itself (UnitInfo potential / cultivate); an own piece's unit follows
     // m.private.ops (the panel's `cultOpts`)
-    const cv = { ...(own?.piece ? {} : { cultOpts: { cultivation: unitCultivation(u) } }), unitItemProgress: u.itemProgress };
+    const cv = { ...(own?.piece ? {} : { cultOpts: { cultivation: unitCultivation(u) } }), unitItemProgress: u.itemProgress, unitGarrisonTags: u.garrisonTags };
     if (dr) return { type: 'chess', ...appearance, chess: dr, piece: own?.piece || null, unit: u, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: null, diy: pick, ...cv };
     if (c) return { type: 'chess', ...appearance, chess: c, piece: own?.piece || null, unit: u, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: si, ...cv };
     const t = data.lookup('tokens', u.defId) || diyToken(u.defId);
@@ -1059,7 +1060,7 @@ export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestr
     <div class="dpanel__scroll">
       ${bondTimers ? html`<${BondTimers} rows=${bondTimers()} />` : null}
       ${detail.type === 'chess' ? html`<${ChessDetail} chess=${detail.chess} ownerId=${detail.ownerId} skin=${detail.skin} piece=${detail.piece} unit=${detail.unit || null} snapHp=${snapHp} editable=${editable} onSell=${sellIt}
-        bonds=${bonds} offBonds=${offBonds} loadout=${loadout} onBond=${onBond} live=${liveNow} hint=${detail.hint || null} unitItems=${detail.unitItems || null} unitItemProgress=${detail.unitItemProgress || null}
+        bonds=${bonds} offBonds=${offBonds} loadout=${loadout} onBond=${onBond} live=${liveNow} hint=${detail.hint || null} unitItems=${detail.unitItems || null} unitItemProgress=${detail.unitItemProgress || null} unitGarrisonTags=${detail.unitGarrisonTags || null}
         standIn=${detail.standIn || null} diy=${detail.diy || null} cultOpts=${detail.cultOpts || { ops }} morphMode=${morphMode} onUnequip=${onUnequip}
         echo=${echo} meId=${meId} watchTarget=${watchTarget} />` : null}
       ${detail.type === 'item' ? html`<${ItemDetail} item=${detail.item} progress=${detail.progress || detail.piece?.progress} piece=${detail.piece} editable=${editable} onDestroy=${destroyIt} offBonds=${offBonds} morphMode=${morphMode} unequipAllowed=${unequipAllowed} />` : null}

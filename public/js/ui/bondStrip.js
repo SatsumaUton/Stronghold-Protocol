@@ -31,13 +31,14 @@
 
 import { cloneElement } from '../../vendor/preact.module.v2.js';
 import { useEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
-import { html, BondDisc, Icon, MicroLabel, Tooltip } from './components.js';
-import { RichText, UnitThumb, BondGlyph, GIcon } from './gameComponents.js';
-import { sortBonds, bondMembers, nextThreshold, bondTier, harmonyMembers, HARMONY_BOND, memberHeadCount, briefingBondTip, diyGetter, diyRecordFor, memberStandIn, standInForText } from './gameLogic.js';
+import { html, BondDisc, bondFrame, Icon, MicroLabel, Tooltip } from './components.js';
+import { RichText, UnitThumb, BondGlyph, GIcon, Sprite } from './gameComponents.js';
+import { sortBonds, stripBondList, bondMembers, nextThreshold, bondTier, bondCountCap, bondStage, bondPhased, harmonyMembers, HARMONY_BOND, memberHeadCount, briefingBondTip, diyGetter, diyRecordFor, memberStandIn, standInForText } from './gameLogic.js';
+import { bondIconUrl, uiUrl } from './assetUrls.js';
 import { formatBondEffect } from './richText.js';
 import { bondEffectRecord } from './bondEffect.js';
 import { data } from '../data.js';
-import { t, tParts, tName } from '../../../shared/i18n.js';
+import { t, tc, tParts, tName } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
@@ -269,9 +270,9 @@ export function BondStrip({ bonds, layersDisabled = false, onOpen, openId = null
  *   `echo` / `meId` (the caller's m.public.echo and player id): the 盟约投影 lookup — props so the popup stays a plain
  *   function (the tests call it directly)
  */
-export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember, place = null, over = false, beside = null, owner = null, ownerId, off = false, echoBanned = false, coreAbsent = false, morphMode = 'official', modal = false, echo = null, meId = null }) {
+export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember, place = null, over = false, beside = null, owner = null, ownerId, off = false, echoBanned = false, coreAbsent = false, morphMode = 'official', modal = false, onPrevious = null, onNext = null, echo = null, meId = null }) {
   // 「盟约投影」：本局**你自己**拿到的那条（每人各自选，2026-11-07）。`echo` / `meId` 由调用方传入。
-  const b = data.lookup('bonds', bondId);
+  const { record: b, count, thresholds: th, tier: reachedTier, stage: reachedStage, phased, layers, tempLayers, total } = bondDisplay(bondId, entry);
   if (!b) return null;
   // 「深渊回响」的排异：这条盟约当前不许上人（可被「开路」或到期解除，2026-11-05）
   const echoBannedNow = echoBanned === true;

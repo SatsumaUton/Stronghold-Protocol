@@ -14,6 +14,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../../vendor/hooks.module.v2.js';
 import { html } from '../components.js';
 import { importedPrefabDoc, officialAssetUrl, officialThemeById, themeCharacterKey } from '../../../../shared/uiTheme.js';
+import { importedThemeDocumentBlob } from '../../uiTheme.js';
 import { applySliders, layoutPrefab } from './layout.js';
 import { applyStatuses, clipPose, createPose } from './anim.js';
 import { mixColor, parseHex } from './color.js';
