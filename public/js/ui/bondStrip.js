@@ -394,7 +394,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
       </div>
     </section>
   </div>
-  </div>`;
+  `;
   if (!onPrevious && !onNext) return card;
   return html`<div class="bpop-nav">
     <button type="button" class="bpop-nav__arrow bpop-nav__arrow--prev" aria-label=${t('上一个盟约')} disabled=${!onPrevious} onClick=${onPrevious}><${Sprite} k="bondDetail/arrow" class="bpop-nav__image" fallback=${html`<${Icon} name="chevronRight" class="bpop-nav__image" />`} /></button>
