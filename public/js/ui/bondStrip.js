@@ -274,6 +274,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
   // 「盟约投影」：本局**你自己**拿到的那条（每人各自选，2026-11-07）。`echo` / `meId` 由调用方传入。
   const { record: b, count, thresholds: th, tier: reachedTier, stage: reachedStage, phased, layers, tempLayers, total } = bondDisplay(bondId, entry);
   if (!b) return null;
+  const cap = bondCountCap(th);
   // 「深渊回响」的排异：这条盟约当前不许上人（可被「开路」或到期解除，2026-11-05）
   const echoBannedNow = echoBanned === true;
   // A greyed regulation core must not use `off`: that sentence is the opposite of "its operators cannot appear".
@@ -344,11 +345,21 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
         ${owner ? html`<span class="bpop__owner"><${GIcon} name="eye" />${tParts('{owner} 的盟约', { owner: html`<b>${owner}</b>` })}</span>` : null}
         <h3 class="bpop__name">${b.name}${echoBannedNow ? html`<em class="bpop__echo-banned" title=${t('深渊排异：该盟约的干员暂时无法部署（可被「开路」或到期解除）')}>${t('已排异')}</em>` : null}</h3>
         <div class="bpop__facts">
-          ${modeOff ? null : html`<span>${t('在场')} <b class="num">${count}</b>${next != null ? html`<small class="num">/${next}</small>` : null}${countsHand ? html`<small>${t('（含整备区）')}</small>` : null}${harmony ? html`<small class="bpop__hnote" data-harmony=${harmony}>${t('（含{harmonyName} +{harmony}）', { harmonyName, harmony })}</small>` : null}</span>`}
-          ${b.noStack ? html`<span>${t('层数不显示')}</span>` : html`<span>${t('层数')} <b class="num t-mint">${layers}</b></span>`}
-          <span class=${active ? 't-mint' : 't-lo'}>${active ? (th.length > 1 ? t('已激活 · {tier} 阶', { tier }) : t('已激活')) : modeOff ? t('本局禁用') : t('未激活')}</span>
+          ${modeOff ? null : html`<span class=${cx('bpop__population', !active && 'is-inactive')} style=${!active ? '--bpop-inactive-bg: ' + uiBackground('bondDetail/bond_inactive_bg') : null}>
+            <${Icon} name="users" /><span class="sr-only">${t('在场')}</span>
+            <span class="bpop__tally"><b class="num bpop__count">${count}</b><span class="num bpop__cap">/${cap}</span></span>
+            ${active ? html`<span class="bpop__check" aria-label=${t('已激活')}><${Icon} name="check" /></span>` : html`<span class="bpop__stage bpop__inactive">${t('尚未激活')}</span>`}
+          </span>`}
+          ${countsHand && !modeOff ? html`<small>${t('（含整备区）')}</small>` : null}
+          ${harmony ? html`<small class="bpop__hnote" data-harmony=${harmony}>${t('（含{harmonyName} +{harmony}）', { harmonyName, harmony })}</small>` : null}
           ${isProjected ? html`<span class="bpop__proj-tag">${t('投影')}</span>` : null}
+          ${stage > 0 ? html`<span class="bpop__stage is-active" title=${t('已激活 · {tier} 阶', { tier: stage })}>${t('阶段 {tier}', { tier: stageNumeral(stage) })}</span>`
+            : modeOff ? html`<span class="bpop__stage">${t('本局禁用')}</span>` : null}
         </div>
+        ${b.noStack ? null : html`<div class="bpop__layers" aria-label=${t('层数')}>
+          <span style=${'--bpop-layer-bg: ' + uiBackground('bondDetail/bond_active_bg')}>${t('层数')} <b class="num t-mint">${layers}</b></span>
+          ${tempLayers > 0 ? html`<span class="bpop__temporary num">+${tempLayers}</span>` : null}
+        </div>`}
       </div>
     </header>
     ${coreAbsent ? html`<p class="bpop__off" role="note">${briefingBondTip(b.name, 'off', 0, true)}</p>` : modeOff ? html`<p class="bpop__off" role="note">${t('本模式下该盟约不会激活（其干员仍可能因所属的其他盟约出现）')}</p>` : null}
