@@ -203,6 +203,19 @@ export const FULL_ZIP_FX = true;
 export const FX_ART_PREFIX = 'public/assets/local/fx/';
 
 /**
+ * The locally extracted official font faces (tools/local-extract/fonts.py, `--only font`: the three pinned faces under
+ * this folder plus their `fonts` group in data/local-assets.json). Fonts are not distributed: no package (full,
+ * update, asset) carries this folder or the manifest group; the extraction
+ * stays local and the client falls back to the system faces when the host has none. The full zip's plan holds them
+ * back (`fontHeld`), the asset pack's plan drops the group (withoutHeldFonts), the update zip is the full stage's
+ * diff, and the staged data/local-assets.json drops the group (dropStagedFonts) — `fonts` is an optional
+ * local-extract group, so setup does not expect the key in a package.
+ */
+export const FONT_ART_PREFIX = 'public/assets/local/fonts/';
+/** The data/local-assets.json group of those faces (the group `fonts.py` adds to the manifest). */
+export const HELD_LOCAL_GROUPS = Object.freeze(['fonts']);
+
+/**
  * Official theme groups the packages hold back (§37.232; the maintainer, 2026-11-15: 「可露希尔主题可以支持单独导入吗，
  * 不想直接内置」). The full, update and asset zips leave out the group's folder and its entry in the shipped
  * data/local-assets.json; `--theme-packs` writes each one as an importable pack (设置 → 界面主题 → 导入主题包) that
@@ -218,6 +231,14 @@ export const HELD_THEME_ENTRIES = Object.freeze({
   'ui/outer': Object.freeze(['background_pre_closur', 'skin_pre_closur', 'thumbnail_ac_s_closur',
     ...Array.from({ length: 9 }, (_, i) => `closur_${i + 1}`)]),
 });
+/**
+ * Opt-in local-client outputs no package ships (§37.331): the outfit plugins of `extract.py --only skins`
+ * (skins/local-skins*, which the owner copies into plugins/) and the picture gallery of `--only library`. Both write
+ * under out/local-extract/ by default, which git ignores and no package reads; these prefixes hold them back when
+ * `--out public/assets/local` puts them under the served art. Neither is listed in data/local-assets.json; they stay
+ * on the machine that extracted them.
+ */
+export const LOCAL_ONLY_ART_PREFIXES = Object.freeze(['public/assets/local/skins/', 'public/assets/local/library/']);
 /** The folder of an extracted theme group. @param {string} group */
 const themeGroupDir = (group) => `public/assets/local/${group}/`;
 
@@ -248,6 +269,16 @@ export function withoutHeldThemes(local, held = HELD_THEME_GROUPS, heldEntries =
   const out = { ...local, groups: next };
   if (Number.isFinite(local.count)) out.count = Math.max(0, local.count - removed);
   return out;
+}
+
+/**
+ * data/local-assets.json without the locally extracted `fonts` group (HELD_LOCAL_GROUPS; the same group-dropping rule
+ * as withoutHeldThemes, with no held entries). The same object when it has no such group. Used wherever a package reads
+ * the manifest as a host serves it: the art plan, the asset pack plan and the staged copy of the zip.
+ * @param {any} local
+ */
+export function withoutHeldFonts(local) {
+  return withoutHeldThemes(local, HELD_LOCAL_GROUPS, {});
 }
 
 /**
@@ -396,18 +427,21 @@ export const manifestFiles = listedArtFiles;
  * A lite plan and a machine that has not extracted them return `scenes: []`; packaging still succeeds.
  */
 export function artPlan(root, { lite = false, jpVoice = FULL_ZIP_JP_VOICE, optionalVoice = FULL_ZIP_OPTIONAL_VOICE, fx = FULL_ZIP_FX, heldThemes = HELD_THEME_GROUPS } = {}) {
-  if (lite) return { files: [], missing: [], orphans: [], held: [], fxHeld: [], themeHeld: [], local: false, scenes: [] };
+  if (lite) return { files: [], missing: [], orphans: [], held: [], fxHeld: [], themeHeld: [], fontHeld: [], localOnly: [], local: false, scenes: [] };
   const listed = manifestFiles(readJson(path.join(root, 'data', 'assets.json')) ?? {});
   const local = isFile(path.join(root, 'data', 'local-assets.json'));
   const rawLocal = local ? readJson(path.join(root, 'data', 'local-assets.json')) : null;
-  // the held theme groups and sprites (§37.232) are not listed in the shipped manifest: neither shipped nor missing
-  if (local) for (const f of manifestFiles(withoutHeldThemes(rawLocal ?? {}, heldThemes) ?? {})) listed.add(f);
+  // the held theme groups, sprites (§37.232) and the local fonts are not listed in the shipped manifest: neither
+  // shipped nor missing
+  if (local) for (const f of manifestFiles(withoutHeldFonts(withoutHeldThemes(rawLocal ?? {}, heldThemes)) ?? {})) listed.add(f);
   const heldFiles = heldThemes.length ? heldEntryFiles(rawLocal) : new Set();
   const files = new Set();
   const missing = [];
   const held = [];
   const fxHeld = [];
   const themeHeld = [];
+  const fontHeld = [];
+  const localOnly = [];
   const heldDirs = heldThemes.map(themeGroupDir);
   for (const f of listed) {
     if (!jpVoice && f.startsWith(JP_VOICE_DIR)) held.push(f);
@@ -418,17 +452,20 @@ export function artPlan(root, { lite = false, jpVoice = FULL_ZIP_JP_VOICE, optio
   for (const f of listTree(root, 'public/fonts')) files.add(f);
   const fxList = isFile(path.join(root, 'data', 'local-fx.json'));
   for (const f of listTree(root, 'public/assets/local')) {
-    if (heldDirs.some((d) => f.startsWith(d)) || heldFiles.has(f)) themeHeld.push(f);
+    if (f.startsWith(FONT_ART_PREFIX)) fontHeld.push(f);
+    else if (LOCAL_ONLY_ART_PREFIXES.some((d) => f.startsWith(d))) localOnly.push(f);
+    else if (heldDirs.some((d) => f.startsWith(d)) || heldFiles.has(f)) themeHeld.push(f);
     else if (!f.startsWith(FX_ART_PREFIX)) { if (local) files.add(f); } else if (fx && fxList) files.add(f); else fxHeld.push(f);
   }
   if (local) files.add('data/local-assets.json');
   if (fx && fxList) files.add('data/local-fx.json');
   // without case: on Windows / macOS a file whose name differs only in case is the listed one (fetch-assets orphanFiles)
-  const lower = new Set([...files, ...held, ...fxHeld, ...themeHeld].map((f) => f.toLowerCase()));
+  const lower = new Set([...files, ...held, ...fxHeld, ...themeHeld, ...fontHeld, ...localOnly].map((f) => f.toLowerCase()));
   const orphans = listTree(root, 'public/assets').filter((f) => !lower.has(f.toLowerCase()));
   const sorted = [...files].sort();
   return {
-    files: sorted, missing: missing.sort(), orphans, held: held.sort(), fxHeld: fxHeld.sort(), themeHeld: themeHeld.sort(), local,
+    files: sorted, missing: missing.sort(), orphans, held: held.sort(), fxHeld: fxHeld.sort(), themeHeld: themeHeld.sort(),
+    fontHeld: fontHeld.sort(), localOnly: localOnly.sort(), local,
     scenes: sorted.filter((f) => f.startsWith(SCENE_ART_PREFIX)),
   };
 }
@@ -703,7 +740,8 @@ export function plan(root, opts = {}) {
   const dropBytes = Object.values(dropped).reduce((n, g) => n + g.bytes, 0);
   return {
     version: pkg.version || '0.0.0', lite, tracked: keep, art: art.files, generated, files, dropped, orphans: art.orphans,
-    held: art.held, fxHeld: art.fxHeld, themeHeld: art.themeHeld || [], localArt: art.local, problems, names: names.length, scanned,
+    held: art.held, fxHeld: art.fxHeld, themeHeld: art.themeHeld || [], fontHeld: art.fontHeld || [], localOnly: art.localOnly || [], localArt: art.local,
+    problems, names: names.length, scanned,
     scenes: { files: art.scenes || [], bytes: sumBytes(root, art.scenes || []) },
     bytes: {
       tracked: trackedBytes, art: artBytes, modules: modulesBytes, vendor: vendorBytes,
@@ -744,7 +782,9 @@ export function formatSummary(p) {
   if (!p.lite && p.orphans.length) lines.push(`left out art: ${p.orphans.length} files under public/assets that nothing lists (${MB(p.bytes.orphans)})`);
   if (!p.lite && p.held?.length) lines.push(`held back: ${p.held.length} voice files (FULL_ZIP_JP_VOICE / FULL_ZIP_OPTIONAL_VOICE off: setup downloads them on the first start)`);
   if (!p.lite && p.fxHeld?.length) lines.push(`held back: ${p.fxHeld.length} official effect files (public/assets/local/fx with data/local-fx.json, FULL_ZIP_FX off: extracted on this machine, not shipped)`);
+  if (!p.lite && p.localOnly?.length) lines.push(`held back: ${p.localOnly.length} files of the extracted outfits / picture gallery (public/assets/local/skins, library: extract.py --only skins / library, never shipped)`);
   if (!p.lite && p.themeHeld?.length) lines.push(`held back: ${p.themeHeld.length} files of ${HELD_THEME_GROUPS.join(', ')} (its group and its ui/outer sprites, with their data/local-assets.json entries: HELD_THEME_GROUPS / HELD_THEME_ENTRIES, an importable pack, --theme-packs)`);
+  if (!p.lite && p.fontHeld?.length) lines.push(`held back: ${p.fontHeld.length} locally extracted font files (public/assets/local/fonts is in no package: the client falls back to the system faces; --only font writes them on this machine only)`);
   lines.push(`personal-info scan: ${p.scanned} files, ${p.names ? `home paths + ${p.names} account name(s)` : 'home paths only (no account name to refuse)'}`);
   lines.push(p.problems.length ? `PROBLEMS (${p.problems.length}):\n${p.problems.map((x) => `  ${x}`).join('\n')}` : 'checks: ok');
   return lines.join('\n') + '\n';
@@ -882,6 +922,28 @@ export function holdBackStagedThemes(stage, log = () => {}) {
 }
 
 /**
+ * The staged data/local-assets.json without the locally extracted `fonts` group: no package ships those faces, so the
+ * shipped manifest must not list them either — a host built from one then reads no face for the canvas shop and
+ * falls back to the system fonts. `fonts` is an optional local-extract group now (tools/local-extract/expected.mjs),
+ * so unlike the old empty-key copy no key has to stay behind for setup to accept the package. Only the staged copy
+ * changes; this machine's manifest keeps the group for its runtime (public/js/ui/prefab/shopDocs.js themeFonts).
+ * Returns whether the file changed.
+ * @param {string} stage @param {(m: string) => void} [log]
+ */
+export function dropStagedFonts(stage, log = () => {}) {
+  const file = path.join(stage, 'data', 'local-assets.json');
+  if (!isFile(file)) return false;
+  const doc = readJson(file);
+  if (!doc) return false;
+  const next = withoutHeldFonts(doc);
+  if (JSON.stringify(next) === JSON.stringify(doc)) return false;
+  fs.writeFileSync(file, JSON.stringify(next));
+  log('data/local-assets.json: without the fonts group (locally extracted faces are in no package; the client '
+    + 'falls back to the system fonts)');
+  return true;
+}
+
+/**
  * Copy the plan into `stage`, write the pack index, npm ci (node_modules, public/vendor), write MANIFEST.json, check the
  * stage: what `build` zips and `buildUpdate` compares. Throws on a problem. Returns the staged files.
  */
@@ -891,6 +953,7 @@ function makeStage(root, p, stage, { install, env, log }) {
   for (const rel of p.files) if (!generated.has(rel)) copyInto(root, stage, rel);
   rewritePlayerStage(stage, p);
   holdBackStagedThemes(stage, log);
+  dropStagedFonts(stage, log);
   if (generated.has(GENERATED_PACK_INDEX)) {
     const index = writePackIndex(stage, path.join(stage, GENERATED_PACK_INDEX));
     log(`${GENERATED_PACK_INDEX}: ${index.packs.map((x) => `${x.type} ${x.id}`).join(', ') || 'no pack'}`);
@@ -988,8 +1051,9 @@ export function assetPackPlan(root, opts = {}) {
   const pkg = readJson(path.join(root, 'package.json')) || {};
   const version = pkg.version || '0.0.0';
   const assets = readJson(path.join(root, 'data', 'assets.json'));
-  // as the full zip: the held theme groups are offered as importable packs, not as importable art (§37.232)
-  const local = withoutHeldThemes(readJson(path.join(root, 'data', 'local-assets.json')));
+  // as the full zip: the held theme groups are offered as importable packs, not as importable art (§37.232), and the
+  // locally extracted fonts are in no package at all (FONT_ART_PREFIX / HELD_LOCAL_GROUPS)
+  const local = withoutHeldFonts(withoutHeldThemes(readJson(path.join(root, 'data', 'local-assets.json'))));
   const fxDoc = fx ? readJson(path.join(root, 'data', 'local-fx.json')) : null;
   const files = [];
   const missing = [];
@@ -1141,12 +1205,19 @@ export const THEME_PACK_README = 'README.txt';
 const THEME_PACK_SKIP = new Set(['layout.json']);
 const PACK_IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp']);
 const PACK_AUDIO_EXT = new Set(['ogg', 'mp3']);
+/**
+ * The documents the canvas shop mounts on (§37.240, ui/shop/gate.js). `--only theme` registers prefabs.json only and
+ * `--only shopdocs` adds the other two, so a group extracted without the second job would go out as a pack whose
+ * importers only ever get the DOM shop (§37.367).
+ */
+export const THEME_PACK_CANVAS_DOCS = Object.freeze(['prefabs.json', 'card.json', 'shop.json']);
 
 /**
  * The importable pack of each held theme group (HELD_THEME_GROUPS): the group's files as data/local-assets.json lists
  * them — every type the importer keeps (OFFICIAL_PACK_EXT), layout.json left out — under one folder, with README.txt.
- * Checks: the group extracted here, theme.json among its files, every listed file on disk, the importer's limits
- * (OFFICIAL_PACK_LIMITS, THEME_LIMITS.image / .audio), no case clash, the personal-info scan (`scan: false` skips it).
+ * Checks: the group extracted here, theme.json and the canvas shop's documents (THEME_PACK_CANVAS_DOCS) among its files,
+ * every listed file on disk, the importer's limits (OFFICIAL_PACK_LIMITS, THEME_LIMITS.image / .audio), no case clash,
+ * the personal-info scan (`scan: false` skips it).
  * @param {string} root
  * @param {{ groups?: readonly string[], env?: object, scan?: boolean }} [opts]
  */
@@ -1177,6 +1248,11 @@ export function themePackPlans(root, opts = {}) {
         bytes += size;
       }
       if (!files.includes('theme.json')) problems.push(`${group}: no theme.json`);
+      const noDocs = THEME_PACK_CANVAS_DOCS.filter((f) => !files.includes(f));
+      if (noDocs.length) {
+        problems.push(`${group}: no ${noDocs.join(' / ')}, which the canvas shop needs: run tools/local-extract/extract.py `
+          + `--only shopdocs/${group.split('/').pop()} into this extraction first (docs/THEMES.md)`);
+      }
       if (files.length + 1 > OFFICIAL_PACK_LIMITS.files) problems.push(`${files.length} files: over the importer's ${OFFICIAL_PACK_LIMITS.files}`);
       if (bytes > OFFICIAL_PACK_LIMITS.pack) problems.push(`${MB(bytes)}: over the importer's ${MB(OFFICIAL_PACK_LIMITS.pack)}`);
       const byCase = new Map();
@@ -1207,6 +1283,7 @@ export function themePackReadme(p) {
   const title = officialThemeById(p.id)?.name || p.id;
   const notice = `${GITHUB_REPO}/blob/${releaseTag(p.version)}/NOTICE.md`;
   const line = `${String(p.version).split('.').slice(0, 2).join('.')}.x`;
+  const canvas = THEME_PACK_CANVAS_DOCS.every((f) => p.files.includes(f));
   const zh = [
     `卫戍协议：盟约 ${v} 界面主题包「${title}」`,
     `Stronghold Protocol: Alliance ${v} interface theme pack "${p.id}"`,
@@ -1214,6 +1291,8 @@ export function themePackReadme(p) {
     '【这是什么】',
     `官方界面主题「${title}」的贴图、界面预制体、Spine 角色和主题语音，共 ${p.files.length} 个文件（${MB(p.bytes)}）。`,
     '游戏的完整包、更新包和素材包都不带这个主题，需要的玩家自己导入。',
+    ...(canvas ? ['包里带有商店文档：选用后，规程和盟约的商店按官方样式绘制（浏览器要支持 WebGL2，否则用普通商店）。',
+      '官方字体不在包里：服务器没有提取官方字体时，商店上的文字用系统字体。'] : []),
     '',
     '【怎么导入】',
     '1. 打开游戏，在标题画面、大厅或对局里点「设置」，找到「界面主题」。',
@@ -1234,6 +1313,9 @@ export function themePackReadme(p) {
     '[What this is]',
     `The official interface theme "${p.id}": its pictures, interface prefabs, Spine character and theme voice lines,`,
     `${p.files.length} files (${MB(p.bytes)}). The full, update and asset packages do not include it; players who want it import it.`,
+    ...(canvas ? ['It carries the shop documents: with it selected, the Regulation and Covenant shops are drawn in the official',
+      'style (the browser needs WebGL2; otherwise the plain shop). The official fonts are not in the pack: unless the server',
+      'extracted them, the shop text uses the system fonts.'] : []),
     '',
     '[How to import]',
     '1. In the game press Settings (on the title screen, in the lobby or in a match) and open "Interface theme".',
