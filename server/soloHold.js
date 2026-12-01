@@ -19,6 +19,23 @@
 export const SOLO_HOLD_FALLBACK_SEC = 86_400;
 
 /**
+ * 座位是**玩家自己放弃的**（不是被系统移出的）—— 取 `seat.leftReason`（见 lobby.removeMember 的 opts.reason）。
+ *
+ * ★ 2026-11-29（维护者：「还是需要享受单人可以保存24小时的功能的」）：
+ *   24 小时保存的前提是「人还在某处、只是连不上」—— 关掉页面、掉线、换设备。
+ *   这两种离场原因**不是**那一回事：
+ *     · `left`   —— 他点了「离开房间」/ 对局里点了离开，明确放弃；
+ *     · `switch` —— 他换到别的房间去了，这一间他自己不要了。
+ *   其余（`afk` / `kicked` / `expired` / `timeout`）是系统把他移出去的，人可能还想回来 —— 仍然算保存。
+ *   不区分的话，「打完一局 → 离开 → 换房」会在控制台上留一间只有 AI 座位、没有回合数的空壳房
+ *   （就是维护者看到的那两间），而真正掉线的保存房会跟着一起遭殃（24 小时保存失效）。
+ */
+export function seatAbandoned(seat) {
+  const why = seat && seat.leftReason;
+  return why === 'left' || why === 'switch';
+}
+
+/**
  * @param {any} room
  * @param {((playerId: string) => any) | null | undefined} sessionOf
  * @param {number} [fallbackSec] 没有会话时用的窗口（秒），默认官方 24 小时
@@ -29,10 +46,25 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
   // 深潜房在协议里是 `mode:'coop'` + `variant:'deepecho'`（见 lobbyState.roomDoc 的 variant 注释）——
   // 两个条件都要，别让一个只带 variant 的怪文档在控制台上标出「保存中」。
   if (!room || room.disposed || room.mode !== 'coop' || room.variant !== 'deepecho' || !room.match) return null;
-  const humans = typeof room.activeHumans === 'function' ? room.activeHumans() : [];
-  if (humans.length !== 1) return null;              // 多人局没有「保存单人房」这回事
+  const active = typeof room.activeHumans === 'function' ? room.activeHumans() : [];
+  // ★ 2026-11-29（维护者：保存中的深潜房重启后就消失）：
+  //   以前这里 `activeHumans().length !== 1` 直接 return null —— 而**重启后座位会被标成 left**
+  //   （会话没回来），activeHumans 变成 0，于是「这局还在 24 小时窗口里」这件事瞬间看不见了：
+  //   控制台不再显示「保存中」、扫描/回收也不再认窗口，房就按空房被收掉（墓碑 reason=empty）。
+  //   判据改成「这局里的真人（未离场）≤ 1」：0 个（全离场）时用离场前的那个座位，0 到 1 个都算单人局。
+  const seats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+  const humans = active.length ? active : seats;
+  if (humans.length === 0) return null;               // 连座位都没有：不是「保存中的单人局」
+  // ★ 2026-11-30：`humans.length > 1` 必须自己挡一道 —— 上面「用 seats 兜底」只在 active 为空时生效，
+  //   而 active 有 2 个人时 humans 就是那 2 个人，`stillThere` 反而可能是 0（测试里的房间没有 seats）。
+  //   多人局永远没有「保存单人房」这种说法。
+  if (humans.length > 1) return null;
+  const stillThere = seats.filter((s) => !s.left);
+  if (stillThere.length > 1) return null;             // 多人局没有「保存单人房」这回事
+  if (humans.every(seatAbandoned)) return null;       // 自己放弃的座位不算「保存」，见 seatAbandoned
   const seat = humans[0];
-  if (!seat || seat.connected) return null;          // 有人在玩 → 不是在「保存」
+  if (!seat) return null;
+  if (seat.connected && !seat.left) return null;      // 有人在玩 → 不是在「保存」
   const session = sessionOf ? sessionOf(seat.playerId) : null;
   const own = session && Number.isFinite(Number(session.resumeWindowMs)) && Number(session.resumeWindowMs) > 0
     ? Number(session.resumeWindowMs) : 0;
@@ -44,6 +76,66 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
     since: Math.round(since),
     until,
     windowMs: Math.round(windowMs),
+    name: String(seat.name || ''),
+    playerId: String(seat.playerId || ''),
+    leftMs: Math.max(0, until - Number(now)),
+  };
+}
+
+/**
+ * 「这间单人深潜房还在 24 小时保存窗口里吗」—— **不要求 `room.match` 存在**。
+ *
+ * ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+ *   `soloHoldOf` 的判据里有 `!room.match` 就返回 null，那是给「对局进行中」写的。
+ *   可是**一局打完**（放弃 / 团灭 / 结算）之后 `onMatchEnd` 会把 `room.match` 置空，
+ *   于是同一个房间瞬间从「保存中」变成「没人」：
+ *     · `hasLiveHuman` 只剩「有没有真人座位」一条（而离场座位会被清成 null）；
+ *     · `sweepOldRooms` 落到**普通房间分支**，只认 `lastMatchEndAt + 15 分钟`。
+ *   现场就是 WKMN（玩家「12」，深度 44）：对局结束 78 秒后房间被判空删除，存档一起没了。
+ *   Node 重启时同理 —— 重启后会话全丢，读回来的房间 match 已空，15 分钟内就会被扫掉。
+ *
+ * 判据（与存档 / 控制台 / `hasLiveHuman` 共用，不另写一套）：
+ *   * `variant === 'deepecho'`（**只有深渊回响**享受这套窗口，维护者 2026-11-10 重申）；
+ *   * 房间里**最多 1 个真人座位**（多人局没有「保存单人房」这回事）；
+ *   * 这个座位不是玩家自己放弃的（`seatAbandoned`：left / switch 不算保存）；
+ *   * 时间还没过窗口（起点优先用座位自己的断线时刻，退回 `lastHumanLeftAt` / `lastMatchEndAt` / `restoredAt` / `createdAt`）。
+ *
+ * @param {any} room
+ * @param {number} [fallbackSec] 没有会话窗口时用多久（默认官方 `singleReconnectTime` = 24 小时）
+ * @param {number} [now]
+ * @returns {{ since: number, until: number, windowMs: number, name: string, playerId: string, leftMs: number } | null}
+ */
+export function savedRunHoldOf(room, fallbackSec = SOLO_HOLD_FALLBACK_SEC, now = Date.now()) {
+  if (!room || room.disposed) return null;
+  if (room.mode !== 'coop' || room.variant !== 'deepecho') return null;
+  const seats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+  if (seats.length === 0) return null;
+  if (seats.length > 1) return null;                  // 多人局没有「保存单人房」
+  const seat = seats[0];
+  if (!seat) return null;
+  if (seat.connected && !seat.left) return null;      // 有人在玩 → 不是在「保存」
+  if (seatAbandoned(seat)) return null;               // 自己放弃 / 换房：当场就该收
+  // 起点：优先用「这个座位自己的断线时刻」，其次才是房间级的几个时间戳。
+  // ⚠ 顺序不能写成一个 Math.max —— `createdAt` / `restoredAt` 往往比断线时刻**晚**
+  //   （房间恢复、对局结束时都会刷新它们），一律取最大值会把窗口无限往后推
+  //   （窗口过了 24 小时也收不回房，既有用例当场抓到）。所以按优先级**取第一个有值的**。
+  const since = [
+    Number(seat.disconnectedAt) || 0,
+    Number(room.lastHumanLeftAt) || 0,
+    Number(room.lastMatchEndAt) || 0,
+    Number(room.restoredAt) || 0,
+    Number(room.createdAt) || 0,
+  ].find((t) => t > 0) || 0;
+  if (!(since > 0)) return null;                      // 连起点都不知道：宁可不标，也不给假倒计时
+  const windowMs = Math.max(1, Number(fallbackSec) || SOLO_HOLD_FALLBACK_SEC) * 1000;
+  const until = Math.round(since + windowMs);
+  // 窗口已经过了：直接说「没有保存」——调用方（hasLiveHuman / sweepOldRooms）只想问 yes/no，
+  // 让它们再自己比一次 until 容易漏（这一版的第一稿就在这里漏了，测试当场抓到）。
+  if (!(until > Number(now))) return null;
+  return {
+    since: Math.round(since),
+    until,
+    windowMs,
     name: String(seat.name || ''),
     playerId: String(seat.playerId || ''),
     leftMs: Math.max(0, until - Number(now)),

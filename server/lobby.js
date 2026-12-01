@@ -279,7 +279,7 @@ import { ruleOption } from '../shared/plugins/rules.js';
 import { msg, wireMessage } from '../shared/i18n.js';
 import { DEFAULT_VERSION, echoVersionSupported, versionById, versionSlug } from '../shared/versions.js';
 import { parseTestModeEnv, testModeGate, unrecognizedTestMode } from './testMode.js';
-import { soloHoldConflictDetail, soloHoldOf } from './soloHold.js';
+import { holdLeftText, SOLO_HOLD_FALLBACK_SEC, savedRunHoldOf, soloHoldConflictDetail, soloHoldOf } from './soloHold.js';
 
 /** Room code alphabet: uppercase letters without I and O (and no digits, so no 0/1). */
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -389,6 +389,12 @@ const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
  */
 
 /** Deep-frozen copy of a checked loadout (shared by the session, the seat and the match's PlayerState). */
+/** 「玩家自己的设置」字段：座位和会话共用同一套名字（换设备接管时整份搬迁）。 */
+export const SEAT_SETTING_FIELDS = Object.freeze([
+  'loadout', 'ops', 'notOwned', 'diy', 'card',
+  'loadoutCs', 'notOwnedCs', 'diyCs',
+]);
+
 function freezeLoadout(loadout) {
   const out = {};
   for (const [id, e] of Object.entries(loadout || {})) out[id] = Object.freeze({ skill: e.skill, module: e.module ?? null });
@@ -702,6 +708,7 @@ export class Room {
   /** Humans that have not departed, in seat order. @returns {Seat[]} */
   activeHumans() { return this.seats.filter((s) => s && !s.isBot && !s.left); }
 
+
   /**
    * `room.state` frame (DESIGN §8.1) plus `inMatch`.
    * @param {number} [now] the lobby's clock (an open version vote's remainingMs)
@@ -801,6 +808,7 @@ export class Room {
 
 /** Room registry + lobby message handlers. Pass an instance as the `handler` of net.js Network. */
 export class Lobby {
+
   /**
    * @param {{
    *   registry: import('./net.js').SessionRegistry,
@@ -827,6 +835,170 @@ export class Lobby {
    *   offers (server/versions.js; none: 第二期下半 alone — header "Official versions"); versionHosts: the match hosts of
    *   the other versions (server/match/host/index.js, kind 'version')
    */
+  /**
+   * 这间房「还有人（或有局）」吗 —— 判空解散的唯一入口。
+   *
+   * ★ 2026-11-29（维护者：保存中的深潜房重启后消失，逐个核对垃圾箱全是 `disposed (empty)`）：
+   *   以前各处判空写的是 `!room.activeHumans().some(...)`，而 `activeHumans()` 会把 `left` 座位滤掉。
+   *   启动读档时注册表为空，`restoreLobby` 会给「会话没回来」的座位打上 `left` —— 于是
+   *   **还在 24 小时保存窗口里的房**在恢复途中就被判成空房、当场 dispose。
+   *   现在：「只剩离场/离线座位的保存房」被视为**还在**（由 soloHoldOf 的窗口兜底，窗口到期才收），
+   *   正在读档（`restorePending`）的房间也一律还在。
+   * @param {import('./lobby.js').Room} room
+   * @returns {boolean}
+   */
+  /**
+   * 这间房还在**单人深潜的 24 小时保存窗口**里吗（2026-11-30）。
+   *
+   * 单独一个方法（而不是内联在 `sweepOldRooms` 里）有两个好处：
+   *   * `sweepOldRooms` 的普通房间分支、以及 `hasLiveHuman`，问的是同一个问题；
+   *   * 测试可以直接覆盖它，不必去改 `shared/data/room-ttl.json` 那个线上配置。
+   * @param {Room} room @param {number} now
+   */
+  savedRunHold(room, now) {
+    try { return savedRunHoldOf(room, undefined, now); } catch { return null; }
+  }
+
+  hasLiveHuman(room) {
+    if (!room || room.disposed) return false;
+    if (this.roomHoldsRestore(room)) return true;
+    /**
+     * ★ 2026-12-01（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
+     *   下面这行以前是 `activeHumans().some((s) => s && s.guest !== true)` —— 只要**座位还在**
+     *   就算「有人」，**不管他是不是在线**。对普通房间这是对的（离线玩家还在重连窗口里，
+     *   座位替他留着）；但对「保存中的单人深潜房」就是错的：那个座位**本来就该是离线的**，
+     *   于是这一行永远返回 true，下面判断 24 小时窗口的 `savedRunHold` 永远走不到 ——
+     *   窗口过了也不会被判成「没人」，房间既收不回、界面上还一直显示「保存中」。
+     *
+     *   现在把「保存中的单人深潜」单独摘出来：它的存活**只由 `savedRunHold`（24 小时窗口）说话**，
+     *   不看座位是否在线。其余房间保持原来的判据不变（离线玩家仍然保住房间）。
+     */
+    const saving = this.savingSoloRoom(room);
+    if (!saving && room.activeHumans().some((s) => s && s.guest !== true)) return true;
+    // 深潜「保存中」：座位都离场/离线，但 24 小时窗口还没到 —— 它仍然属于玩家。
+    // 注意 soloHoldOf 在「座位全部离场」（activeHumans 为空）时自己会回 null（它只认
+    // 「1 个真人且不在线」），所以这里**不能**只靠它：窗口按 lastHumanLeftAt + 24h 自己算。
+    const now = this.now();
+    try {
+      const hold = soloHoldOf(room, (id) => this.registry?.byId?.(id), undefined, now);
+      if (hold && hold.until > now) return true;
+    } catch { /* 判据出错时继续用下面的兜底 */ }
+    // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+    //   这里原来自己拼了一套「真人座位 + lastHumanLeftAt + 24h」的判据，但它**只在有真人座位时成立**，
+    //   而 `onMatchEnd` 会把已离场的座位清成 null → 刚打完一局的单人深潜房立刻变成「没人」。
+    //   现在统一走 `savedRunHoldOf`（server/soloHold.js）：**不要求 room.match、也要求座位还在**，
+    //   对局进行中 / 刚结束 / 重启后读档 三种情况用同一条判据，不再各写一套。
+    try {
+      const hold = this.savedRunHold(room, now);
+      if (hold && hold.until > now) return true;
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  /**
+   * 这间「保存中的单人深潜房」的 24 小时窗口是不是**已经过了**（用于窗口到期就回收）。
+   *
+   * ★ 2026-12-01：与 `savedRunHoldOf` 用**同一个起点算法**（座位断线时刻 → lastHumanLeftAt →
+   *   lastMatchEndAt → restoredAt → createdAt 取第一个有值的），区别只有：
+   *   这里不要求 `until > now`，而是判断 `until <= now`。
+   *   两套算法各写一遍是过去踩过的坑（`Math.max` 那一版把窗口无限往后推），所以起点这里直接复用。
+   *
+   * 只在 `savingSoloRoom(room)` 为真时才有意义 —— 正在玩的、多人局的房间不会被判「过期」。
+   * @param {Room} room @param {number} now
+   */
+  savedWindowExpired(room, now) {
+    if (!this.savingSoloRoom(room)) return false;
+    const seat = (Array.isArray(room.seats) ? room.seats : []).find((s) => s && !s.isBot);
+    if (!seat) return false;
+    // 起点：与 savedRunHoldOf 逐条对齐（第一个有值的那个，不是最大值）
+    const since = [
+      Number(seat.disconnectedAt) || 0,
+      Number(room.lastHumanLeftAt) || 0,
+      Number(room.lastMatchEndAt) || 0,
+      Number(room.restoredAt) || 0,
+      Number(room.createdAt) || 0,
+    ].find((t) => t > 0) || 0;
+    if (!(since > 0)) return false;             // 连起点都不知道：不回收（宁可不收，也不误删）
+    const windowMs = SOLO_HOLD_FALLBACK_SEC * 1000;
+    return now > since + windowMs;
+  }
+
+  /**
+   * 这间房是不是「正在保存中的单人深潜」—— 即「单人 + 深潜房 + 那个真人**此刻不在玩**」。
+   *
+   * ★ 2026-12-01：`hasLiveHuman` 用它把「保存中的单人深潜」从「普通房间」判据里摘出来。
+   *   判据刻意写得很窄：多人局、普通房、有人在线在玩的深潜房，一律返回 false（走原来的判据）。
+   * @param {Room} room
+   */
+  savingSoloRoom(room) {
+    if (!room || room.disposed) return false;
+    if (room.mode !== 'coop' || room.variant !== 'deepecho') return false;
+    const humans = Array.isArray(room.seats) ? room.seats.filter((s) => s && !s.isBot) : [];
+    if (humans.length !== 1) return false;      // 多人局没有「保存单人房」这回事
+    const seat = humans[0];
+    if (!seat) return false;
+    return !(seat.connected && !seat.left);     // 有人在玩 → 不是「保存中」
+  }
+
+  /** 房间是否还在读档期（persister.restore 尚未跑完 / 尚未解除冻结）。 @param {Room} room */
+  roomHoldsRestore(room) {
+    if (!room || this.disposeHold === true) return false;
+    if (room.restorePending === true) return true;
+    return !!(this.restoreHold && this.restoreHold.has(room.code));
+  }
+
+  /** 读档开始：记下读档前就在的房间，冻结期间它们一律不因「空房」被解散。 */
+  markRestoreStart() {
+    this.restoreHold = new Set([...this.rooms.keys()]);
+  }
+
+  /**
+   * 这间房的「保存窗口」是不是已经过了（用于给墓碑记原因：expired 还是 empty）。
+   * 座位全离场时 soloHoldOf 会回 null，所以这里自己按 lastHumanLeftAt + 24h 算。
+   * @param {import('./lobby.js').Room} room
+   * @param {number} now
+   * @returns {boolean}
+   */
+  restoreHoldExpired(room, now) {
+    if (!room || room.mode !== 'coop' || room.variant !== 'deepecho') return false;
+    const since = Number(room.lastHumanLeftAt) || 0;
+    if (!(since > 0)) return false;
+    return since + SOLO_RECONNECT_FALLBACK_SEC * 1000 <= now;
+  }
+
+  /**
+   * 读档结束：解除全部冻结。冻结期间被判成空房的（例如对局恢复失败、座位确实走光了）在这里一次性回收，
+   * 而不是在恢复途中被半路删掉。 @param {{ log?: object }} [opts]
+   */
+  releaseRestoredRooms({ log = null } = {}) {
+    // ★ 2026-11-29：release 的对象是**读档期间恢复/仍在里面的房间**，不只是读档开始那一刻快照里的。
+    //   （restoreLobby 会把新建的房放进 this.rooms；release 只看 restoreHold 会漏掉它们。）
+    const freed = new Set([...(this.restoreHold || [])]);
+    for (const room of this.rooms.values()) if (room && room.restorePending === true) freed.add(room.code);
+    this.restoreHold = null;
+    for (const room of this.rooms.values()) if (room) room.restorePending = false;
+    const removed = [];
+    const now = this.now();
+    const savedHold = this.disposeHold;
+    this.disposeHold = true;
+    try {
+      for (const code of freed) {
+        const room = this.rooms.get(code);
+        if (!room || room.disposed) continue;
+        // 只有一个判据（hasLiveHuman 已经包含「窗口还没到」那一条）。
+        if (this.hasLiveHuman(room)) continue;
+        // 原因要分清：保存窗口过期的记 expired，其余（真的没人/恢复失败）记 empty ——
+        // 运维复盘就是靠墓碑里的这个字段。
+        this.disposeRoom(room, this.restoreHoldExpired(room, now) ? 'expired' : 'empty');
+        removed.push(code);
+      }
+    } finally {
+      this.disposeHold = savedHold;
+    }
+    if (removed.length) log?.info?.(`[persist] released ${removed.length} restored room(s) as empty/expired: ${removed.join(',')}`);
+    return removed;
+  }
+
   constructor({ registry, log = noopLog, MatchClass = DefaultMatch, getData = defaultGetData, now = Date.now, seedFn, content = null, plugins = null, hosts = null,
     versions = null, versionHosts = null, simPool = null, options = {} }) {
     this.registry = registry;
@@ -1036,24 +1208,25 @@ export class Lobby {
     let matches = 0;
     let humans = 0;
     let offline = 0;
+    let departed = 0;
     let bots = 0;
     let spectators = 0;
     for (const r of this.rooms.values()) {
       if (r.match) matches++;
       for (const s of r.seats) {
-        if (!s || s.left) continue;
+        if (!s) continue;
         if (s.isBot) { bots++; continue; }
-        // ★ 2026-11-28（维护者：离线的玩家不该算进后台节点控制台的人数）：
-        //   以前只判断 `!s.left`，于是**掉线但座位还在**的玩家也计入 humans ——
-        //   控制台「N 玩家」显示的其实是「N 个座位有人」，与「真的有人在玩」不是一回事。
-        //   现在离线单独计 offline：humans 只保留 connected 的真人，控制台/后台读到的就是在线人数。
+        // ★ 2026-11-29（维护者：「被踢」和「离线」不要用同一个状态显示）：
+        //   永久离场的座位（挂机 / 投票移出 / 自己退出 / 窗口到期）以前被 `continue` 掉，
+        //   与「掉线等重连」一起消失在同一个人数里。现在三档分开：在线 / 离线 / 已离场。
+        if (s.left) { departed++; continue; }
         if (s.connected) humans++; else offline++;
       }
       spectators += r.spectators.length;
     }
     // queued：多人匹配**正在排队等**的人数。他们没有房间、没进对局，光看 rooms/matches 完全看不见，
   // 所以控制台和后台要能读到 —— 否则「有人点了开始多人匹配但还没成局」在运维侧是隐形的。
-  return { rooms: this.rooms.size, matches, humans, offline, bots, spectators, queued: this.quickQueue?.size || 0 };
+  return { rooms: this.rooms.size, matches, humans, offline, departed, bots, spectators, queued: this.quickQueue?.size || 0 };
   }
 
   // ---------------------------------------------------------------------------------------------------
@@ -1192,6 +1365,8 @@ export class Lobby {
       //   就是这么来的）。开关的语义是「不因超时解散**等人中**的房间」，不该管僵尸对局。
       if (room.match) {
         if (forever) continue;
+        // ★ 2026-11-29：还在读档期（restorePending）的房间不算「没人」—— 见 releaseRestoredRooms
+        if (this.roomHoldsRestore(room)) continue;
         if (room.activeHumans().some((s) => s && s.connected)) continue;
         const humans = room.activeHumans();
         // 有 session 还在走重连窗口 → 交给 refreshMatchWindows，这里不抢（它的账算得更准）
@@ -1228,6 +1403,49 @@ export class Lobby {
         }
         continue;
       }
+      // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」
+      //   +「我是说深渊回响模式的单人房间24小时的保存」）：
+      //   **保存中的单人深潜房不走这条 15 分钟 TTL。**
+      //   对局一结束（放弃 / 团灭 / 结算）`onMatchEnd` 就把 `room.match` 置空，于是房间落到这个分支，
+      //   而这里只认 `lastMatchEndAt + 15 分钟` —— 24 小时窗口根本没参与判定。
+      //   现场：房间 WKMN（玩家「12」，深度 44）对局结束后 78 秒被判空删除，存档一起没了；
+      //   Node 重启后更糟（会话全丢，读回来的房 15 分钟内必被扫掉）。
+      //
+      //   ⚠ 必须放在 `if (forever || ttlOff) continue;` **之前**：
+      //     `ttlOff`（data/room-ttl.json 的 enabled:false）关掉的是「普通房间的超时解散」，
+      //     而保存中的单人深潜房本来就该活在它自己的 24 小时窗口里 —— 这条判据与开关无关，
+      //     否则开关一关这块代码永远不执行，等于没修（第一版就是这么写错的）。
+      //     窗口到点（until）之后照旧交给下面的常规判定回收。
+      try {
+        const hold = this.savedRunHold(room, now);
+        if (hold && hold.until > now) {
+          // 窗口还没到：保留房间（等玩家回来读档）。只记一次，避免每 20 秒刷屏。
+          if (room.heldRunLogged !== true) {
+            room.heldRunLogged = true;
+            this.log?.info?.(`[lobby] ${room.code} 单人深潜保存在窗口内（${holdLeftText(hold.leftMs)}），保留房间`);
+          }
+          continue;
+        }
+        /**
+         * ★ 2026-12-01（维护者：「窗口到期就自动收掉保存房」而**不影响其他房间**）：
+         *   这是一条只对「保存中的单人深潜房」生效的独立回收规则。
+         *
+         *   以前窗口一过期，`hold` 变 null 就往下走常规判定 —— 而常规判定受
+         *   `data/room-ttl.json` 的 `enabled` 开关管（本服是 `false` = 不自动解散），
+         *   于是过期的保存房**永远不会被收**，一直占着座位、界面也一直显示「保存中」。
+         *
+         *   现在：只要这间房是「单人深潜 + 曾经在保存窗口里」（`hold` 为 null 但
+         *   屋主已经很久没回来过），就地回收，**与 ttl 开关无关**，也**不碰任何其他房间**。
+         *   判据用 `savingSoloRoom` + 「真的过了 24 小时」，不会误伤正在玩的深潜房
+         *   （那种 `savingSoloRoom` 为 false，根本进不到这里）。
+         */
+        if (!hold && this.savingSoloRoom(room) && this.savedWindowExpired(room, now)) {
+          this.log?.info?.(`[lobby] ${room.code} 单人深潜的保存窗口已到期，回收保存房`);
+          try { this.disposeRoom(room, 'expired'); } catch { /* ignore */ }
+          continue;
+        }
+        if (hold) room.heldRunLogged = false;
+      } catch { /* 判据出错时按原来的 TTL 走 */ }
       if (forever || ttlOff) continue;
       // 普通房间：从建房 / 上一局结束算起。
       // 管理员房（noExpire 但人已离线）：从「管理员离线」算起 —— 他人在的时候房间一直保留，
@@ -1304,7 +1522,8 @@ export class Lobby {
   forceStartMatchmaking(room) {
     if (!room || room.match) return;
     const humans = room.activeHumans();
-    if (!humans.length || !humans.some((s) => s.connected)) { this.disposeRoom(room, 'empty'); return; }
+    // 2026-11-29：这条解散也走统一判据（读档期间 / 还在保存窗口里的房不收）
+    if (!humans.some((s) => s.connected)) { if (!this.hasLiveHuman(room)) this.disposeRoom(room, 'empty'); return; }
     for (const s of humans) {
       s.ready = true;
       if (room.modded) s.content = 'ready';
@@ -1508,11 +1727,11 @@ case 'room.list': return this.roomList(msg);
     const room = code ? this.rooms.get(code) : null;
     // in order with the room's messages when its match runs in a match host (header "Gameplay plugins")
     if (room && this.queuedRoom(session)) {
-      this.queueEvent(room, () => { if (session.roomCode === code) session.roomCode = null; this.removeMember(room, session.playerId); });
+      this.queueEvent(room, () => { if (session.roomCode === code) session.roomCode = null; this.removeMember(room, session.playerId, { reason: 'expired' }); });
       return;
     }
     session.roomCode = null;
-    if (room) this.removeMember(room, session.playerId);
+    if (room) this.removeMember(room, session.playerId, { reason: 'expired' });
   }
 
   /**
@@ -1605,7 +1824,9 @@ case 'room.list': return this.roomList(msg);
       }
     } catch { /* 记录失败不影响踢人本身 */ }
     // 对局中被判定消极游戏时，先把人从对局里摘出来（等对局继续，但他不再参与）
-    this.removeMember(room, playerId);
+    // ★ 2026-11-29：kickIdle 有两个来源 —— sweepIdle/onIdleKick 传 reason='idle'（房间里久未操作），
+    //   platform.js 的 _removeIdle 传 'afk'（挂机判定）或 'kicked'（投票移出）。座位上的离场原因要照实留。
+    this.removeMember(room, playerId, { reason: reason === 'kicked' ? 'kicked' : 'afk' });
     if (session) {
       if (session.roomCode === room.code) session.roomCode = null;
       session.lastActiveAt = this.now();
@@ -1626,7 +1847,7 @@ case 'room.list': return this.roomList(msg);
   // room.* handlers
   // ---------------------------------------------------------------------------------------------------
 
-  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, variant: askedVariant, echo: askedEcho, experimental = null, modeId: askedMode } = {}) {
+  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, variant: askedVariant, echo: askedEcho, experimental = null, modeId: askedMode, discardSaved = false } = {}) {
     // 5–20 人实验房：只接受合法选项；独立模拟始终只有 1 个座位。
     if (experimental != null && !isExperimental(experimental)) return fail(ERR.BAD_MSG, 'invalid experimental options');
     if (mode === 'solo') experimental = null;
@@ -1693,6 +1914,29 @@ case 'room.list': return this.roomList(msg);
     if (conflict && conflict.room !== this.roomOf(session)) {
       return inUseFail(conflict);
     }
+    // ★ 2026-11-30（维护者：要有窗口提示玩家「是否返回房间」，并告知建房会删掉旧存档）：
+    //   这个账号名下有一局**正在 24 小时保存中的单人深潜**。以前这里什么都不说就让他建新房 ——
+    //   新房一建，旧存档所在的那间房没了人、过了窗口就被回收（WKMN 就是这么丢的）。
+    //   现在除非玩家**明确同意放弃**（`discardSaved: true`），否则拒绝并回一个可识别的 detail，
+    //   客户端据此弹窗：「返回存档」还是「放弃并新建」。
+    if (!discardSaved) {
+      const saved = this.savedSoloRoomOf(session);
+      if (saved) {
+        const minutes = Math.max(0, Math.ceil(Number(saved.hold.leftMs) / 60000) || 0);
+        return fail(ERR.ROOM_STARTED, `saved-run:${saved.room.code}:${minutes}`);
+      }
+    } else {
+      // 玩家选择「放弃存档，直接新建」：把那间保存房当场按 abandoned 收掉，
+      // 不能让它在后台又留 24 小时（否则同一账号会同时挂着两间房）。
+      const saved = this.savedSoloRoomOf(session);
+      if (saved) {
+        try {
+          if (saved.room.match) this.callMatch(saved.room, 'finish', { victory: false, reason: 'abandoned' });
+        } catch { /* 结算失败不阻塞建房 */ }
+        try { this.disposeRoom(saved.room, 'expired'); } catch { /* ignore */ }
+        this.log?.info?.(`[lobby] ${saved.room.code} 玩家在建房时明确放弃了保存中的单人深潜`);
+      }
+    }
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
     // the official version (header "Official versions"): resolved above (before the deepecho checks)
@@ -1748,7 +1992,17 @@ case 'room.list': return this.roomList(msg);
         this.warnOnce(`[lobby] the default plugins (${defaults.join(', ')}) cannot be applied${version !== DEFAULT_VERSION ? ` to ${version}` : ''}: ${r.error}${r.detail ? ` (${r.detail})` : ''}`);
       } else initial = r.content;
     }
-    if (cur) this.removeMember(cur, session.playerId);
+    if (cur) {
+      this.removeMember(cur, session.playerId, { reason: 'switch' });
+      // ★ 2026-11-29（维护者：「为什么 node-7 有 2 个房间显示空的也没有回合数」）：
+      //   换房（建房 / 落座 / 观战）时，旧房如果**已经没人了**（只剩 AI 座位、没有对局在跑），
+      //   就当场收掉，别留成控制台上一间「没有回合数、没有真人」的空壳房。
+      //   以前只调 removeMember：它对局中只把座位标 left（给结算/重连用，这是对的），
+      //   而对局已经结束的房则什么都不做 —— 于是玩家每打完一局就换一间，空壳房越攒越多。
+      //   `hasLiveHuman` 已经包含「保存中的单人深潜还在 24 小时窗口里」这一条，
+      //   所以保存房不会被这里误收；有真人在线 / 有对局在跑的旧房也照旧留着。
+      if (!cur.disposed && !cur.match && !this.hasLiveHuman(cur)) this.disposeRoom(cur, 'switched');
+    }
     const room = new Room(code, mode, difficulty, this.now(), version, experimental);
     room.lobby = this;
     // a laddered version (规程's solo): the asked official mode, else the first of the difficulty (标准 → 规程等级1); the
@@ -1862,9 +2116,30 @@ case 'room.list': return this.roomList(msg);
       }
       // 把座位交给当前会话
       const seat = conflict.seat;
+      /**
+       * ★ 2026-12-01（维护者：「更换设备后保存的甄选干员还有干员设置的皮肤和技能模组都变成空了」）：
+       *   换设备 = 新会话 + 同账号接管同一个座位。座位本身一直带着这些设置
+       *   （`SEAT_FIELDS` 里有 `loadout` / `ops` / `notOwned` / `diy` / `card` / `skins` 以及
+       *   各自的 `*Cs` 内容集标记），可**新会话是空的**：`session.loadout / diy / skins` 全是 null。
+       *   以前接管只换了 `playerId / name / connected`，一个设置字段都没搬 ——
+       *   于是新设备上「甄选干员（自选编队）」、干员皮肤、技能模组全部显示为空。
+       *   客户端只在**用户主动修改**时才会上报这些设置，所以不搬就等于丢了。
+       *
+       *   现在接管时把座位上的设置原样灌进新会话。顺序放在改 `playerId` **之前** ——
+       *   旧座位的设置属于「这个座位」，不属于旧的那条会话。
+       */
+      for (const k of SEAT_SETTING_FIELDS) {
+        if (seat[k] !== undefined) session[k] = seat[k];
+      }
+      // 皮肤是座位上的单独字段（其余设置走 SEAT_SETTING_FIELDS），一起搬
+      if (seat.skins && typeof seat.skins === 'object') session.skins = seat.skins;
       seat.playerId = session.playerId;
       seat.name = session.name;
       seat.connected = true;
+      // 新会话此刻是「在线、就在这间房」：把这几个与断线窗口有关的状态重置，
+      // 否则它会带着旧会话的 disconnectedAt / matchHeld 参与 hasLiveHuman 之类的判断。
+      session.disconnectedAt = null;
+      session.matchHeld = false;
       if (room.hostId === oldSeatPid) room.hostId = session.playerId;
       session.roomCode = room.code;
       session.notice = null;
@@ -1902,7 +2177,11 @@ case 'room.list': return this.roomList(msg);
     // a human takes a player seat: the version vote is void (header "Official versions") — before the seat is taken, so
     // its toast reaches the members who saw the vote (a spectator sitting down too), never a joiner who did not
     if (room.versionVote) this.voidVersionVote(room, 'members');
-    if (cur) this.removeMember(cur, session.playerId);
+    if (cur) {
+      this.removeMember(cur, session.playerId, { reason: 'switch' });
+      // 同 create：换到别的房间时，旧房若已没人（只剩 AI、没有对局在跑）就当场收掉，不留空壳房
+      if (!cur.disposed && !cur.match && !this.hasLiveHuman(cur)) this.disposeRoom(cur, 'switched');
+    }
     room.seats[idx] = this.humanSeat(idx, session, room);
     session.roomCode = room.code;
     session.notice = null;
@@ -1921,7 +2200,7 @@ case 'room.list': return this.roomList(msg);
   leave(session) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
-    this.removeMember(room, session.playerId);
+    this.removeMember(room, session.playerId, { reason: 'left' });
     return OK;
   }
 
@@ -1983,7 +2262,11 @@ case 'room.list': return this.roomList(msg);
       }
     }
     if (!wantHidden && room.spectators.length >= room.spectatorLimit()) return fail(ERR.ROOM_FULL, 'no free spectator seat');
-    if (cur) this.removeMember(cur, session.playerId);
+    if (cur) {
+      this.removeMember(cur, session.playerId, { reason: 'switch' });
+      // 同 create：换去观战时，旧房若已没人（只剩 AI、没有对局在跑）就当场收掉，不留空壳房
+      if (!cur.disposed && !cur.match && !this.hasLiveHuman(cur)) this.disposeRoom(cur, 'switched');
+    }
     if (wantHidden) {
       // 同样先去重：刷新会换 playerId，只按 playerId 判断会留下多条隐身观战记录。
       // 依据与普通观战一致：playerId / accountId / token（游客靠 token）。
@@ -2065,7 +2348,7 @@ case 'room.list': return this.roomList(msg);
     const target = this.registry.byId(playerId);
     const wasHere = !!target && target.roomCode === room.code;
     const replay = this.replayFor(room, playerId);
-    this.removeMember(room, playerId);
+    this.removeMember(room, playerId, { reason: 'kicked' });
     if (wasHere) {
       // like room.kick: now, or on the next resume (with the result replay, as after the grace timeout)
       if (target.connected) sendSession(target, { t: 'room.closed', reason: 'kicked' });
@@ -3009,7 +3292,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     const kicked = this.registry.byId(target.playerId);
     const wasHere = !!kicked && kicked.roomCode === room.code;
     const replay = this.replayFor(room, target.playerId);
-    this.removeMember(room, target.playerId);
+    this.removeMember(room, target.playerId, { reason: 'kicked' });
     if (wasHere) {
       if (kicked.connected) sendSession(kicked, { t: 'room.closed', reason: 'kicked' });
       else { kicked.notice = 'kicked'; kicked.pendingResult = replay; }
@@ -3901,6 +4184,34 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       } catch { return null; }
     })();
     const gd = (local && m.gd) || versionGd || null;
+    /**
+     * 一行盟约数据（来自 `m.public` 的 players[]、结算行、或房间缓存的 `liveSquads`）→ 榜上那一条。
+     * ★ 2026-12-01：从下面原位置**提到这里**，因为「异常结束」分支也要用它 —— 见维护者的
+     * 「要对应排行榜需要的内容提交：回合数、核心盟约、最高层数、玩家名字」。
+     */
+    const squadFromRow = (row) => {
+      const bonds = Array.isArray(row && row.bonds) ? row.bonds : [];
+      const live = bonds.filter((b) => b && Number(b.count) > 0);
+      // 只显示**最高的一个已激活核心盟约**（口径与维护者 2026-11-07 晚一致）：
+      // 层数优先、同层比人数、再同按 bondOrder 靠前。跨进程没有 gd 的 isCore，
+      // 那就退一步在所有已激活盟约里挑层数最高的（榜上不会因此空着）。
+      let best = null;
+      for (const b of live) {
+        if (b.active !== true) continue;
+        const core = gd ? !!gd.bond(b.bondId)?.isCore : false;
+        if (gd && !core) continue;
+        const n = Math.max(0, Math.floor(Number(b.layers) || 0));
+        const count = Math.max(0, Math.floor(Number(b.count) || 0));
+        const order = gd ? Number(gd.bond(b.bondId)?.bondOrder) || 0 : 0;
+        if (!best || n > best.n || (best && n === best.n && count > best.count)
+          || (best && n === best.n && count === best.count && order < best.order)) {
+          best = { id: b.bondId, n, count, order };
+        }
+      }
+      const name = best && best.id ? (gd ? (gd.bond(best.id) || {}).name || best.id : best.id) : null;
+      const maxLayers = Math.max(0, ...live.map((b) => Math.max(0, Math.floor(Number(b.layers) || 0))));
+      return { name: row && row.name, cores: name ? [name] : [], bonds: live.length, maxLayers };
+    };
     // ★ 2026-11-25：异常结束（宿主卡死 / 崩溃）单独走一条路 —— 用房间记得的最后回合当深度，
     //   玩家名单取房间座位（真人），盟约明细拿不到就留空。至少「打到第几层」留得下来。
     if (abnormal) {
@@ -3909,12 +4220,23 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       const seats = (Array.isArray(room.seats) ? room.seats : [])
         .filter((s) => s && s.isBot !== true && typeof s.name === 'string' && s.name);
       if (!seats.length) return;
+      /**
+       * ★ 2026-12-01（维护者：「要对应排行榜需要的内容提交，回合数、核心盟约、最高层数、玩家名字」）：
+       *   这一支以前是 `squads: []` —— 榜上「核心盟约」「最高层数」两列全空，只剩深度和名字。
+       *   现在用 `room.liveSquads`（`matchBroadcast` 每帧 `m.public` 顺手缓存的真人盟约行）。
+       *   它只在内存里、不写进房间文档：广播每秒都在变，进文档会让 `roomKey` 每帧都变、
+       *   每帧重写一次 Redis。重启后由恢复的对局重新广播、自然补齐。
+       *   缓存没有时（例如刚恢复还没广播就回收）退回按座位名记 —— 与以前一致，不会更差。
+       */
+      const stash = Array.isArray(room.liveSquads) ? room.liveSquads : [];
+      const squads = stash.length ? stash.map(squadFromRow) : [];
       const entry = echoBoardEntry({
         depth: lastRound,
         round: lastRound,
         victory: false,
-        players: seats.map((s) => s.name),
-        squads: [],
+        // 名字优先用缓存的（真人、且与 squads 一一对应），没有才退回座位
+        players: squads.length ? squads.map((s) => s.name) : seats.map((s) => s.name),
+        squads,
         clearMs: 0,
         at: this.now(),
         roomCode: room.code,
@@ -3939,30 +4261,6 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     // 同上：玩家名一栏也不能出现 AI（第二期下半榜一直是纯真人）
     const namesOfRowsHuman = (rowsOf || []).filter((r) => r && r.isBot !== true && typeof r.name === 'string').map((r) => r.name);
     const names = namesOfLocal.length ? namesOfLocal : namesOfRowsHuman;
-    /** summary 的 bond 行 → 核心盟约 / 最高层数（没有 gd 时名字用 bondId 兜底）。 */
-    const squadFromRow = (row) => {
-      const bonds = Array.isArray(row && row.bonds) ? row.bonds : [];
-      const live = bonds.filter((b) => b && Number(b.count) > 0);
-      // 只显示**最高的一个已激活核心盟约**（口径与维护者 2026-11-07 晚一致）：
-      // 层数优先、同层比人数、再同按 bondOrder 靠前。跨进程没有 gd 的 isCore，
-      // 那就退一步在所有已激活盟约里挑层数最高的（榜上不会因此空着）。
-      let best = null;
-      for (const b of live) {
-        if (b.active !== true) continue;
-        const core = gd ? !!gd.bond(b.bondId)?.isCore : false;
-        if (gd && !core) continue;
-        const n = Math.max(0, Math.floor(Number(b.layers) || 0));
-        const count = Math.max(0, Math.floor(Number(b.count) || 0));
-        const order = gd ? Number(gd.bond(b.bondId)?.bondOrder) || 0 : 0;
-        if (!best || n > best.n || (n === best.n && count > best.count)
-          || (n === best.n && count === best.count && order < best.order)) {
-          best = { id: b.bondId, n, count, order };
-        }
-      }
-      const name = best && best.id ? (gd ? (gd.bond(best.id) || {}).name || best.id : best.id) : null;
-      const maxLayers = Math.max(0, ...live.map((b) => Math.max(0, Math.floor(Number(b.layers) || 0))));
-      return { name: row && row.name, cores: name ? [name] : [], bonds: live.length, maxLayers };
-    };
     // 本进程：沿用原来的峰值口径（`bondPeak` 优先，团灭后现算全是 0）
     const squadFromPlayer = (ps) => {
       const peak = ps.bondPeak && typeof ps.bondPeak === 'object' ? ps.bondPeak : null;
@@ -4089,10 +4387,21 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     // "Official versions"; its members were told: proxy.js)
     const why = summary && typeof summary.reason === 'string' && /^(?:plugin|version)-/.test(summary.reason) ? ` (${summary.reason}${summary.detail ? `: ${summary.detail}` : ''})` : '';
     this.log.info(`[lobby] ${room.code} match #${room.matchCount} ended${why}`);
+    // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+    //   以前这里无条件把已离场的座位清成 null。对**保存中的单人深潜房**是致命的 ——
+    //   座位是「这局属于谁、还剩多久」的唯一线索，清掉之后：
+    //     · `savedRunHoldOf` 找不到真人座位 → 不算保存；
+    //     · `hasLiveHuman` 判空 → 房间被 dispose；
+    //     · 墓碑里 `seats:[null,null,null,null]`，重启后也没法把它认回来。
+    //   现场就是 WKMN（玩家「12」，深度 44）。现在：还在 24 小时窗口里的单人深潜房**保留座位**
+    //   （它本来就要靠这个座位读档），其余情况照旧清空。
+    const keepSavedSeat = (() => {
+      try { return !!this.savedRunHold(room, this.now()); } catch { return false; }
+    })();
     for (let i = 0; i < room.seats.length; i++) {
       const s = room.seats[i];
       if (!s || s.isBot) continue;
-      if (s.left) { room.seats[i] = null; continue; }
+      if (s.left) { if (!keepSavedSeat) room.seats[i] = null; continue; }
       s.ready = false;
       if (!s.connected) this.startGrace(room, s);
     }
@@ -4122,7 +4431,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     for (const s of room.spectators) if (!s.connected) this.startGrace(room, s);
     const host = room.hostId ? room.seatOf(room.hostId) : null;
     if (!host || host.isBot || host.left) this.migrateHost(room);
-    if (room.activeHumans().length === 0) this.disposeRoom(room, 'empty');
+    if (!this.hasLiveHuman(room)) this.disposeRoom(room, 'empty');
     else {
       this.broadcastState(room);
       // its plugins changed on disk during the match: the host can apply them again now
@@ -4151,6 +4460,23 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       const r = Number(msg.round);
       if (Number.isSafeInteger(r) && r >= 0) room.liveRound = r;
       if (typeof msg.phase === 'string') room.livePhase = msg.phase;
+      /**
+       * ★ 2026-12-01（维护者：「房间被清理了记录依然要提交到排行榜，而且要有排行榜需要的内容」）：
+       *   顺手把真人的盟约行缓存到房间上，供**房间被回收时**补记成绩用。
+       *
+       *   为什么需要：回收那一刻宿主对局（规程房）的 `room.match` 是 MatchProxy，拿不到
+       *   `m.order` / 玩家盟约，榜上「核心盟约」「最高层数」只能是空的。
+       *   `m.public` 的 players[] 里本来就有 `bonds`（views.js bondList），这是唯一能拿到的来源。
+       *
+       *   为什么**只放内存、不写进房间文档**：`m.public` 每帧都变，进了文档就会进 `roomKey`，
+       *   于是每一帧都重写一次 Redis（`docWrites` 会从「每 10 秒 1 次」变成「每秒好几次」）。
+       *   重启后缓存自然消失，但那时对局恢复完会重新广播、很快又补齐。
+       */
+      if (Array.isArray(msg.players)) {
+        room.liveSquads = msg.players
+          .filter((p) => p && p.isBot !== true && typeof p.name === 'string' && Array.isArray(p.bonds))
+          .map((p) => ({ name: p.name, bonds: p.bonds }));
+      }
     }
     const data = this.broadcastRoom(room, msg, encoded);
     if (data == null) return;
@@ -4303,7 +4629,7 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     }
     if (!room.match) return fail(ERR.WRONG_PHASE, 'no running match');
     if (msg.t === 'g.leave') {
-      this.removeMember(room, session.playerId);
+      this.removeMember(room, session.playerId, { reason: 'left' });
       return OK;
     }
     // a spectator only watches (header): nothing else of it ever reaches the match.
@@ -4466,6 +4792,34 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
    * 就当作遗留座位，交给调用方清理掉再继续，不再拦截。
    * `stale` 在返回值里标明，方便调用方决定怎么处理。
    */
+  /**
+   * 这个账号名下**正在 24 小时保存中的单人深潜房**（没有就 null）。
+   *
+   * 与 `accountRoomConflict` 分开：那一个回答「有没有挡路的座位」（同一账号只能占一处），
+   * 这一个回答「有没有一局存档在等他」—— 两者在**重启之后**正好分工相反：
+   * 重启后座位被标成 `left`，`accountRoomConflict` 会跳过它，可存档明明还在。
+   * @param {any} session
+   * @returns {{ room: any, hold: any } | null}
+   */
+  savedSoloRoomOf(session) {
+    const accountId = session && session.accountId != null ? String(session.accountId) : null;
+    if (!accountId) return null;
+    const now = this.now();
+    for (const room of this.rooms.values()) {
+      if (!room || room.disposed || room.match) continue;
+      const hold = this.savedRunHold(room, now);
+      if (!hold) continue;
+      const seats = Array.isArray(room.seats) ? room.seats.filter((s) => s && !s.isBot) : [];
+      if (seats.length !== 1) continue;
+      const seat = seats[0];
+      const seatAccount = seat.accountId != null ? String(seat.accountId)
+        : (this.registry?.byId?.(seat.playerId)?.accountId != null ? String(this.registry.byId(seat.playerId).accountId) : null);
+      if (seatAccount !== accountId) continue;
+      return { room, hold };
+    }
+    return null;
+  }
+
   accountRoomConflict(session) {
     const accountId = session.accountId;
     // 座位上的 accountId 可能是 null：建房/落座时 hello 里还没带账号令牌（令牌是异步补发的），
@@ -4639,7 +4993,7 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     }
     if (removed) {
       if (room.hostId && !room.seatOf(room.hostId)) this.migrateHost(room);
-      if (!room.activeHumans().some((s) => s && s.guest !== true)) this.disposeRoom(room, 'empty');
+      if (!this.hasLiveHuman(room)) this.disposeRoom(room, 'empty');
       else this.broadcastState(room);
     }
     return removed;
@@ -4676,7 +5030,7 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
         this.log.info(`[lobby] ${room.code} 清理账号 ${accountId} 的遗留座位（旧会话 ${seat.playerId}，未连接）`);
         if (room.hostId === seat.playerId || !room.hostId) this.migrateHost(room);
         // 同 removeMember：没有注册玩家了（空房或只剩游客）就解散
-        if (!room.activeHumans().some((s) => s && s.guest !== true)) this.disposeRoom(room, 'empty');
+        if (!this.hasLiveHuman(room)) this.disposeRoom(room, 'empty');
         else this.broadcastState(room);
       }
       for (let i = room.spectators.length - 1; i >= 0; i--) {
@@ -4730,9 +5084,16 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
   /**
    * Remove a human from a room permanently (leave, grace timeout, expiry, switching rooms).
    * In LOBBY the seat is freed; during a match it is marked departed and match.onLeave is called.
+   *
+   * ★ 2026-11-29（维护者：「被踢」和「离线」不要用同一个状态显示）：`left` 只说明「这个座位
+   *   永久离场了」，看不出为什么。`reason` 把原因留下来（`seat.leftReason`），写进房间文档
+   *   （lobbyState 的 SEAT_FIELDS）→ 控制台/后台显示成「已离场 · 挂机移出」而不是含糊的「离线」。
+   *   取值：'kicked'（投票/房主移出）/ 'afk'（挂机判定）/ 'left'（自己退出）/ 'expired'
+   *   （重连窗口到期）/ 'timeout'（掉线宽限到期）/ 'switch'（换房/换座位）/ null（未知）。
    * @param {Room} room @param {string} playerId
+   * @param {{ reason?: string }} [opts]
    */
-  removeMember(room, playerId) {
+  removeMember(room, playerId, { reason = null } = {}) {
     const session = this.registry.byId(playerId);
     if (session && session.roomCode === room.code) session.roomCode = null;
     this.clearGrace(playerId);
@@ -4744,6 +5105,8 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
       seat.left = true;
       seat.connected = false;
       seat.ready = false;
+      // 离场原因跟着座位走（只有对局中的座位会保留在 seats 里，见上面 lobbyState 的注释）
+      if (reason) seat.leftReason = reason;
       this.callMatch(room, 'onLeave', playerId);
     } else {
       room.seats[seat.seat] = null;
@@ -4754,10 +5117,17 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     // 最后一批在线的人离开了：其余掉线队友的恢复窗口从这里重新起算（见 refreshMatchWindows）
     if (room.match) this.refreshMatchWindows(room);
     if (room.hostId === playerId) this.migrateHost(room);
+    // ★ 2026-11-29（维护者：node-7 控制台出现 2 个「空的、没有回合数」的房间）：
+    //   真人换房 / 退出后，房间里可能只剩 **AI 座位**。对局进行中我们只把座位标成 left（给结算与重连），
+    //   房间本体留着是对的；但**没人之后必须记下时刻**，否则 sweepOldRooms 只能从 createdAt 起算 ——
+    //   而那可能已经是几小时前，于是这些「只剩 AI 的空壳房」在控制台上赖着不走
+    //   （UI 上就是一间没有回合数、没有真人的空房）。
+    //   掉线分支本来就在 onDisconnect 里记（1573 行），换房/退出这条路径以前**没有**记。
+    if (!room.activeHumans().some((s) => s && s.connected)) room.lastHumanLeftAt = this.now();
     // 没有注册玩家了（空房，或只剩游客）：解散。
     // 只剩游客时必须解散 —— migrateHost 不再把房主给游客，
     // 留着就是一间没有房主、谁也开不了局的僵尸房。
-    if (!room.activeHumans().some((s) => s && s.guest !== true)) this.disposeRoom(room, 'empty');
+    if (!this.hasLiveHuman(room)) this.disposeRoom(room, 'empty');
     else this.broadcastState(room);
   }
 
@@ -4860,7 +5230,7 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
         session.notice = 'timeout';
         session.pendingResult = this.replayFor(room, playerId); // still shown after room.closed on resume
       }
-      this.removeMember(room, playerId);
+      this.removeMember(room, playerId, { reason: 'timeout' });
     }, this.opts.lobbyGraceMs);
     t.unref?.();
     this.graceTimers.set(playerId, t);
@@ -4916,8 +5286,30 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
    */
   disposeRoom(room, reason) {
     if (room.disposed) return;
+    // ★ 2026-11-29（维护者：保存中的深潜房重启后消失）：读档期间**不因 `empty` 收房** ——
+    //   启动时注册表是空的，恢复流程里任何一次「没人在了」都是假象；真的该收的由
+    //   releaseRestoredRooms() 在读档结束后统一收，那时重连窗口已经挂好、判据才是准的。
+    //   `expired`（真的过了 24 小时）、管理员手动关房、进程退出仍然照常生效。
+    if (reason === 'empty' && this.disposeHold !== true && this.roomHoldsRestore(room)) {
+      this.log?.info?.(`[lobby] ${room.code} 读档期间暂不回收（empty）；读档结束后由 releaseRestoredRooms 统一判`);
+      return;
+    }
     // 记下回收原因：persister 的墓碑（tomb:<房号>）要把它一起存，运维复盘时才知道是谁删的（维护者 2026-11-09）
     room.disposeReason = reason;
+    /**
+     * ★ 2026-12-01（维护者：「增加之后如果房间被清理了记录依然会被提交到排行榜信息中」）：
+     *   房间被回收 = 这一局再也没有「结算」的机会了。以前只有两条路会写深渊回响排行榜：
+     *     · `onMatchEnd`（正常打完 / 被打断，结算里带 summary）
+     *     · `abortRestoredMatch`（重启后恢复失败）
+     *   其余回收路径 —— TTL 到期、空房解散、24 小时保存窗口过期、管理员关房、进程退出 ——
+     *   都把房间连同玩家打到的深度**一起删掉**，排行榜上一条记录都没有。
+     *   现在统一在回收之前补一次。`_recordEchoBoard` 自己会：
+     *     · 跳过普通房（非 deepecho）、调过参的房（`echoCfg` 不进榜）、作弊控制台房；
+     *     · 在对局**已经结束**时因为 `liveRound` 已被 `onMatchEnd` 清零而直接 return
+     *       —— 所以正常结算过的那一局不会被记两次。
+     *   回收原因一并传进去（`empty` / `expired` / …），便于事后区分「打完没打」。
+     */
+    try { this.recordAbortedEchoRun(room, reason); } catch (e) { this.log?.warn?.(`[lobby] ${room.code} echo board record failed (${e.message})`); }
     // 房间被删前的最后一次机会（persister 的墓碑钩子）：这一刻 match / seats / 检查点都还完整。
     // 钩子自己吞掉异常 —— 写不了墓碑也不能挡住回收（持久化是尽力而为）。
     if (typeof this.onRoomDisposing === 'function') {

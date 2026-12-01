@@ -24,7 +24,7 @@ import { Session } from '../net.js';
 // SOLO_RECONNECT_FALLBACK_SEC：单人房「24 小时保存」的兜底时长（官方 singleReconnectTime 缺失时用它）。
 // 这里已经 import 了 Room，同一个模块再多取一个常量不会新增依赖边。
 import { Room } from '../lobby.js';
-import { soloHoldOf } from '../soloHold.js';
+import { savedRunHoldOf, soloHoldOf } from '../soloHold.js';
 import { experimentalOptions, isExperimental } from '../../shared/experimental.js';
 import { DIFFICULTIES, ROOM_CODE_LEN } from '../../shared/constants.js';
 
@@ -53,7 +53,15 @@ const SEAT_FIELDS = ['seat', 'playerId', 'name', 'isBot', 'ready', 'left', 'conn
   // 必须一起存进 Redis，否则 matchmaker 从 Redis 读房间时看不到这个字段。
   'admin',
   // 游客标记：游客不能当选房主（lobby.js migrateHost），也要让控制台区分「游客」。
-  'guest'];
+  'guest',
+  // 离场原因（2026-11-29，维护者：「被踢」和「离线」不要用同一个状态显示）：
+  // `left` 只说明座位永久离场了，看不出为什么。原因写在 seat.leftReason（lobby.removeMember 的 opts.reason），
+  // 跟着座位一起进 Redis —— matchmaker roomInfo() / 控制台据此显示「已离场 · 挂机移出」。
+  // 取值见下面 LEFT_REASONS（未知时整条不写，存档与以前逐字节一致）。
+  'leftReason'];
+
+/** 座位永久离场的原因（room.state / Redis / 控制台同一套词）。 */
+export const LEFT_REASONS = Object.freeze(['afk', 'kicked', 'left', 'expired', 'timeout', 'switch']);
 
 /** A room the document can carry: not disposed, no gameplay plugins. */
 export function persistableRoom(room) {
@@ -79,7 +87,10 @@ export function persistableRoom(room) {
  * @returns {{ since: number, until: number, windowMs: number, name: string, playerId: string } | null}
  */
 export function soloHoldDoc(room, sessionOf) {
-  const hold = soloHoldOf(room, sessionOf);
+  // ★ 2026-11-30：`soloHoldOf` 要求 `room.match` 活着，而**一局打完**之后 match 就被置空了 ——
+  //   于是房间文档里的 soloHold 会凭空消失，控制台和 /api/account/room 都以为「没有存档」。
+  //   现在退回 `savedRunHoldOf`（同一条窗口判据，但不要求 match），两种阶段都能算出窗口。
+  const hold = soloHoldOf(room, sessionOf) || savedRunHoldOf(room);
   if (!hold) return null;
   // leftMs 是**给页面用的**（room.state.soloHold），文档里只存不随时间变化的那几个字段
   return { since: hold.since, until: hold.until, windowMs: hold.windowMs, name: hold.name, playerId: hold.playerId };
@@ -212,8 +223,14 @@ export function snapshotLobby({ registry, lobby, matchRef, now = Date.now(), kin
  */
 export function soloLikeRoomDoc(r) {
   if (!plain(r) || !['solo', 'coop'].includes(String(r.mode))) return false;
-  // 没开局的房间不在此列：那时没人拿过 24 小时窗口
-  if (!r.match && r.matchLive !== true) return false;
+  // 没开局的房间不在此列：那时没人拿过 24 小时窗口。
+  // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+  //   「开过局」的判据不能只看 `match` / `matchLive` —— **一局打完**之后 `onMatchEnd` 会把
+  //   `room.match` 置空、`matchLive` 置 false，可存档明明还在 24 小时窗口里。
+  //   以前这里返回 false，于是读档时这个会话的窗口被砍到 30 分钟
+  //   （`Math.min(ownRaw, RESTORED_WINDOW_CAP_MS)`）→ 会话当场过期 → 房间没人持有窗口 → 被回收。
+  //   这正是「更新重启后保存的单人房间没了」的直接原因。房间文档带 `soloHold` 就是权威证据。
+  if (!r.match && r.matchLive !== true && !r.soloHold) return false;
   if (r.mode === 'solo') return true;
   // 只有深潜房才享受 24 小时（普通同盟房无论几个真人都走 15 分钟）
   if (String(r.variant) !== 'deepecho') return false;
@@ -282,6 +299,15 @@ export function restoreLobby({ doc, registry, lobby, now = Date.now(), log = nul
     try {
       const room = roomFrom(r, restored, lobby, now) || fallbackRoom(r, lobby, now);
       if (!room) { out.dropped++; continue; }
+      // ★ 2026-11-29（维护者：保存中的深潜房重启后就消失）：**读档回来的房间一律先冻结**。
+      //   原因：启动时注册表是空的，roomFrom 会把「会话没回来」的座位全部标成 left —— 于是
+      //   activeHumans() 变成 0，恢复流程里任何一次「空房就解散」（removeMember / aborted match 收尾 /
+      //   rollReplay 判空）都会把「还在 24 小时窗口里」的保存房当场 dispose 掉。
+      //   soloHoldOf 在扫描/回收里是对的，但它根本轮不到：房间在恢复途中就自己注销了。
+      //   现在：persister.restore() 全部跑完、重连窗口与宽限期都挂好之后，由
+      //   Lobby.releaseRestoredRooms() 统一解除冻结。冻结期间的判空一律视为「还有救」。
+      room.restorePending = true;
+      room.disposeReason = null;
       lobby.rooms.set(room.code, room);
       room.restoredAt = now;
       out.rooms++;
@@ -290,6 +316,7 @@ export function restoreLobby({ doc, registry, lobby, now = Date.now(), log = nul
       else for (const s of [...room.activeHumans(), ...room.spectators]) lobby.startGrace(room, s);
     } catch (e) { out.dropped++; log?.warn?.(`[persist] room ${r?.code} was not restored (${e.message})`); }
   }
+  out.restoredRooms = [...lobby.rooms.values()].filter((x) => x && x.restorePending).map((x) => x.code);
   // a session whose room did not come back is in no room
   for (const s of restored.values()) {
     const room = s.roomCode ? lobby.rooms.get(s.roomCode) : null;
@@ -332,8 +359,18 @@ function roomFrom(r, sessions, lobby, now) {
   // ★ 2026-11-25：恢复房间的官方模式 id（规程的 mode_single_15/16 等）。没有就留空，
   //   startMatch 会按房间版本重新解析（ladderMode），不会再拼出规程没有的 mode_single_<难度>。
   room.modeId = typeof r.modeId === 'string' && r.modeId ? r.modeId : undefined;
-  room.liveRound = Number.isSafeInteger(r.liveRound) && r.liveRound >= 0 ? r.liveRound : 0;
-  room.livePhase = typeof r.livePhase === 'string' ? r.livePhase : null;
+  // ★ 2026-12-01（维护者：房间 MMKN 所在节点重启后，「控制台显示准备中、回合数没有了」）：
+  //   `matchLive` 在房间文档里是 `!!room.match`（**写档那一刻**的真相），可它一旦被读回来就
+  //   **再也没人清**：`roomFrom` / `fallbackRoom` 都只重建 Room，不会重建对局本体
+  //   （对局由 persister 的 restoreMatch 另起一步接回来，失败就永远接不回来）。
+  //   于是崩溃时对局还活着 → 存下 `matchLive: true` → 重启后对局没回来、`match` 是 null，
+  //   而控制台的 `started` 仍按 `matchLive` 判成 true → 显示「准备中」，回合数却是 0/空。
+  //   这里在读档重建的这一刻就把它归零：对局真的恢复了，`startMatch` 会重新写这些字段。
+  //   （`liveRound` / `livePhase` 同理 —— 它们描述的是「活着的对局进度」，重建时还没有。）
+  room.liveRound = 0;
+  room.livePhase = null;
+  room.matchKey = null;
+  room.matchKeys = null;
   if (inMatch) {
     room.matchKey = typeof r.matchKey === 'string' ? r.matchKey : null;
     room.matchKeys = Array.isArray(r.matchKeys) ? new Set(r.matchKeys.filter((k) => typeof k === 'string')) : null;
@@ -351,7 +388,9 @@ function roomFrom(r, sessions, lobby, now) {
       const session = sessions.get(seat.playerId);
       if (!session || session.roomCode !== r.code) {
         if (!inMatch) return; // a lobby seat whose player is gone is simply free
-        seat.left = true; // a running match: the seat departs once the match is back
+        // a running match: the seat departs once the match is back（原因：重启后会话没回来）
+        seat.left = true;
+        seat.leftReason = seat.leftReason || 'expired';
       }
     }
     room.seats[i] = seat;
@@ -359,8 +398,19 @@ function roomFrom(r, sessions, lobby, now) {
   room.spectators = (Array.isArray(r.spectators) ? r.spectators : [])
     .filter((s) => plain(s) && sessions.get(s.playerId)?.roomCode === r.code && !room.seatOf(s.playerId))
     .map((s) => ({ playerId: s.playerId, name: String(s.name || ''), connected: false, ...(s.owner ? { owner: true } : {}) }));
-  if (!(typeof room.validCapacity === 'function' ? room.validCapacity : (() => true))() || !room.activeHumans().length) return null;
-  room.hostId = room.activeHumans().some((s) => s.playerId === r.hostId) ? r.hostId : room.activeHumans()[0].playerId;
+  // ★ 2026-11-29：座位可能全被判成 left（会话没回来）。只要房间里还有记事座位，就还得重建 ——
+  //   它可能是「还在 24 小时保存窗口里」的深潜房，交给 Lobby.hasLiveHuman / releaseRestoredRooms 判定；
+  //   以前这里 `!room.activeHumans().length` 直接 return null，那间房连重建的机会都没有。
+  const anySeat = room.seats.some((s) => s && !s.isBot);
+  if ((typeof room.validCapacity === 'function' ? room.validCapacity : (() => true))() === false
+    || (!room.activeHumans().length && !anySeat)) return null;
+  const live = room.activeHumans();
+  if (live.length) room.hostId = live.some((s) => s.playerId === r.hostId) ? r.hostId : live[0].playerId;
+  else {
+    // 只剩离场座位：房主记在文档里（后面 migrateHost / release 时会再算）
+    const mine = room.seats.find((s) => s && s.playerId === r.hostId);
+    room.hostId = mine ? r.hostId : null;
+  }
   return room;
 }
 
@@ -376,6 +426,12 @@ function fallbackRoom(r, lobby, now) {
     room.adminCreated = r.adminCreated === true;
     room.noExpire = room.adminCreated;
     room.matchCount = Number.isSafeInteger(r.matchCount) ? r.matchCount : 0;
+    // ★ 2026-12-01（同 roomFrom：控制台「准备中但回合数没了」）：兜底重建也把对局进度归零 ——
+    //   文档里的 `matchLive` / `liveRound` 是**写档那一刻**的旧值，重建出来的房间此刻还没有对局。
+    room.liveRound = 0;
+    room.livePhase = null;
+    room.matchKey = null;
+    room.matchKeys = null;
     room.aiPicksLast = r.mode === 'coop' && r.aiPicksLast === true;
     // 同 roomFrom：恢复「最后一个人离开的时刻」
     if (Number.isFinite(r.lastHumanLeftAt) && r.lastHumanLeftAt > 0) room.lastHumanLeftAt = Number(r.lastHumanLeftAt);
@@ -391,7 +447,12 @@ function fallbackRoom(r, lobby, now) {
         isBot: !!s.isBot,
         connected: false,
         ready: false,
-        left: false,
+        // ★ 2026-11-29（维护者：「需要保证节点重启以后被踢出的状态依然存在」）：
+        //   兜底重建也必须带上离场状态与原因 —— 以前这里写死 `left: false`，于是走 fallback 的房间
+        //   一重启，被挂机/投票移出的座位就「复活」成普通离线座位（控制台显示「离线」而不是「已离场」）。
+        left: !s.isBot && s.left === true,
+        ...(!s.isBot && s.left === true && typeof s.leftReason === 'string' && s.leftReason
+          ? { leftReason: s.leftReason } : {}),
         skins: {},
         // 本服：兜底重建也必须带上管理员标记，否则房间一旦走 fallback 恢复
         // （日志「restored by fallback」），座位上的 admin 就丢了，开局后 ps.admin=false，

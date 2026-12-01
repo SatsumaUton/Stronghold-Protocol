@@ -396,8 +396,16 @@ export class LobbyPersister {
     // every stored record is rewritten (restored) or deleted (not restored) by the first round
     for (const r of doc.sessions) if (typeof r?.playerId === 'string') this.sessionsStored.set(r.playerId, []);
     for (const r of doc.rooms) if (typeof r?.code === 'string') this.roomsStored.set(r.code, []);
+    // ★ 2026-11-29：读档全程冻结「空房就解散」（见 lobby.disposeRoom / releaseRestoredRooms）。
+    //   restoreLobby 会在恢复前先把房间放进 restoreHold；这里再兜一层 —— 读档途中新增的房间
+    //   （例如恢复某个对局时顺手建出来的）同样受保护，直到下面 release 为止。
+    try { this.lobby.markRestoreStart?.(); } catch { /* 老版本 Lobby 没有这两个方法 */ }
     const result = restoreLobby({ doc, registry: this.registry, lobby: this.lobby, now: this.now(), log: this.log });
-    if (!result.ok) { this.log.warn?.(`[persist] saved lobby not restored (${result.reason})`); return result; }
+    if (!result.ok) {
+      try { this.lobby.releaseRestoredRooms?.({ log: this.log }); } catch { /* ignore */ }
+      this.log.warn?.(`[persist] saved lobby not restored (${result.reason})`);
+      return result;
+    }
     this.counts.restoredSessions += result.sessions;
     this.counts.restoredRooms += result.rooms;
     let matches = 0;
@@ -431,6 +439,12 @@ export class LobbyPersister {
       }
     }
     if (!this.cluster) this.counts.restoredMatches += matches;
+    // ★ 2026-11-29：读档结束才解除冻结 —— 这时候重连窗口、宽限期、对局都挂好了，
+    //   「空房 / 过了 24 小时」的判据才是准的（见 lobby.releaseRestoredRooms）。
+    try {
+      const released = this.lobby.releaseRestoredRooms?.({ log: this.log }) || [];
+      if (released.length) this.log.info?.(`[persist] ${released.length} restored room(s) were empty at the end of the restore: ${released.join(',')}`);
+    } catch (e) { this.log.warn?.(`[persist] releaseRestoredRooms failed: ${e.message}`); }
     this.log.info?.(`[persist] restored ${result.sessions} session(s) (${result.expired} expired), ${result.rooms} room(s), ${matches} match(es)${this.cluster ? ' being placed' : ''}`);
     return { ...result, matches };
   }

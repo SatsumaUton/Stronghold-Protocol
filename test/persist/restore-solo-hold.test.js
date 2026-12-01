@@ -174,6 +174,9 @@ test('sweepOldRooms：保存中的单人房不按 15 分钟 TTL 回收，等它�
   assert.notEqual(room.disposed, true, '24 小时之内都要留着');
 
   // 过了 24 小时才回收
+  // 2026-11-29：读档结束要 release 一次，才代表「读档完成、判据生效」（见 Lobby.releaseRestoredRooms）。
+  //   以前这里是裸 sweepOldRooms；现在冻结期内不做判空，测试必须先走完读档的收尾。
+  lobby.releaseRestoredRooms({ log: quiet });
   t = leftAt + 25 * HOUR;
   lobby.sweepOldRooms();
   assert.equal(room.disposed, true, '过了 24 小时才回收');
@@ -188,6 +191,8 @@ test('sweepOldRooms：普通房（不是保存中的单人房）仍然 15 分钟
   const room = lobby.rooms.get('ABCD');
   room.match = { stub: true };
   for (const s of [...registry.all()]) registry.remove(s);
+  // 读档收尾：解除冻结后，普通房照旧按 15 分钟僵尸房回收（冻结只保护「读档途中」）
+  lobby.releaseRestoredRooms({ log: quiet });
   t = leftAt + 16 * MIN;
   lobby.sweepOldRooms();
   assert.equal(room.disposed, true, '普通房维持原样（15 分钟僵尸房回收）');
