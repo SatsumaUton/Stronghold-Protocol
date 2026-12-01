@@ -1241,6 +1241,15 @@
 /* square (the lobby's gear alone): the label box drops out so the gear sizes and centres against the button, like an `icon` */
 .settings-btn.btn--square .btn__label { display: contents; }
 .settings-btn.btn--square .btn__icon { width: 62%; height: 62%; } /* the gear glyph is drawn smaller in its box than the book */
+/* 2026-12-02：上面的 62% 在「按钮本身被压小」时会把齿轮缩得几乎看不见（维护者：大厅看设置按钮图标很小）。
+   给它一个绝对下限，与 0.4.1 的 44px 最小点击区一致：无论父级多小，齿轮都画到至少 20px。 */
+.settings-btn .btn__icon,
+.settings-btn.btn--square .btn__icon {
+  width: max(62%, max(.22rem, 20px));
+  height: max(62%, max(.22rem, 20px));
+  min-width: max(.22rem, 20px);
+  min-height: max(.22rem, 20px);
+}
 .set-list { display: flex; flex-direction: column; gap: .16rem; padding-top: .06rem; }
 .set-row { display: grid; grid-template-columns: minmax(0, 3.3rem) minmax(0, 1fr) auto; align-items: center; gap: .18rem; min-height: .44rem; }
 /* The label column may shrink (the label wraps) instead of pushing its control out of the modal: at 设置 →「文字大小」
