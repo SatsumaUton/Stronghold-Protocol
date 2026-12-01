@@ -2756,4 +2756,7 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
   z-index: 2;
 }
 .hub-side::-webkit-scrollbar { display: none; }
-.theme-entry { z-index: 3; }
+.theme-entry { z-index: 6; }
+/* 左下角那颗「更换主题」：无论左栏/提示面板怎么排，主题按钮永远在最上面一层。
+   （维护者连续两次反馈被反馈板那类元素压住文字；左栏已留 padding，这里再加一层保险） */
+.hub-side, .tips { pointer-events: auto; }
