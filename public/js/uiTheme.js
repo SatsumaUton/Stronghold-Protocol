@@ -5,7 +5,7 @@
 // Storage is IndexedDB `sp-ui-themes` / `packs`. A private window that blocks it keeps the pack for this
 // session and says so. The choice itself is `settings.uiTheme` (empty = the built-in 卫戍协议终端).
 
-import { normalizePackPath, openZip } from './assetPack.js';
+import { openZip, normalizePackPath } from './assetPack.js';
 import {
   BUILTIN_ID, OFFICIAL_PACK_EXT, OFFICIAL_PACK_LIMITS, THEME_LIMITS, applyThemeTo, assessTheme, createVoiceGate,
   emptyCueState, installedOfficialThemes, officialAssetUrl, officialThemeById, setImportedThemeGroup, stepThemeCues,
@@ -82,6 +82,23 @@ function defaultRevokeUrl(url) {
   if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function' && typeof url === 'string' && url.startsWith('blob:')) {
     try { URL.revokeObjectURL(url); } catch { /* already revoked */ }
   }
+}
+
+/**
+ * The stored bytes of an imported official group's JSON documents, by their `blob:` URL. The page's connect-src is
+ * 'self', so a blob URL cannot be fetched: ui/prefab/view.js reads shop.json / card.json from these Blobs instead
+ * (§37.232; prefabs.json is parsed and kept by shared/uiTheme.js). Filled when a group is registered, dropped with it.
+ * @type {Map<string, Blob>}
+ */
+const importedDocBlobs = new Map();
+
+/**
+ * The stored bytes of one imported official group document, by its blob URL; null for any other URL.
+ * @param {string} url
+ * @returns {Blob | null}
+ */
+export function importedThemeDocumentBlob(url) {
+  return typeof url === 'string' ? importedDocBlobs.get(url) || null : null;
 }
 
 /**
@@ -289,6 +306,10 @@ export function createThemeLibrary(opts = {}) {
     if (!doc) delete entries['prefabs.json']; // no prefab HUD from a document this client cannot read
     live.prefabsDoc = doc;
     setImportedThemeGroup(name, { prefabsUrl: doc ? entries['prefabs.json']?.path || null : null, prefabsDoc: doc });
+    for (const [rel, entry] of Object.entries(entries)) {
+      const blob = entry?.path && /\.json$/i.test(rel) ? live.files?.[rel] : null;
+      if (blob && typeof blob.text === 'function') importedDocBlobs.set(entry.path, blob);
+    }
     groupViews.set(name, entries);
     publishGroups();
   }
@@ -298,6 +319,9 @@ export function createThemeLibrary(opts = {}) {
     const live = mem.get(id);
     if (!live?.group) return;
     setImportedThemeGroup(live.group.name, null);
+    for (const [rel, entry] of Object.entries(live.group.entries || {})) {
+      if (entry?.path && /\.json$/i.test(rel)) importedDocBlobs.delete(entry.path);
+    }
     if (groupViews.delete(live.group.name)) publishGroups();
   }
 
