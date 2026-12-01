@@ -1506,6 +1506,25 @@ export class Lobby {
    * 调用时机：运行中的对局里有人掉线 / 回来 / 永久离开。
    * @param {Room} room
    */
+  /**
+   * 该会话账号在本节点已经拥有的房间（不含正在被创建的那间）。
+   * 「一个账号同时只能有一间房」的判据（维护者 2026-12-02）。座位上的 accountId 由落座时写入；
+   * 会话自身的 accountId 也要算 —— 换设备接管后座位上的 accountId 可能还没刷新。
+   * @param {{ accountId?: string|null }} session
+   * @returns {import('./lobby.js').Room | null}
+   */
+  oneRoomPerAccount(session) {
+    const acc = session && session.accountId;
+    if (!acc) return null;
+    const mine = (seat) => seat && !seat.isBot && seat.accountId && String(seat.accountId) === String(acc);
+    for (const room of this.rooms.values()) {
+      if (!room || room.disposed) continue;
+      if (room.code === session.roomCode) continue;          // 就是他要重开的那间，交给调用方
+      if (room.activeHumans().some(mine)) return room;
+    }
+    return null;
+  }
+
   refreshMatchWindows(room) {
     if (!room?.match || room.disposed || this.soloLikeRun(room)) return;
     const humans = room.activeHumans();
@@ -1887,6 +1906,14 @@ case 'room.list': return this.roomList(msg);
       return fail(ERR.BAD_MSG, mode === 'solo'
         ? msg('游客不能开始独立模拟，请先登录')
         : msg('游客不能创建同盟模拟房间，请先登录'));
+    }
+    // ★ 2026-12-02（玩家实测「同一账号同时开两间房」）：一个账号同一时间只能有一间房。
+    //   本节点强制：已有房 → 没有对局就直接收掉（disposeRoom），有对局则拒绝（不能把别人正在打的局拆了）。
+    //   跨节点的兜底在匹配器侧，下一步补。
+    const prior = this.oneRoomPerAccount(session);
+    if (prior) {
+      if (prior.match) return fail(ERR.BAD_MSG, msg('你已有一间正在进行对局的房间，请先结束或离开它'));
+      try { this.disposeRoom(prior, 'replaced'); } catch { /* ignore */ }
     }
     // 「深渊回响」（DESIGN-ABYSS.md）：**对所有玩家开放**（维护者 2026-11-07 取消测试名单 / 管理员限制）。
     // 以前这里有一道 `session.adminId / echoTester` 的门禁，连同管理后台的「深渊回响测试权限」一起删掉了。
