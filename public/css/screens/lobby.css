@@ -2742,3 +2742,18 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
   z-index: 2;
 }
 .hub-entries--extra > * { pointer-events: auto; }
+
+/* ---- 左栏入口按钮与左下角「更换主题」不再重叠（维护者 2026-12-02） ----------------------------
+   .hub-side 是一列 flex（成就统计 / 协议数据库 / 干员调配 …），在矮屏上会一路排到网格底部，
+   压住 position: absolute 定位的 .theme-entry（left: .36rem; bottom: .3rem）的文字。
+   这里给左栏留出主题按钮的高度并允许它自己滚动，同时把主题按钮抬到左栏之上：
+   两层保险，即使换成更长的语言文字也不会互相盖住。 */
+.hub-side {
+  padding-bottom: max(.86rem, calc(52px * var(--sp-ui, 1)));
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  z-index: 2;
+}
+.hub-side::-webkit-scrollbar { display: none; }
+.theme-entry { z-index: 3; }
