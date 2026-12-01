@@ -494,7 +494,7 @@
 .readybtn.is-busy { opacity: .7; }
 
 /* ---- bond strip ---------------------------------------------------------------------------------------- */
-.gm__bonds { position: absolute; left: 1.56rem; top: 1.36rem; right: 5.2rem; pointer-events: none;
+.gm__bonds { position: absolute; left: 1.56rem; top: 1rem; right: 5.2rem; pointer-events: none;
   /* ★ 2026-12-01 撤掉（维护者：「电脑端的盟约显示会被界面主题遮挡，你是不是动了原来的盟约显示的位置」）：
      这里一度加过 `z-index: 5`（理由是「让盟约压在 buff 栏之上」）。**那是个错误**：
      `game-reghud.css` 里有一条主题专用规则 `.gtop--pf ~ .gm__bonds { z-index: 2; }` ——
