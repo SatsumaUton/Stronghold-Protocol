@@ -159,6 +159,12 @@ export class PlayerViews {
         refreshPrice: free ? 0 : Math.max(0, Math.round(this.gd.refreshPrice * this._refreshPriceMul())),
         freeRefreshes: this.shop.freeRefreshes,
         frozen: this.shop.frozen,
+        // 上游 0.4.1：画布商店按 refreshSeq 播放整行刷新动画；特殊刷新（佩佩升级/助力排队）
+        // 用 specialRefresh / specialRefreshArmed 表示「本行是特殊状态」「还有充能未用」。
+        refreshSeq: Number(this.shop.refreshSeq) || 0,
+        specialRefresh: !!this.shop.specialRefresh,
+        specialRefreshArmed: (Number(this.shop.specialRefreshCharges) || 0) > 0
+          || (Array.isArray(this.shop.bondRefresh) && this.shop.bondRefresh.length > 0),
         // Empty slots carry no kind. The server knows whether each slot belongs to the operator
         // or equipment column, so the shop can keep an unopened equipment slot on its own side.
         layout: { ...(this.shop.layout || this.gd.shopSlots(this.shop.level)) },
