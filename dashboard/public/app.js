@@ -146,12 +146,17 @@ function updateCard(el, d) {
   const h = d.health;
   const players = h ? (h.humans ?? 0) : 0;
   const offline = h ? (h.offline ?? 0) : 0;
+  // ★ 2026-11-29（维护者：「被踢」和「离线」不要用同一个状态显示）：
+  //   已离场 = 座位还在、但人已经永久走了（挂机移出 / 投票移出 / 自己退出 / 窗口到期）。
+  //   它以前和「掉线等重连」一起算进 offline，节点卡片上的数字于是分不清两种局面。
+  const departed = h ? (h.departed ?? 0) : 0;
   const rooms = h ? (h.rooms ?? 0) : 0;
   const matches = h ? (h.matches ?? 0) : 0;
   // ★ 2026-11-28（维护者：离线的玩家不该算进节点控制台的人数）：
   //   `humans` 现在只数**在线**的真人（server/lobby.js stats）。离线但座位还留着的单独显示成
   //   「· N 离线」，既不让在线人数虚高，也不把「有人在挂机等着回来」这件事藏掉。
-  el.querySelector('.players').textContent = offline > 0 ? `${players} 玩家 · ${offline} 离线` : `${players} 玩家`;
+  const extras = (offline > 0 ? ` · ${offline} 离线` : '') + (departed > 0 ? ` · ${departed} 已离场` : '');
+  el.querySelector('.players').textContent = `${players} 玩家${extras}`;
   el.querySelector('.rooms').textContent = `${rooms} 房间`;
   el.querySelector('.matches').textContent = `${matches} 对局`;
   const lat = el.querySelector('.lat');
@@ -347,9 +352,19 @@ function renderRoomsTable() {
     const playerHtml = (x.players || []).map((p) => {
       // 身份标签：管理员/服主 > 游客 > 玩家
       const kind = p.admin ? { cls: 'is-admin', text: '管理员' } : p.guest ? { cls: 'is-guest', text: '游客' } : { cls: 'is-player', text: '玩家' };
-      return '<span class="room-player' + (p.host ? ' is-host' : '') + '" title="' + esc(p.name || '') + '">'
+      // ★ 2026-11-29（维护者：「被踢」和「离线」不要用同一个状态显示）：
+      //   以前只看 `connected === false`，于是「挂机被移出 / 投票被踢 / 自己退出」和
+      //   「掉线、座位给他留着等重连」显示成一模一样的「离线」——LCRN 那种房看起来像两个人都断了。
+      //   现在：`left` → 「已离场 · 原因」，`connected === false` 且未离场 → 「离线」。
+      //   离场原因来自座位上的 leftReason（server/lobby.js removeMember），老存档没有就只写「已离场」。
+      const leftText = ({ afk: '挂机移出', kicked: '被移出', left: '主动退出', expired: '到期离场', timeout: '掉线超时', switch: '换房' })[p.leftReason]
+        || (p.left === true ? '' : null);
+      const tag = p.left === true
+        ? '<i class="is-left" title="' + esc(leftText ? `已离场：${leftText}` : '已离场') + '">已离场' + (leftText ? '·' + leftText : '') + '</i>'
+        : (p.connected === false ? '<i>离线</i>' : '');
+      return '<span class="room-player' + (p.host ? ' is-host' : '') + (p.left === true ? ' is-left' : '') + '" title="' + esc(p.name || '') + '">'
         + '<span class="room-kind ' + kind.cls + '">' + kind.text + '</span>'
-        + esc(p.name || '') + (p.host ? '<em>房主</em>' : '') + (p.connected === false ? '<i>离线</i>' : '')
+        + esc(p.name || '') + (p.host ? '<em>房主</em>' : '') + tag
         + '</span>';
     }).join('') || '<span class="room-empty">—</span>';
     // 2026-10-31：以前只在 connected === false 时标「离线」，字段缺失就什么都不显示，
@@ -359,6 +374,10 @@ function renderRoomsTable() {
       return '<span class="room-spectator">' + esc(p.name || '') + tag + '</span>';
     }).join('') || '<span class="room-empty">—</span>';
     const count = (n) => '<span class="room-count' + (!n ? ' is-zero' : '') + '">' + (n == null ? '—' : n) + '</span>';
+    // 「真人」列只数在线的（matchmaker 的 humans 已经不数离场/离线）；已离场的人让这一列不再虚高，
+    // 但也不能让运维以为「这个人还在」—— 悬停时补一句到底几个人已经走了（2026-11-29）。
+    const humansTitle = Number(x.departed) > 0 ? `在线 ${Number(x.humans) || 0} · 已离场 ${Number(x.departed)}` : '';
+    const humansCell = humansTitle ? '<span title="' + esc(humansTitle) + '">' + count(x.humans) + '</span>' : count(x.humans);
     const spectate = x.mode === 'solo' ? '<span class="room-empty">—</span>' : '<span class="room-count' + (!x.spectators ? ' is-zero' : '') + '">' + (x.spectators != null ? x.spectators : 0) + (x.maxSpectators ? '/' + x.maxSpectators : '') + '</span>';
     const roundText = x.round > 0 ? 'R' + x.round : (x.started && x.round === 0 ? '准备中' : '—');
     // 类型列：深潜（深渊回响）是第三种玩法，但协议里还是 mode:'coop' + variant:'deepecho'，按 variant 显示
@@ -391,7 +410,7 @@ function renderRoomsTable() {
         + '" data-humans="' + (Number(x.humans) || 0) + '" data-round="' + (Number(x.round) || 0) + '"'
         + ' title="结束当前这一局，房间和座位都保留，玩家可以重新开局">结束对局</button>'
       : '<button class="room-abort" disabled title="当前没有进行中的对局，无法结束">结束对局</button>';
-    return '<tr><td><span class="room-code">' + esc(x.code) + '</span>' + capBadge + adminBadge + holdBadge + '</td><td title="node-' + x.node + '"><span class="room-node">' + esc(NAMES[x.node - 1] || ('节点 ' + x.node)) + '</span></td><td>' + modeCell + '</td><td><span class="room-diff' + (x.difficulty ? ' diff-' + esc(x.difficulty) : '') + '">' + esc(diffName) + '</span></td><td>' + verCell + '</td><td><span class="room-state' + stateClass + '">' + state + '</span></td><td><span class="room-round' + (x.round > 0 ? '' : ' is-empty') + '" title="' + (x.variant === 'deepecho' ? (x.round > 0 ? '深潜第 ' + x.round + ' 层' : (x.started ? '深潜开局中' : '深潜等待中')) : (x.round > 0 ? '第 ' + x.round + ' 回合' : (x.started ? '对局准备中' : '暂无对局'))) + '">' + roundText + '</span></td><td><div class="room-players' + (cap > 4 ? ' room-players--large' : '') + '">' + playerHtml + '</div></td><td>' + count(x.humans) + '</td><td>' + count(x.bots) + '</td><td>' + spectate + '</td><td><div class="room-spectators">' + spectatorHtml + '</div></td><td><span class="room-actions">' + abortBtn + closeBtn + '</span></td></tr>';
+    return '<tr><td><span class="room-code">' + esc(x.code) + '</span>' + capBadge + adminBadge + holdBadge + '</td><td title="node-' + x.node + '"><span class="room-node">' + esc(NAMES[x.node - 1] || ('节点 ' + x.node)) + '</span></td><td>' + modeCell + '</td><td><span class="room-diff' + (x.difficulty ? ' diff-' + esc(x.difficulty) : '') + '">' + esc(diffName) + '</span></td><td>' + verCell + '</td><td><span class="room-state' + stateClass + '">' + state + '</span></td><td><span class="room-round' + (x.round > 0 ? '' : ' is-empty') + '" title="' + (x.variant === 'deepecho' ? (x.round > 0 ? '深潜第 ' + x.round + ' 层' : (x.started ? '深潜开局中' : '深潜等待中')) : (x.round > 0 ? '第 ' + x.round + ' 回合' : (x.started ? '对局准备中' : '暂无对局'))) + '">' + roundText + '</span></td><td><div class="room-players' + (cap > 4 ? ' room-players--large' : '') + '">' + playerHtml + '</div></td><td>' + humansCell + '</td><td>' + count(x.bots) + '</td><td>' + spectate + '</td><td><div class="room-spectators">' + spectatorHtml + '</div></td><td><span class="room-actions">' + abortBtn + closeBtn + '</span></td></tr>';
   }).join('') : '<tr><td colspan="13" class="muted">暂无房间</td></tr>';
   // 按钮（每次重绘表格都会重建，所以在这里绑定）
   body.querySelectorAll('[data-abort]').forEach((b) => {

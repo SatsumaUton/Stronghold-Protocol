@@ -158,10 +158,49 @@ function pushHistory(s) {
 
 let refreshing = false;
 
-// 直接调用 pm2 的 node 入口，避免 shell:true（Node 24 会报 DEP0190，也避免参数拼接风险）
-// PM2 CLI 位置：优先 SP_PM2_JS，否则按当前用户的 npm 全局目录推导（不写死用户名）。
-const PM2_JS = process.env.SP_PM2_JS
-  || require('node:path').join(process.env.APPDATA || '', 'npm', 'node_modules', 'pm2', 'bin', 'pm2');
+/**
+ * ★ 2026-12-01（维护者：「无法读取 pm2 进程列表（pm2 未运行？）」—— 但 pm2 明明在跑）：
+ *
+ *   根因不是 pm2 没跑，而是**找不到 pm2 的 JS 入口**。
+ *   `PM2_JS` 以前只用 `process.env.APPDATA` 推导，而 dashboard 是由 pm2 以 **SYSTEM** 身份拉起的
+ *   （`ecosystem.config.cjs` 里是系统计划任务启动），SYSTEM 的 APPDATA 指向
+ *   `C:\Windows\system32\config\systemprofile\AppData\Roaming` —— 那里**没有 pm2**；
+ *   pm2 实际装在 `C:\Users\<用户>\AppData\Roaming\npm\node_modules\pm2\bin\pm2`。
+ *   于是 `node <不存在的路径> jlist` 直接报错 → 列表为空 → 控制台显示「pm2 未运行？」。
+ *
+ *   现在按候选顺序**逐个探测真实存在的那一个**（第一次成功就缓存），顺序：
+ *     ① SP_PM2_JS（运维显式指定，优先）
+ *     ② 进程自己的 APPDATA（非 SYSTEM 身份启动时正确）
+ *     ③ USERPROFILE / 各用户目录下的 npm 全局目录（SYSTEM 身份时正确）
+ *     ④ PATH 里的 pm2（npm 全局 bin 若在 PATH 中）
+ *   全部找不到时才退回原来的推导值，让日志里能看到具体路径。
+ */
+function resolvePm2Js() {
+  const candidates = [];
+  const push = (p) => { if (p && !candidates.includes(p)) candidates.push(p); };
+  if (process.env.SP_PM2_JS) push(process.env.SP_PM2_JS);
+  if (process.env.APPDATA) push(path.join(process.env.APPDATA, 'npm', 'node_modules', 'pm2', 'bin', 'pm2'));
+  if (process.env.USERPROFILE) push(path.join(process.env.USERPROFILE, 'AppData', 'Roaming', 'npm', 'node_modules', 'pm2', 'bin', 'pm2'));
+  // 各用户目录（SYSTEM 身份时 USERPROFILE 指向 systemprofile，需要扫真实用户的目录）
+  try {
+    const usersRoot = path.join(process.env.SystemDrive || 'C:', 'Users');
+    for (const name of fs.readdirSync(usersRoot)) {
+      push(path.join(usersRoot, name, 'AppData', 'Roaming', 'npm', 'node_modules', 'pm2', 'bin', 'pm2'));
+    }
+  } catch { /* 读不到用户目录就跳过 */ }
+  // PATH 里的 pm2（有的是 pm2.cmd，指针到同目录的 node_modules/pm2/bin/pm2）
+  for (const dir of String(process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    push(path.join(dir, 'node_modules', 'pm2', 'bin', 'pm2'));
+  }
+  for (const p of candidates) {
+    try { if (fs.existsSync(p)) return p; } catch { /* ignore */ }
+  }
+  return candidates[0] || '';
+}
+const PM2_JS = resolvePm2Js();
+/** pm2 的 JS 入口探测结果（启动时算一次；控制台/运维据此在日志里说明为什么读不到）。 */
+const PM2_AVAILABLE = (() => { try { return !!PM2_JS && fs.existsSync(PM2_JS); } catch { return false; } })();
 
 function pm2Jlist() {
   return new Promise((resolve) => {
@@ -273,7 +312,14 @@ async function refresh() {
         matches: nodes.reduce((s, x) => s + ((x.health && x.health.matches) || 0), 0),
         mem: nodes.reduce((s, x) => s + (x.mem || 0), 0),
       },
-      error: list ? null : '无法读取 pm2 进程列表（pm2 未运行？）',
+      /**
+       * ★ 2026-12-01：提示要说明**真实原因**。以前 pm2 明明在跑、只是找不到 JS 入口，
+       *   也一律写「pm2 未运行？」，运维只能干瞪眼。现在分三种说清楚。
+       */
+      error: list ? null
+        : (PM2_AVAILABLE
+          ? 'pm2 可执行入口找到了，但 jlist 读取失败（pm2 守护进程可能未运行，或本次调用超时）'
+          : `找不到 pm2 的可执行入口（找过 ${PM2_JS || '多个候选路径'}）。可在启动 dashboard 前设置环境变量 SP_PM2_JS 指向 pm2 的 bin/pm2`),
     };
     try { pushHistory(snapshot.summary); } catch { /* 忽略 */ }
   } finally {
@@ -555,8 +601,11 @@ async function opsState() {
       queued: Number(h.queued) || 0,
       sockets: Number(h.sockets) || 0,
       // ★ 2026-11-28：humans 现在只数在线真人（server/lobby.js stats），离线单独一项
+      // ★ 2026-11-29：已离场（挂机 / 投票移出 / 自己退出 / 窗口到期）再单独一项，
+      //   不再混进 offline —— 「不会回来了」和「掉线等重连」不是一回事（维护者口径）。
       players: (Number(h.humans) || 0) + (Number(h.bots) || 0),
       offline: Number(h.offline) || 0,
+      departed: Number(h.departed) || 0,
       alive: pr.httpOk,
       // 只有「跑旧代码 + 没对局 + 进程活着」才允许重启
       restartable: !fresh && Number(h.matches) === 0 && pr.httpOk,
@@ -585,6 +634,7 @@ async function opsState() {
       rooms: nodes.reduce((s, x) => s + x.rooms, 0),
       players: nodes.reduce((s, x) => s + x.players, 0),
       offline: nodes.reduce((s, x) => s + (x.offline || 0), 0),
+      departed: nodes.reduce((s, x) => s + (x.departed || 0), 0),
     },
   };
   opsCache = { at: data.at, data };

@@ -770,7 +770,14 @@ async function handle(req, res, pathname) {
           for (const room of n.rooms || []) {
             // Only a live player match can be restored. A finished match's room may still
             // exist with its players in the lobby, and spectators are never restorable.
-            if (room.started !== true) continue;
+            //
+            // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+            //   「对局进行中」不是唯一的可恢复状态 —— **单人深潜的 24 小时保存**里，对局可能已经
+            //   打完（放弃 / 团灭），但房间和存档还在窗口里。这时 `started` 是 false，
+            //   旧判据直接把整间房跳过：大厅不显示「恢复深潜 · 还剩 N 小时」，
+            //   建房前的探测也看不见它，玩家就以为存档没了。
+            //   现在：只要房间文档带着 `soloHold`（服务端算好的保存窗口），一律当作可恢复。
+            if (room.started !== true && !room.soloHold) continue;
             const players = (room.players || []).filter(Boolean);
             // 1) 账号 ID 精确命中：这是唯一可信的判据
             if (uid && players.some((p) => p && p.accountId != null && String(p.accountId) === uid)) {

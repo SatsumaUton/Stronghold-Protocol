@@ -220,17 +220,25 @@ for ($n = 1; $n -le 30; $n++) {
 #   实测（2026-11-02）：漏传得 e00a8dc6b16b（无任何节点在跑），
 #   传对得 00c10f37d21e（正是刚重启过的节点的真实值）。
 #
-# 版本列表从 /healthz 的 versions.enabled 里取：**排除 default 之后**剩下的，
-# 就是 server/versions.js servedDirs() 的 `[...others.values()]`。
-# 目录名规则（实测 data/versions/）：`act2autochess@V2_1` -> `act2autochess-v2_1`（后缀小写）。
+# 版本列表从 /healthz 的 versions.enabled 里取。
+#
+# ⚠ 2026-11-29（滚动重启每轮都判 stale、从 07:02 起重启 node-1..7 一直不停）：
+#   这里原来写的是「排除 default 之后剩下的就是 servedDirs() 的 others」，**这是错的**：
+#     · server/versions.js 的 `others` 收的是「所有非 DEFAULT_VERSION 的启用版本」，
+#       与「这台机器的默认版本」无关；
+#     · DEFAULT_VERSION 是常量 act2autochess，而本服 LOBBY_DEFAULT_VERSION 是 act3autochess@V3_1，
+#       所以「排除 default」会把规程的目录漏掉，算出的 build 是 f48683e97184；
+#     · 节点自己算的是 c3df9e4c8792（4 个目录全算，已用 computeBuildTag 逐节点核对过）。
+#   两个值永远对不上 → 每轮都判「旧代码」→ 每 30 分钟重启一批，玩家反复断线。
+#   正确口径：**只排除 DEFAULT_VERSION**（act2autochess 的目录就是机器的 data/ 本身，不在 data/versions 下）。
+$DEFAULT_VERSION_ID = 'act2autochess'
 $servedSlugs = @()
 foreach ($n in $health.Keys) {
   $en = @($health[$n].versions.enabled)
-  $def = [string]$health[$n].versions.default
   if (-not $en -or $en.Count -eq 0) { continue }
   foreach ($v in $en) {
     $id = [string]$v
-    if ($id -eq $def) { continue }                      # others 不含默认版本
+    if ($id -eq $DEFAULT_VERSION_ID) { continue }      # others 不含 DEFAULT_VERSION（它不是 data/versions 的子目录）
     $slug = $id
     if ($id -match '^(.+)@(.+)$') {
       $slug = $Matches[1] + '-' + $Matches[2].ToLower()  # act2autochess@V2_1 -> act2autochess-v2_1

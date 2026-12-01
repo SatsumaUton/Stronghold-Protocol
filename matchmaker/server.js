@@ -494,16 +494,26 @@ async function roomInfo(code, node) {
   try {
     const doc = JSON.parse(raw);
     const seats = Array.isArray(doc.seats) ? doc.seats : [];
-    const seatList = seats.filter(Boolean);
     // ★ 2026-11-28（维护者：离线的玩家不该算进人数）：以前 seats 里只要有座位就算一个人，
     //   于是「掉线但座位还在」的玩家也计入房间的 humans。现在 humans 只数 connected 的真人，
     //   离线单独给 offline（房间表照旧显示总座位数，但「玩家」这一列不再虚高）。
-    const humans = seatList.filter((s) => !s.isBot && s.connected !== false).length;
-    const offline = seatList.filter((s) => !s.isBot && s.connected === false).length;
-    const bots = seatList.length - humans;
+    // ★ 2026-11-29（维护者：「被踢」和「离线」不要用同一个状态显示）：
+    //   座位现在分四种，**互不重叠**：
+    //     · 在线   —— connected 且未离场（humans）
+    //     · 离线   —— 未离场但 connected === false（掉线，还在重连窗口里，座位替他留着）
+    //     · 已离场 —— left === true（挂机移出 / 投票移出 / 自己退出 / 窗口到期；原因见 leftReason）
+    //     · AI    —— isBot
+    //   以前 offline 把「已离场」也算进去、players[].connected 丢掉 left，于是 LCRN 那种
+    //   「一人被挂机移出、一人掉线」的房，两个名字显示的是一模一样的「离线」。
+    const seatList = seats.filter(Boolean);
+    const humans = seatList.filter((s) => !s.isBot && s.left !== true && s.connected !== false).length;
+    const offline = seatList.filter((s) => !s.isBot && s.left !== true && s.connected === false).length;
+    const departed = seatList.filter((s) => !s.isBot && s.left === true).length;
+    const bots = seatList.filter((s) => s.isBot).length;
     const mode = doc.mode || null;
-    const players = seatList
-      .filter((s) => s && !s.isBot)
+    const players = seats
+      .filter(Boolean)
+      .filter((s) => !s.isBot)
       .map((s, i) => ({
         name: String(s.name || ''),
         // 账号 ID：恢复对局按「账号」而不是「昵称」精确匹配（昵称可以重名、可以改，
@@ -516,6 +526,10 @@ async function roomInfo(code, node) {
         //   83 个座位**全部显示离线**，比原来「全部显示在线」更误导 —— 立刻回滚。
         //   等所有节点都重启过（lobbyState 会写真实值）之后，再统一改成 `=== true`。
         connected: s.connected !== false,
+        // ★ 2026-11-29：永久离场（挂机 / 投票移出 / 自己退出 / 窗口到期）与「掉线等重连」分开报。
+        //   离场的座位 connected 也是 false，但不该显示成「离线」—— 那个人不会回来了。
+        left: s.left === true,
+        ...(s.left === true && typeof s.leftReason === 'string' && s.leftReason ? { leftReason: s.leftReason } : {}),
         host: !!doc.hostId && doc.hostId === s.playerId,
         guest: !s.accountId,
         // 管理员/服主：控制台把标签显示成「管理员」而不是「玩家」（仅展示用）
@@ -553,7 +567,7 @@ async function roomInfo(code, node) {
     // `{ since, until, windowMs, name }`；不是这种房间时整条省掉（两个界面的默认行不变）。
     // 由 lobbyState.soloHoldDoc 在写房间文档时算好 —— 这是唯一同时知道「谁在什么时候断线」的地方。
     const soloHold = soloHoldView(doc.soloHold);
-    return { full: seats.length > 0 && seats.every(Boolean), started: !!(doc.matchLive || doc.matchKey || doc.match), mode, difficulty: doc.difficulty || null, capacity: isSeatCount(capacity) ? capacity : SEATS, humans, offline, bots, players, spectatorPlayers, round, seats: seats.length, spectators: spectatorPlayers.length, maxSpectators, adminCreated: doc.adminCreated === true,
+    return { full: seats.length > 0 && seats.every(Boolean), started: !!(doc.matchLive || doc.matchKey || doc.match), mode, difficulty: doc.difficulty || null, capacity: isSeatCount(capacity) ? capacity : SEATS, humans, offline, departed, bots, players, spectatorPlayers, round, seats: seats.length, spectators: spectatorPlayers.length, maxSpectators, adminCreated: doc.adminCreated === true,
       // 本服：房间的游戏版本（默认版本在房间状态里被省略）
       version: typeof doc.version === 'string' && doc.version ? doc.version : 'act2autochess',
       // 本服：「深渊回响」（深潜）房。控制台与后台靠它把类型列显示成深渊回响、并给出深潜深度（= round）。
