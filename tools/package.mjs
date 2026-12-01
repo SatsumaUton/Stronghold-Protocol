@@ -30,7 +30,13 @@
 // stage adds the production node_modules and (postinstall) public/vendor. The full zip adds the git-ignored art: the
 // files data/assets.json lists, public/fonts, and the local-client extraction (public/assets/local/,
 // data/local-assets.json) when present, including the battlefield scenes under public/assets/local/scene/
-// when this machine extracted them. Missing scenes are not an error: the board keeps the metal tiles, and the
+// when this machine extracted them. The one extraction it never carries is public/assets/local/fonts/ (FONT_ART_PREFIX):
+// the locally extracted official faces are not distributed — the update zip is the
+// full stage's diff, so it has none either, the asset pack's plan drops their manifest group (withoutHeldFonts), and
+// the staged data/local-assets.json drops that group too (dropStagedFonts) so a release host reads no face and the
+// canvas shop falls back to the system fonts (`fonts` is optional now, so no empty key has to stay behind).
+// `--only font` on the machine still writes them for the runtime there.
+// Missing scenes are not an error: the board keeps the metal tiles, and the
 // summary says so. Nothing else on disk ships, so art the data no longer lists (焰狐龙梓兰, left out of
 // 自选 in 0.2.0, or files of an old mapping) never ships even when this machine still has it. FULL_ZIP_JP_VOICE (below)
 // decides whether the full zip carries the Japanese voice dub too (default: yes), FULL_ZIP_OPTIONAL_VOICE the English,
@@ -51,7 +57,8 @@
 //
 // Checks, all of them in --dry-run too (which writes nothing): the refusal list below; every relative import of a
 // shipped module and every `node <file>` of the player npm scripts resolves to a shipped file; a full zip has every file
-// data/assets.json and data/local-assets.json list; no shipped file carries a home-directory path (/Users/…,
+// data/assets.json and data/local-assets.json list (the held font group of the local manifest excluded: its files are
+// never shipped before that manifest copy loses the group); no shipped file carries a home-directory path (/Users/…,
 // C:\Users\…, /home/…) or this machine's account name (text and binary, art included; node_modules only for the name);
 // no shipped tracked file has an uncommitted change (--allow-dirty skips that). A build also checks that the stage holds
 // exactly the plan before zipping. Generated into the stage: packs/index.json, the pack index of the shipped packs
@@ -84,7 +91,9 @@
 // and public/fonts/… and README.txt (what the pack is, the version whose manifests it matches, how to import it). The
 // art is what public/js/assetPack.js accepts from a host that has every listed file: its own plan of the three served
 // manifests (data/assets.json, data/local-assets.json, data/local-fx.json; importableArt), with the full zip's voice and
-// effect switches. The `public/` in every path makes the importer pick one prefix for the whole pack (detectAssetPrefix:
+// effect switches. The locally extracted faces are not in it either: the local manifest is read through
+// withoutHeldFonts, whose `fonts` group the importer would otherwise plan. The `public/` in every path makes the
+// importer pick one prefix for the whole pack (detectAssetPrefix:
 // strip up to the last `public/`); the README is the one file it skips. Not in it: the manifests (the browser reads the
 // host's), files no manifest lists (local-client leftovers the full zip still carries), code. The full zip's checks:
 // every listed file on disk, no case clash, the personal-info scan of every file (art included), data/assets.json
@@ -376,10 +385,13 @@ export const manifestFiles = listedArtFiles;
 /**
  * The art of a full package: every file data/assets.json lists, public/fonts, public/assets/local/ and
  * data/local-assets.json (when present); the official effects (public/assets/local/fx/ with data/local-fx.json) only
- * with `fx` (FULL_ZIP_FX), else they are `fxHeld`. `missing`: listed files not on disk; `orphans`: files under public/assets
+ * with `fx` (FULL_ZIP_FX), else they are `fxHeld`. The locally extracted faces (FONT_ART_PREFIX) are never shipped:
+ * they are `fontHeld`, and the manifest copy read here drops their `fonts` group (withoutHeldFonts), so neither the
+ * listed-file check nor an update sees them. `missing`: listed files not on disk; `orphans`: files under public/assets
  * that nothing lists (left out); `held`: listed files the zip holds back on purpose — the JP voice dub when `jpVoice`
  * (FULL_ZIP_JP_VOICE) is off, the English / Korean / own-language dubs when `optionalVoice` (FULL_ZIP_OPTIONAL_VOICE)
- * is off: neither shipped nor missing, and never deleted by an update.
+ * is off: neither shipped nor missing, and never deleted by an update. `localOnly`: the extracted outfits and picture
+ * gallery (LOCAL_ONLY_ART_PREFIXES), never shipped.
  * `scenes`: the files under public/assets/local/scene/ (one folder per battlefield, plus the shared scene/tex). They are also in `files`.
  * A lite plan and a machine that has not extracted them return `scenes: []`; packaging still succeeds.
  */
@@ -710,7 +722,8 @@ export function formatSummary(p) {
     `tracked: ${p.tracked.length} files, ${MB(p.bytes.tracked)}`,
   ];
   if (!p.lite) {
-    lines.push(`art: ${p.art.length} files, ${MB(p.bytes.art)} (data/assets.json, public/fonts${p.localArt ? ', public/assets/local + data/local-assets.json' : '; no local-client art here'})`);
+    const localBit = p.localArt ? ', public/assets/local + data/local-assets.json (public/assets/local/fonts stays local)' : '; no local-client art here';
+    lines.push(`art: ${p.art.length} files, ${MB(p.bytes.art)} (data/assets.json, public/fonts${localBit})`);
     const sceneFiles = p.scenes?.files;
     if (sceneFiles?.length) {
       lines.push(`battlefield scenes: ${sceneFiles.length} files, ${MB(p.scenes.bytes || 0)} (public/assets/local/scene; the metal board is the fallback when a stage has none)`);
@@ -962,7 +975,9 @@ export function importableArt(assets, local, fx) {
  * manifests, with the full zip's switches — `jpVoice` / `optionalVoice` (FULL_ZIP_JP_VOICE / FULL_ZIP_OPTIONAL_VOICE)
  * hold voice files back (`held`), `fx` (FULL_ZIP_FX) off or no data/local-fx.json leaves the effects out; `missing`:
  * listed, not on disk; `notListed`: what the full zip ships from public/ and the import would skip (no manifest lists
- * it: local-client leftovers, an unlisted font), left out. `scan: false` skips the personal-info scan (tests).
+ * it: local-client leftovers, an unlisted font), left out. The locally extracted faces are not in it: the manifests are
+ * read through withoutHeldFonts, so their `fonts` group never reaches importableArt. `scan: false` skips the
+ * personal-info scan (tests).
  * @param {string} root
  * @param {{ allowDirty?: boolean, env?: object, scan?: boolean, jpVoice?: boolean, optionalVoice?: boolean, fx?: boolean }} [opts]
  */
@@ -1332,8 +1347,13 @@ export function buildUpdate(root, p, bases, { out, install = true, force = false
   }
   // a path no update deletes (a per-machine name such as node_modules/x/.env.example) stays behind, named in the summary
   // …nor a file this zip holds back on purpose (a voice dub with FULL_ZIP_JP_VOICE / FULL_ZIP_OPTIONAL_VOICE off): the manifest still lists it
-  const heldBack = new Set(p.held || []);
-  const diff = diffBases(next, bases, { removable: (rel) => !removalProblem(rel) && !heldBack.has(rel) });
+  // …nor a locally extracted font face (FONT_ART_PREFIX): the faces are not published, but deleting a base's copy or a
+  // host's own `--only font` extraction: an update deletes neither. `p.fontHeld` names this machine's faces; the prefix also
+  // covers a face a base shipped while this packaging machine no longer has the extraction.
+  const heldBack = new Set([...(p.held || []), ...(p.fontHeld || [])]);
+  const diff = diffBases(next, bases, {
+    removable: (rel) => !removalProblem(rel) && !heldBack.has(rel) && !rel.startsWith(FONT_ART_PREFIX),
+  });
   for (const rel of diff.left) {
     const bad = pathProblem(rel);
     if (bad) throw new Error(`a base ships ${rel}, which is ${bad}`);

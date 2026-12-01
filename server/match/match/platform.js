@@ -415,6 +415,7 @@ export class MatchPlatform {
       ps.connected = false;
       ps.autoplay = false;
       this.watchers.delete(playerId);
+      this._peekForget(playerId);
       if (this.ended) return;
       // 投票暂停中：上面 `_pauseMemberGone` 已经在「全员走光」时收尾；还有人留在浮层上就别偷偷恢复
       if (!this.echoPaused) this._resume();

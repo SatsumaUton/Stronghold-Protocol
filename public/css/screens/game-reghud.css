@@ -27,12 +27,12 @@
    our bottom-left controls at five slots. The scale is a transform, so the deploy fold's scale(.7) still applies. */
 .shopbar--reg .shopbar__cluster {
   display: flex; flex-direction: column; align-items: flex-end;
-  max-width: 100%; pointer-events: none;
+  max-width: none; pointer-events: none;
   --reg-k-max: 1.3;
   transform: scale(var(--reg-k, var(--reg-k-max))); transform-origin: bottom right;
 }
 .shopbar--reg .shopbar__row {
-  width: max-content; max-width: 100%;
+  width: max-content; max-width: none;
   align-items: flex-end; justify-content: center;
   gap: .06rem; padding: 0;
   background: transparent; border: 0; box-shadow: none;
@@ -402,8 +402,7 @@
 /* The right detail card ends above the 规程 shop: its top (剩余可放置角色 included) is 4.36rem up at the full 1.3×, 2.84rem on a
    short landscape phone (gameLogic/panel.js PANEL_RIGHT_BOTTOM_SHOP_REG / _SHORT). It used to stop at the 盟约 bar's 3.78rem, so the
    armed card's raised bar covered the card's stats and the 冻结 / 刷新 buttons sat on it. */
-.gm.gm--reg .dpanel--right.is-shop { bottom: 4.44rem; }
-@media (max-height: 430px) { .gm.gm--reg .dpanel--right.is-shop { bottom: 2.92rem; } }
+.gm.gm--reg .dpanel--right.is-shop { --dp-b: 4.44rem; }
 
 /* Bond discs under the middle of the top bar. The discs stay the hit targets. */
 .gm.gm--reg .gm__bonds {

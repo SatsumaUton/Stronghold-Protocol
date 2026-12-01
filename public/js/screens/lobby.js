@@ -6,11 +6,12 @@
 //   - 独立模拟 → 选择模拟协议 (ProtocolSelect): the difficulty (标准/险境/绝境/终极) cards beside its official picture
 //     (`modeChoice/*_rhodes_island`), then 开始独立模拟.
 //   - 同盟模拟 (or 密钥加入) → 选择同盟方式 (AllianceSelect), as in the event's 联合模拟 (research 06 §3.2): 创建同盟 creates
-//     the room at once — at the remembered difficulty (`sp.pref.lobby.difficulty`, 标准 at first), which the host changes
+//     the room at once — at the remembered difficulty (`sp.pref.lobby.difficulty`, 标准 at first) and with the remembered
+//     「AI 队友最后选择」 (`sp.pref.lobby.aiPicksLast`, off at first; #995: sent right after through room.setAiPicksLast), which the host changes
 //     in the room (screens/room.js: the difficulty pill opens this module's ProtocolSelect with 确认; the maintainer's
 //     decision of 2026-10-21 — the event's own 选择模拟协议 before a co-op room belongs to 搜寻队友 (finding
 //     teammates), which the remake dropped) — or join one with a 同盟密钥 (recent codes remembered) as a player
-//     (加入同盟) or in one of its MAX_SPECTATORS spectator seats (观战: room.spectate, also while its match runs;
+//     (加入同盟) or in one of its spectator seats (welcome.maxSpectators, else MAX_SPECTATORS; 观战: room.spectate, also while its match runs;
 //     community report #26, a remake feature — the official room has none). The key field is the project's TextField (IME-safe Enter, the normalised
 //     key written back, no length cap before normalizeCode: a long pasted invite link must reach it whole).
 // The 成就统计 card is the lobby's statistics entry (the maintainer's decision of 2026-10-21: the top bar's 统计数据 chip
@@ -31,6 +32,17 @@
 // 第二期上半 have no 终极; the remembered difficulty, when it is not offered, shows as the server's fallback — the highest
 // offered below it — and stays remembered until the player picks one; the cards wait while the version loads), 创建同盟 /
 // 独立模拟 create the room in that version (room.create `version`), and the 成就统计 card counts the records of its season.
+// 规程 (§37.397–§37.399, §37.402, the owner's recordings of 2026-11-30): outside 设置「经典界面」 (classicUi) its lobby
+// wears the official screens — the 个人模拟 | 联合模拟 switch above 极速模拟 + 独立模拟 / 同盟模拟 at the bottom right
+// (RegulationEntries; the official 搜寻队友 beside 同盟模拟 is left out by the owner's decision of 2026-11-30: this
+// remake has no player search), the official 请选择模拟难度 for 极速模拟 and 独立模拟 and in a 规程 room
+// (RegulationProtocol: the hologram battlefield, the free-scrolling list of 规程等级 20 → 1 or 终极 → 标准, the bottom
+// bar), the 干员调配 plate named 物资调配处, and the yellow 「协议数据库」 plate under 成就统计 (§37.403, screens/protocolDb.js:
+// 卫戍百科 and 更新日志; a plate of the right column on short screens). With 经典界面 on, the 规程 lobby keeps the earlier
+// screens described above (the two cards, 选择模拟协议 with its numbered cells, 干员调配, no 协议数据库).
+// Every 盟约 version (§37.406, the owner's request of 2026-11-30), outside 经典界面 too: a 协议数据库 tile under 成就统计
+// in the hub's own style (its window shows 卫戍百科 for 盟约; a plate of the right column on short screens) and the
+// bottom-left 更换主题 (ThemeEntry) — 经典界面 keeps the earlier lobby without either.
 // Texts go through t() (docs/I18N.md); the module-level tables hold msgids (N_) translated where they are shown, the
 // config.json mode texts come localized from data.js.
 
@@ -56,10 +68,13 @@ import { RadarScene, CreateArt, JoinArt } from '../ui/allyArt.js';
 import { ProtocolScene } from '../ui/protocolScene.js';
 import { AchievementDialog, useStatsOpen } from './stats.js';
 import { SweepReport } from './sweep.js';
+import { ProtocolDbPlate, ProtocolDatabase } from './protocolDb.js';
 import { Emblem } from './title.js';
 import { AllianceBackdrop, useLobbyArt } from '../ui/allianceScene.js';
 import { RegulationBackdrop, REGULATION, REGULATION_ART } from '../ui/regulationBackdrop.js';
-import { SettingsButton } from '../ui/settings.js';
+import { SettingsButton, useSettings } from '../ui/settings.js';
+import { ThemeEntry } from './themeScreen.js';
+import { RegModeGlyph, RegCrosshair, ModeChoiceIcon, RegHolo, RegSimSwitch, RegSlab, OUTER } from '../ui/regulationLobby.js';
 import { PwaInstallButton, detectFeatures, useMediaQuery, SHORT_SCREEN_QUERY } from '../ui/device.js';
 import { LoadoutButton } from './loadout.js';
 import { net, identity } from '../net.js';
@@ -667,6 +682,33 @@ export function HubEntry({ card, onOpen, timePoint = null, timeShort = null }) {
   </div>`;
 }
 
+/** The official bottom-right switch's remembered half (`sp.pref.lobby.simKind`): 联合模拟 at first, as the recording opens. */
+export const SIM_KIND_PREF = 'lobby.simKind';
+
+/**
+ * 规程's entries at the bottom right after the official lobby (owner recording 2026-11-30, video 1 0:00 and 2:58–3:00),
+ * outside 设置「经典界面」: the 个人模拟 | 联合模拟 switch (remembered in this browser, SIM_KIND_PREF) above the slabs —
+ * 个人模拟: 极速模拟 (the picker with its one row) and 独立模拟 (the picker at the remembered 规程等级); 联合模拟: 同盟模拟
+ * alone (选择同盟方式), the bright slab in the right-hand place. The official 搜寻队友 beside it is left out — the owner's
+ * decision of 2026-11-30, as this remake has no player search (§37.402); the slot it leaves stays empty, so 同盟模拟
+ * stands under the switch where the recording's bright slab stands. `onOpen` gets 'fast' | 'solo' | 'ally'.
+ * ui/regulationLobby.js draws the switch and the slabs.
+ * @param {{ sim: 'solo' | 'coop', onSim: (v: 'solo' | 'coop') => void, onOpen: (k: string) => void }} props
+ */
+export function RegulationEntries({ sim, onSim, onOpen }) {
+  const solo = sim === 'solo';
+  // (an alphabetic script sets the slabs' names smaller: 「Simulation」 is ~5.5em, the slab's name keeps ~4.3em)
+  return html`<section class="hub-entries hub-entries--reg" aria-label=${t('模拟方式')} data-sim=${sim} data-script=${scriptOf(t('卫戍协议'))}>
+    <${RegSimSwitch} value=${sim} onChange=${onSim} labels=${{ solo: tc('simKind', '个人模拟'), coop: tc('simKind', '联合模拟'), group: t('模拟方式') }} />
+    <div class="reg-slabs" key=${sim}>
+      ${solo ? [
+        html`<${RegSlab} key="fast" kind="fast" name=${t('极速模拟')} onClick=${() => onOpen('fast')} />`,
+        html`<${RegSlab} key="solo" kind="solo" name=${t('独立模拟')} primary=${true} mode="solo" onClick=${() => onOpen('solo')} />`,
+      ] : html`<${RegSlab} kind="ally" name=${t('同盟模拟')} primary=${true} mode="coop" onClick=${() => onOpen('ally')} />`}
+    </div>
+  </section>`;
+}
+
 /**
  * The hub's top-left 成就统计 card (#643's, from the event video) — the lobby's statistics entry: a dusk scene with the
  * emblem, the trophy medal and count, and the label strip with the LV, all from this browser's records (ui/stats.js
@@ -728,8 +770,8 @@ function AchievementPlate({ onOpen }) {
 }
 
 /** A tile of the hub's left column (密钥加入). */
-function HubTile({ icon, label, en, onClick, class: cls = '' }) {
-  return html`<button type="button" class=${`hub-tile ${cls}`} onClick=${onClick}>
+function HubTile({ icon, label, en, onClick, class: cls = '', testId = undefined }) {
+  return html`<button type="button" class=${`hub-tile ${cls}`} onClick=${onClick} data-testid=${testId}>
     <span class="hub-tile__icon" aria-hidden="true"><${Icon} name=${icon} /></span>
     <span class="hub-tile__text"><span class="hub-tile__label">${label}</span><span class="hub-tile__en">${en}</span></span>
   </button>`;
@@ -842,7 +884,8 @@ export function BackPlate({ onClick, class: cls = '' }) {
  * trap, Esc, focus restored) styled to fill the screen. The lobby opens it for 独立模拟 only (a co-op room is created
  * from 选择同盟方式 and its difficulty changed in the room); the room (screens/room.js) opens it with `action` / `hint`
  * replacing the button's label and the hint (the host's 确认), or `readOnly` — the cards shown, not chosen, and no
- * button (the other doctors: the host chooses).
+ * button (the other doctors: the host chooses). `official`: 规程 outside 设置「经典界面」 — the official 请选择模拟难度
+ * instead (RegulationProtocol, the same props).
  */
 export function ProtocolSelect({ roomMode, difficulty, onDifficulty, onClose, onCreate, busy, online, testMode, asTest, onTest, action = null, hint = null, readOnly = false,
   difficulties = DIFFICULTIES, loading = false, failed = false, soloTime = null, createLocked = false, ladder = null, modeId = null, onMode = null, season = null }) {
@@ -1524,7 +1567,7 @@ export function AllianceSelect({ onClose, onCreate, difficulty = 'FUNNY', code, 
                 placeholder=${short ? t('同盟密钥') : t('输入同盟密钥 / 粘贴邀请链接')} placeholderShort=${t('同盟密钥')} ariaLabel=${t('同盟密钥')}
                 modalFocus=${!!focusKey} />
               <button type="button" class="ally-key__spec join-spectate" disabled=${!codeOk || !online || busy === 'spectate'} onClick=${() => onSpectate()}
-                title=${t('以观战者身份进入：不占博士席位，只能观看（每个同盟最多 {MAX_SPECTATORS} 名，模拟进行中也可进入）', { MAX_SPECTATORS })}>
+                title=${t('以观战者身份进入：不占博士席位，只能观看（每个同盟最多 {MAX_SPECTATORS} 名，模拟进行中也可进入）', { MAX_SPECTATORS: spectatorCap })}>
                 ${busy === 'spectate' ? html`<${Spinner} size="sm" />` : html`<${Icon} name="eye" />`}${t('观战')}</button>
             </div>
             <span class="ally-recent join-foot">
@@ -1577,7 +1620,8 @@ export function LobbyScreen() {
   const [soloFree, setSoloFree] = useState(() => loadPref('lobby.soloUnlimited', false) === true);
   // a laddered version's solo mode (规程: 极速模拟 / 规程等级 n), remembered; the version's data decides what is shown
   const [ladderMode, setLadderMode] = useState(() => { const v = loadPref('lobby.ladderMode', null); return typeof v === 'string' ? v : null; });
-  // the open dialogs: 选择同盟方式 (同盟模拟 / 密钥加入) and 选择模拟协议 (独立模拟)
+  // the open dialogs: 选择同盟方式 (同盟模拟 / 密钥加入) and 选择模拟协议 (独立模拟); 规程's official 请选择模拟难度 (regOpen:
+  // the entry that opened it — 'fast' 极速模拟, 'solo' 独立模拟)
   const [allyOpen, setAllyOpen] = useState(false);
   const [soloOpen, setSoloOpen] = useState(false);
   // 多人匹配：整屏（参考版同款「同盟集结」）。大厅入口和同盟模拟里的胶囊都开这一屏。
@@ -1600,6 +1644,8 @@ export function LobbyScreen() {
   const marks = loadPref('recentTestRooms', []);
   const [sweepOpen, setSweepOpen] = useState(false);
   const [achOpen, setAchOpen] = useState(false);
+  // 协议数据库 (§37.403; every version since §37.406): 规程's yellow plate / 盟约's tile under 成就统计
+  const [dbOpen, setDbOpen] = useState(false);
   const [coarse] = useState(() => detectFeatures().coarse);
   const shortScreen = useMediaQuery(SHORT_SCREEN_QUERY);
   // 同盟人数：建房默认 4 人，具体人数到房间里的「实验性选项」再调。
@@ -1621,10 +1667,16 @@ export function LobbyScreen() {
   // official versions (DESIGN §35.23): the lobby's version, the difficulties it offers and the one shown — the remembered
   // one, or the server's fallback when the version lacks it (the pref is only overwritten when the player picks)
   const versions = useStore((s) => s.versions);
+  const maxSpectators = useStore((s) => s.maxSpectators);
   const version = useStore(lobbyVersion);
-  const versionLoading = useStore((c) => version !== DEFAULT_VERSION && (c.kind !== 'version' || c.version !== version || c.status !== 'ready'), Object.is, contentSet);
-  // its set failed to load or its check (the chip's 重试 sits under the modal): 选择模拟协议 says so and offers 重试 too
-  const versionFailed = useStore((c) => version !== DEFAULT_VERSION && c.kind === 'version' && c.version === version && c.status === 'failed', Object.is, contentSet);
+  const preview = useStore((s) => s, Object.is, lobbyPreview);
+  const previewCs = (!preview.version || preview.version === version) && preview.content?.vanilla === false ? preview.content.cs : null;
+  const previewFailed = preview.status === 'failed' && (!preview.version || preview.version === version);
+  const activeState = useStore((c) => (version !== DEFAULT_VERSION
+    ? versionContentStatus(c, version, previewCs)
+    : (previewCs ? (c.kind === 'plugins' && c.cs === previewCs ? c.status : 'loading') : 'ready')), Object.is, contentSet);
+  const versionFailed = activeState === 'failed' || (previewFailed && !previewCs);
+  const versionLoading = !versionFailed && activeState !== 'ready';
   const cfg = getConfig();
   // null while that version's data is not on screen: the card states no time rule and the dialog hides the switch
   const soloTimed = soloTimedOf(versionLoading ? null : cfg, version);
@@ -1634,6 +1686,11 @@ export function LobbyScreen() {
   const shownCoop = fallbackDifficulty(coop, difficulty);
   const ladder = ladderModes(versionLoading ? null : cfg, 'solo');
   const shownMode = ladder ? ladderPick(ladder, ladderMode, shownSolo) : null;
+  // the official entries split the ladder: 独立模拟 lists 规程等级 n (at the remembered one), 极速模拟 its own row alone
+  const levels = ladder ? ladder.filter((m) => DIFFICULTIES.includes(m.difficulty)) : null;
+  const quick = ladder ? ladder.filter((m) => !DIFFICULTIES.includes(m.difficulty)) : null;
+  const levelMode = levels?.length ? ladderPick(levels, ladderMode, shownSolo) : null;
+  const quickMode = quick?.[0]?.id ?? null;
 
   // 后台维护开关（admin「维护开关」）：创建房间关闭时，大厅两个入口按钮置灰并给出原因。
   // 服务端同样会拒绝（CREATE_DISABLED），这里只负责让玩家在点之前就知道。
@@ -2051,9 +2108,20 @@ export function LobbyScreen() {
     store.set((s) => ({ session: { ...s.session, entered: false } }));
   };
 
-  // the lobby wears the look of its version's season (规程: data-season="act3autochess", lobby.css)
+  // the lobby wears the look of its version's season (规程: data-season="act3autochess", lobby.css); data-covered while the
+  // full-screen S.W.E.E.P. report is open: the lobby under it is not drawn (css/screens/sweep.css, its GPU tiles).
+  // `official`: 规程 outside 设置「经典界面」 — the official entries, 请选择模拟难度, 物资调配处 and 协议数据库 (§37.397–§37.403)
   const season = seasonOf(version);
-  return html`<div class="screen lobby-screen lobby-hub" data-season=${season}>
+  const official = season === REGULATION && !classicUi;
+  // 协议数据库 and 更换主题: every version outside 经典界面 (§37.403 / §37.404 in 规程, §37.406 in 盟约)
+  const extras = !classicUi;
+  // the official picker belongs to 规程's official look: another version (or 经典界面) closes it; 经典界面 closes 协议数据库
+  useEffect(() => { if (!official) setRegOpen(null); }, [official]);
+  useEffect(() => { if (!extras) setDbOpen(false); }, [extras]);
+  const regLadder = regOpen === 'fast' ? quick : levels;
+  const regMode = regOpen === 'fast' ? quickMode : levelMode;
+  return html`<div class="screen lobby-screen lobby-hub" data-season=${season} data-look=${official ? 'official' : undefined}
+      data-extras=${extras ? '1' : undefined} data-covered=${sweepOpen ? 'sweep' : undefined}>
     <${HubBackdrop} season=${season} />
       <${FeedbackNotice} />
       ${/* 安卓浏览器首次进入：弹一次「要不要装 APP」（ui/androidApp.js，问过就记在 localStorage） */ null}
@@ -2072,6 +2140,7 @@ export function LobbyScreen() {
         </div>
       </div>
       <div class="topbar__right">
+        <${LobbyPluginTag} />
         <${VersionSwitch} />
         <${ResumeMatchButton} />
       </div>
@@ -2081,15 +2150,19 @@ export function LobbyScreen() {
       <${HubTitle} season=${season} />
       <aside class="hub-side">
         <${AchievementCard} onOpen=${() => setAchOpen(true)} />
+        ${official ? html`<${ProtocolDbPlate} onOpen=${() => setDbOpen(true)} />` : extras ? html`<${HubTile} icon="book" label=${t('协议数据库')}
+          en="PROTOCOL DATABASE" class="hub-tile--db" testId="db-tile" onClick=${() => setDbOpen(true)} />` : null}
         <${HubTile} icon="key" label=${t('密钥加入')} en="JOIN WITH KEY" class="hub-tile--key" onClick=${() => setAllyOpen(true)} />
         <${TipsPanel} />
       </aside>
       <aside class="hub-right">
         <${SweepPlate} onClick=${() => setSweepOpen(true)} />
-        <${LoadoutButton} from="lobby" size="lg" class="hub-plate hub-plate--loadout lobby-loadout" label=${t('干员调配')} />
+        <${LoadoutButton} from="lobby" size="lg" class="hub-plate hub-plate--loadout lobby-loadout" label=${official ? t('物资调配处') : t('干员调配')} />
         <${AchievementPlate} onOpen=${() => setAchOpen(true)} />
+        ${extras ? html`<${ProtocolDbPlate} compact=${true} look=${official ? 'regulation' : 'covenant'} onOpen=${() => setDbOpen(true)} />` : null}
       </aside>
-      <section class="hub-entries" aria-label=${t('模拟方式')}>
+      ${extras ? html`<${ThemeEntry} />` : null}
+      ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg} />` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
         ${MODE_CARDS.map((c) => {
           const timedCard = c.id === 'solo';
           const timePoint = timedCard ? soloTimeMsgid('card', { timed: soloTimed, unlimited: soloFree }) : '';
@@ -2097,7 +2170,7 @@ export function LobbyScreen() {
           return html`<${HubEntry} key=${c.id} card=${c} onOpen=${openMode} timePoint=${timePoint || null} timeShort=${timeShort || null}
             />`;
         })}
-      </section>
+      </section>`}
     </main>
 
     ${/* 公开同盟（同盟列表）：列表**叠在**同盟模拟上面，不关掉它（参考版就是 listOpen && allyOpen）。
@@ -2166,5 +2239,6 @@ export function LobbyScreen() {
       onJoin=${(c, node) => { setBrowseOpen(false); setAllyOpen(false); enterRoom(c, node); }} onClose=${() => setBrowseOpen(false)} />` : null}
     ${sweepOpen ? html`<${SweepReport} onClose=${() => setSweepOpen(false)} />` : null}
     ${achOpen ? html`<${AchievementDialog} onClose=${() => setAchOpen(false)} />` : null}
+    ${dbOpen && extras ? html`<${ProtocolDatabase} onClose=${() => setDbOpen(false)} />` : null}
   </div>`;
 }

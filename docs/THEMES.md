@@ -50,6 +50,9 @@ token, image or voice line drops that key and keeps the rest.
 Images: `.png` `.jpg` `.jpeg` `.webp` (animated WebP and APNG play in the browser). Audio: `.ogg` `.mp3`.
 `slice` is four integers, CSS pixels, top / right / bottom / left, drawn as `border-image` with no `fill` so the
 centre stays the element's own fill. A banner may be a path or the same `{ "src", "slice" }` object as an image.
+The official 卫戍协议终端 pack (`ac_n_initial`) is the exception on the ready button, the 联防 plate and the result box:
+there its sliced sprites are drawn as the game draws them, whole (`fill`), with none of our fill or shadow under or
+round them, so ready_bg's glow and round_bg's / bg_all's soft shadow lie over the field (GitHub #963).
 `character` is optional. It is either `{ "image" }` (a path or `{ "src", "slice" }`) or
 `{ "spine": { "skel", "atlas", "textures" }, "anims": { "idle", "voice": { "cn_001": "Happy" } } }`, not both.
 A bad character drops that key and keeps the pack. A bad `anims` drops only `anims`.
@@ -79,9 +82,10 @@ including the lobby. They do not recolor anyone else's screen.
 
 ## Colours
 
-Official names from `skinColorDataDict`. A key with no element is accepted and reported unused
-(`garrisonIconColor2`, `garrisonIconColor3`). A colour is painted only while that key is present, and only inside
-the match (`.gm`).
+Official names from `skinColorDataDict`. Every accepted key is kept in the pack. `garrisonIconColor2` /
+`garrisonIconColor3` paint no CSS variable but are not reported as unused: the canvas shop tints a 5- / 6-tier
+garrison icon with them (`ui/shop/adapter/model.js` `garrisonTintFor`). A colour is painted only while that key is
+present, and only inside the match (`.gm`).
 
 | Key | Custom property | Where |
 |---|---|---|
@@ -165,13 +169,15 @@ shows the ac_n_initial one when that pack is installed, else the same layout in 
 and `skinDesc`. It is not deletable and it is not one of the 8 imported packs. A lite zip with no group shows
 nothing extra. Choosing one fetches `theme.json` and the files it names, turns pictures and voice into blob
 URLs, and plays a Spine from the served URL. The choice is still `settings.uiTheme`. A saved official id whose
-group is missing returns to the built-in look with no “主题已损坏” notice. A fetch that fails does show that notice.
+group is missing falls back to the built-in look: the boot does that quietly, and the re-check that runs when
+设置 → 界面主题 opens (`uiTheme.js` `revalidateActiveTheme`) clears the stored id and shows the 「这个主题已损坏」 notice.
+A fetch that fails does show that notice.
 
 | id | Card | Character on `.funds` (目前资金) |
 |---|---|---|
 | `ac_n_initial` | 卫戍协议终端（官方贴图） | UI Spine `trap_1096_acshopup`, idle `Idle` |
 | `ac_n_iron` | 乌萨斯齐心团 | unfolded `group_bg/char` portrait, file `sprites/char_2.webp` (127×157). `sprites/char.webp` is a different texture that shares the name |
-| `ac_s_closur` | “全能的”可露希尔 | UI Spine `ac_s_closur_spine`. A voice line plays the `skinVoiceAnimDict` clip, then idle. The board trap `trap_2000_acclsr` is not this portrait |
+| `ac_s_closur` | “全能的”可露希尔 | UI Spine `ac_s_closur_spine`. A voice line plays the `skinVoiceAnimDict` clip, then idle. The board trap `trap_2000_acclsr` is not this portrait (a 3D model, not extracted; 效果预览 draws its picture `sprites/special_desc_trap.webp`) |
 
 ### 可露希尔 is imported, not built in (§37.232)
 
@@ -265,25 +271,49 @@ cards. Other small tier chips keep the shared Roman numeral.
   `root_sp`'s hand (a pointer under the TV) stays hidden, as in the previews; tween ease ids are DOTween's; the 1 % of
   weighted clip keys are read as plain Hermite ones.
 - Clips play (`ui/prefab/player.js`): each legacy AnimationClip is sampled at 30 fps into Web Animations keyframes per
-  node (opacity, visibility, transform, the graphic's opacity / colour). A status that enters plays its clips (the top
+  node (opacity, visibility, transform, the graphic's opacity / colour), keeping only the frames the browser's linear
+  interpolation cannot reproduce (`keptFrames`, `KEYFRAME_TOLERANCE`: opacity 1/1000, colour 1/500, 0.1 layout units,
+  scale 1/2000, 0.02°; both frames around a visibility switch), so a 35 s loop is not a thousand keyframes a node
+  (Firefox slowed to a few frames a second on 可露希尔's countdown, PR #973's measurement). A status that enters plays its clips (the top
   bar's `trans_*` when the mid screen switches, the countdown's switches); each node's PlayAutomatically clip loops
   while the node shows (wireline lights, wings, emoji). Effect-shader Images (sprite-less, a material of their own) are
   drawn as their base texture × colour × tint through the base and `_Mask_Tex` alpha, with the base's UV scroll; the
   textures that are not sprites are exported as `sprites/tex_<name>.webp` (prefabs.json `textures`).
 - Banners (`ui/prefab/banners.js`): the round start (`banner/round_start`: the round rolls over, 获得 N, the 剩余 N 回合
   tag; its out clip is fitted into the plate's 0.28 s fold so it still leaves inside 回合开始), the round result
-  (`banner/round_result`: 全员无伤！ / 生命值减少 −N / 作战结束), the 联防 plate (`banner/help_battle`) and 轮到你选
+  (`banner/round_result`: 完美作战！ / 生命值减少 −N / 作战结束), the 联防 plate (`banner/help_battle`) and 轮到你选
   (`banner/effect_choose_self_select`, when the team 机变 pick reaches the seat). Each is laid out at its show clip's
   peak and plays its clips; 可露希尔's window shows the theme's UI Spine (idle). 乌萨斯齐心团's 机变 countdown is its
   `panel_countdown_effect_choose`. The 规程 bond discs wear the pack's `bg_active` / `bg_inactive` rings.
-- Not drawn yet: `game_start` (the 协议启动！ screen stays), `playeravatar/panel_win_streak` and `panel_boss_damage`
-  (完美连胜 and the leader-damage ranking are not tracked by this server), particle systems.
+- Not drawn in a match: `game_start` (the 协议启动！ screen stays; the theme screen's 效果预览 plays it, below), particle
+  systems. The avatar prefabs `playeravatar/panel_win_streak` and `panel_boss_damage` are the team panel's 完美连胜 / 领袖伤害
+  badges (§37.148, `ui/avatarBadges.js`).
 - `/dev/prefab-lab.html?theme=ac_s_closur&sample=1` draws every prefab of a pack with a status picker.
+
+## The theme screen (更换主题, §37.404)
+
+The lobby's bottom-left 更换主题 (规程 and every 盟约 version, outside 设置「经典界面」, §37.406) and 设置 → 界面主题's 更换主题 open the official theme screen
+(`screens/themeScreen.js`): the installed themes as their thumbnails (`thumb.webp`), the chosen one's `preview.webp`, its name and
+description, 卫戍语音 for a theme with voice lines, 效果预览, and 设置主题, which applies the theme as 使用 does
+(`uiTheme.js applyThemeChoice`). A pack needs nothing new for it:
+- **效果预览** plays an official pack's own prefabs and clips on the official board, with the match's renderer, in the scenes
+  of the bundle's `effect_preview_config` (the extractor keeps it as layout.json `effectPreview`; the client copies its values,
+  `ui/themeScreenModel.js EFFECT_SCENES`): `banner/game_start`, `banner/round_start`, `banner/round_result`,
+  `banner/help_battle`, `banner/effect_choose_self_select` with the countdown, `group_hud`'s states and the avatar badges. Only
+  the effects whose prefab and clip the pack has are offered. A custom pack shows its `banners` pictures, one per key below.
+  An official pack with `sprites/special_desc_trap.webp` (可露希尔's bundle only: its `arts/effectpreview` picture of the shop
+  trap, the TV and the floating card) has it on the board where the official preview puts it, above the board and under the
+  HUD and the banners (`themeScreenModel.js PREVIEW_TRAP_BOX`).
+- **卫戍语音** lists the pack's `voice` lines in the trigger order of the Voice table below, named after the official
+  `skinSoundPreviewDict` (模拟开始1–3, 完美作战1–2, … 冻结: one title per trigger, numbered when a title has several lines), and
+  plays one at the voice volume. The thumbnail, preview and background pictures of an official pack come from its group
+  (`thumb.webp`, `preview.webp`, `background.webp`); a custom pack's `thumbnail` and `preview`.
 
 ## Banners
 
 `skinEffectPreviewDict`: 9 模拟开始, 4 休整, 5 完美作战, 1 联防, 2 机变, 3 作战结束, 7 完美连胜, 6 最终攻势,
-8 领袖伤害. The picture replaces the plate's art. The words stay ours. `perfectStreak` is accepted and unused.
+8 领袖伤害 (the theme screen's 效果预览 buttons, in that order). The picture replaces the plate's art. The words stay ours.
+`perfectStreak` is accepted and unused in a match.
 A `{ "src", "slice" }` banner is a 9-slice on that same plate (no `fill`). A plain path still stretches.
 
 | Key | Plate |
@@ -293,7 +323,7 @@ A `{ "src", "slice" }` banner is a 9-slice on that same plate (no `fill`). A pla
 | `effectChoose` | accepted but not drawn: the 机变 has no central phase banner (the turn cue is 「轮到你选」) |
 | `coop` | the 联防 plate |
 | `battleEnd` | the round result box |
-| `perfect` | the same box when the tone is mint (全员无伤). If the pack has no `perfect`, `battleEnd` stays |
+| `perfect` | the same box when the tone is mint (完美作战). If the pack has no `perfect`, `battleEnd` stays |
 | `finalAssault` | the 最终攻势 plate |
 | `bossDamage` | the boss capsule |
 

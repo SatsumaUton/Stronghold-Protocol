@@ -35,6 +35,9 @@ export const TEXT_SIZES = Object.freeze(['sm', 'md', 'lg', 'xl']);
  *  bondTimers: selected-unit timed bond readouts (#746), off by default. [ASSUMED] Convenience HUD absent from
  *  the official game; maintainer approved 2026-10-18. Stored with the other preferences in sp.pref.settings.
  *  combatMetrics: 设置「作战统计」 (PR #618), off by default: the official HUD has no such panel.
+ *  watchDuringBattle: 设置「作战中查看队友」 (PR #971), off by default: while the own battle still runs, a teammate row
+ *  may open that field (or the other boss group) — a second simulation in this page (battle/observe.js observeTarget).
+ *  After the own battle, watching needs no switch. A pure client preference (never sent).
  *  prepDeployFold: 设置「部署时收起商店」 — picking up a piece on the own prep board folds the shop and zooms
  *  (GitHub #602, PR #646). Default on (the 0.3.0 behaviour). Off: the pickup changes neither the shop's fold nor the
  *  camera. #692 adds 'partial': keep the shop at 70%, with halfway camera offsets. [ASSUMED] this middle level.
@@ -48,6 +51,19 @@ export const TEXT_SIZES = Object.freeze(['sm', 'md', 'lg', 'xl']);
  *  same switch off, and 设置 can turn it back on. [ASSUMED] the label; only an explicit false turns it off.
  *  uiTheme: 设置「界面主题」 (docs/THEMES.md). Empty is the built-in 卫戍协议终端. A stored id is this browser's
  *  pack only — never sent, and it does not change a match.
+ *  shopSkillIcon: 设置 → 外观「卡面技能图标展示」 — the 干员调配 skill badge on an operator card, in the DOM bar and the
+ *  canvas shop's overlay alike. Off by default: the official cards have no skill icon (the owner, 2026-11-29). It
+ *  replaces `shopMarkSkill` (on by default, so most stored profiles hold `true`): that key is dropped, not migrated.
+ *  shopMarkStandIn / shopMarkProgress: 设置 → 外观「卡面标记」 (the canvas shop's DOM overlay): 替补 / 自选, and the
+ *  可晋升 + owned-copy pips together. On by default; only an explicit false hides a group. The DOM shop bar keeps its
+ *  own marks for these two (2026-11-22).
+ *  shopFoldRewardHint: 设置 → 操作「折叠商店时保留奖励按钮」 — the canvas shop keeps its reward pill on the folded
+ *  tab while an offer is pending (the DOM bar's reminder pill has no canvas counterpart). Off by default: folding
+ *  means "show me the board", so refresh/freeze and the reward pill all fold away unless the player asks otherwise.
+ *  classicUi: 设置 → 外观「经典界面」 (§37.398, the owner 2026-11-30): the remake's earlier screens the official-look
+ *  restorations replaced — 规程's lobby keeps the 独立模拟 / 同盟模拟 cards at the bottom right, 选择模拟协议 with the
+ *  numbered cells and the plate named 干员调配 (screens/lobby.js), and 干员调配 opens on its list by default. Off by
+ *  default: the official look. Only an explicit true turns it on.
  */
 export const DEFAULT_SETTINGS = Object.freeze({ bgm: 0.6, sfx: 0.8, voice: 0.8, voiceLang: 'cn', voiceNative: false, voiceOverrides: Object.freeze({}), muted: false, damageNumbers: true, officialDamageNumbers: false, ammoEnergyCount: false, fullscreenWakeLock: false, bondTimers: false, combatMetrics: false, prepDeployFold: true, confirmDestroy: true, quality: 'high', officialFx: 'auto', otherSkins: true, textSize: 'sm', uiTheme: '', themeMotion: true, keys: DEFAULT_HOTKEYS });
 const QUALITIES = ['high', 'medium', 'low'];
@@ -95,6 +111,7 @@ export function sanitizeSettings(raw) {
     ammoEnergyCount: ammoEnergyCountOf(r),
     bondTimers: r.bondTimers === true,
     combatMetrics: typeof r.combatMetrics === 'boolean' ? r.combatMetrics : DEFAULT_SETTINGS.combatMetrics,
+    watchDuringBattle: r.watchDuringBattle === true,
     prepDeployFold: r.prepDeployFold === 'partial' ? 'partial' : typeof r.prepDeployFold === 'boolean' ? r.prepDeployFold : true,
     confirmDestroy: typeof r.confirmDestroy === 'boolean' ? r.confirmDestroy : DEFAULT_SETTINGS.confirmDestroy,
     fullscreenWakeLock: typeof r.fullscreenWakeLock === 'boolean' ? r.fullscreenWakeLock : DEFAULT_SETTINGS.fullscreenWakeLock,
@@ -102,9 +119,18 @@ export function sanitizeSettings(raw) {
     officialFx: OFFICIAL_FX_MODES.includes(r.officialFx) ? r.officialFx : DEFAULT_SETTINGS.officialFx,
     otherSkins: r.otherSkins !== false,
     textSize: TEXT_SIZES.includes(r.textSize) ? r.textSize : DEFAULT_SETTINGS.textSize,
+    arknightsCursor: r.arknightsCursor === true,
     uiTheme: uiThemeOf(r.uiTheme),
     // 主题动画: the official packs' looping tweens and clips (ui/prefab); off draws them still
     themeMotion: r.themeMotion !== false,
+    // 卡面标记 (the canvas shop's DOM overlay): on unless the player switches a group off
+    shopSkillIcon: r.shopSkillIcon === true,
+    shopMarkStandIn: r.shopMarkStandIn !== false,
+    shopMarkProgress: r.shopMarkProgress !== false,
+    // 折叠商店时保留奖励按钮: off unless explicitly asked for (folding hides the whole shop by default)
+    shopFoldRewardHint: r.shopFoldRewardHint === true,
+    // 经典界面: the earlier remake screens only when the player asks for them (the official look is the default)
+    classicUi: r.classicUi === true,
     keys: sanitizeHotkeys(r.keys),
   };
 }
