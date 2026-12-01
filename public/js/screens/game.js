@@ -1,6 +1,7 @@
 import { EchoBlessing } from '../ui/echoBlessing.js';
 import { EchoBuffBar } from '../ui/echoStatus.js';
 import { EchoSupplyPanel } from '../ui/echoSupply.js';
+import { EchoDeepGuide } from '../ui/echoDeepGuide.js';
 import { EchoProjectionPanel } from '../ui/echoProjection.js';
 import { ECHO_STAGES_FILE } from '../ui/echoStages.js';
 import { Danmaku } from '../ui/danmaku.js';
@@ -105,7 +106,7 @@ import { DetailPanel, resolveDetail } from '../ui/detailPanel.js';
 import { RewardOverlay } from '../ui/rewardOverlay.js';
 import { FinalAssaultPlate, HiddenCorePlate, EndPlate, preloadBossPlateArt, bossPlateArtReady, finalPlateRows, endPlateOf } from '../ui/bossPlates.js';
 import { DownedPlate, downedDue, preloadDownedArt, downedArtReady } from '../ui/downedPlate.js';
-import { OfferOverlay, offerBlocksPrep } from '../ui/offerOverlay.js';
+import { OfferOverlay, offerBlocksPrep, pluginOffersOf } from '../ui/offerOverlay.js';
 import { ChoiceOverlay, spMarks } from '../ui/choiceOverlay.js';
 import { EnemyDrawer } from '../ui/enemyDrawer.js';
 import { confirmDestroy } from '../ui/destroyConfirm.js';
@@ -427,8 +428,14 @@ function MatchScreen() {
   const morphMode = ruleOption(roomRules, 'morphPairing');
   const unequipAllow = ruleOption(roomRules, 'unequip') === 'allow';
   const prepLoadoutOpen = ruleOption(roomRules, 'prepLoadout') === 'prep';
-  const hasOffers = !!pub?.offers?.length;
-  const editable = !offerBlocksPrep(pub?.offers) && phase === PHASE.PREP && !!priv && alive && !priv.ready && !watchingOther && !hasPersonalChoice;
+  // ★ 2026-11-30（维护者：16 层引导被「插件选择界面」挡住，看不到后面的引导文字）：
+  //   `pub.offers` 现在装的不只是插件窗口 —— 深潜 16 层的引导也是一个（纯确认）窗口，
+  //   于是 `hasOffers` 恒为真，插件选择浮层（OfferOverlay）就被渲染出来盖在引导上。
+  //   判断「有没有插件窗口」时必须把引导排除掉：引导有自己的界面（EchoDeepGuide），
+  //   它不该让插件面板出现，也不该让 `editable` 被判成「有窗口挡着」。
+  const pluginOffers = pluginOffersOf(pub?.offers);
+  const hasOffers = pluginOffers.length > 0;
+  const editable = !offerBlocksPrep(pluginOffers) && phase === PHASE.PREP && !!priv && alive && !priv.ready && !watchingOther && !hasPersonalChoice;
   const showShop = !!priv && alive && (phase === PHASE.PREP || phase === PHASE.SP_DRAFT || phase === PHASE.ROUND_START) && !watchingOther;
   const layersDisabled = phase === PHASE.UNITE || isBossPhase(phase);
   const sp = phase === PHASE.SP_DRAFT ? normalizeSp(pub?.sp, players) : null;
@@ -1591,6 +1598,21 @@ function MatchScreen() {
     await actions.echoGiveUpVote(agree);
     setGiveUpBusy(false);
   }, []);
+  // 投票**结束**时给一条明确提示（维护者 2026-12-01：「没有提示投票结束界面就直接出去了」）。
+  // 面板一消失就什么都不剩，玩家分不清「被否决 / 超时」和「自己离开了对局」。
+  // 只在**自己投过这一张票**时才提示：发起人本来就自动算同意，否则每次投票都刷墙。
+  const giveUpSeen = useRef(null);
+  const giveUpPub = pub?.echo?.giveUp || null;
+  useEffect(() => {
+    const voted = !!(giveUpPub && myId
+      && ((giveUpPub.agreed || []).includes(myId) || (giveUpPub.rejected || []).includes(myId)));
+    if (giveUpPub) { if (voted) giveUpSeen.current = giveUpPub.id; return; }
+    const id = giveUpSeen.current;
+    if (id == null) return;
+    giveUpSeen.current = null;
+    // 只剩这条路径：投票没通过 / 超时（通过的话整局已经结算，轮不到这里）
+    toast(t('放弃深潜的投票已结束：继续深潜'), 'info');
+  }, [giveUpPub, myId]);
 
   // ---- solo pause (g.pause; m.public.paused) ---------------------------------------------------------------------------
   const togglePause = useCallback(async (on) => {
@@ -2080,7 +2102,19 @@ function MatchScreen() {
     bonds: data.list('bonds'), chess: (id) => data.lookup('chess', id), mode: getMode(pub?.modeId),
   }) : null;
 
-  return html`<div class=${cx('screen', 'gm', `gm--${mode}`, pub?.playerCapacity > 4 && 'gm--expanded', regView && 'gm--reg', isBossPhase(phase) && 'is-boss', drag && 'is-dragging', barCollapsed && 'is-collapsed', deployPartial && 'is-deploy-partial', (sp || hasPersonalChoice || offerBlocksPrep(pub?.offers)) && 'has-sp', sp && 'has-spdraft', pen && 'is-pen', readyWhy && 'has-readywhy')}
+  // ★ 2026-11-30（维护者：11 回合开始前的深渊祝福会和商店 / 悬赏目标等界面一起出现、互相遮挡）：
+  //   祝福三选一在**回合开始**（ROUND_START）就开好了，而进入 PREP 之后同一时刻还可能有别的、
+  //   要玩家当场处理的浮层铺满全屏（悬赏目标/个人选择、商店奖励三选一）。后画的压住先画的，
+  //   玩家两头都看不清、点不准。
+  //   这里算一个「有更高优先级的浮层占着屏幕」，交给 EchoBlessing：它让位但不结算 ——
+  //   服务端仍把它算作面板开着（_echoChoiceOpen），准备倒计时照样被按住，**不会少给时间**；
+  //   等那几块处理完，祝福面板自己回来。
+  //   ⚠ 奖励弹窗**最小化时只是个药丸**（rewardOverlay.js 的 rewardpill）／商店折叠时也不展开，
+  //     都不挡东西，一律不算抢镜 —— 否则玩家一收起它，祝福就跟着消失，反而没法操作。
+  const blessingYields = hasPersonalChoice
+    || (phase === PHASE.PREP && !!priv?.shop?.rewardOffer && !rewardMin && !barCollapsed);
+
+  return html`<div class=${cx('screen', 'gm', `gm--${mode}`, pub?.playerCapacity > 4 && 'gm--expanded', regView && 'gm--reg', isBossPhase(phase) && 'is-boss', drag && 'is-dragging', barCollapsed && 'is-collapsed', deployPartial && 'is-deploy-partial', (sp || hasPersonalChoice || offerBlocksPrep(pluginOffers)) && 'has-sp', sp && 'has-spdraft', pen && 'is-pen', readyWhy && 'has-readywhy')}
       data-camera=${pen ? 'pen' : camKind}>
     <div class="gm__field" ref=${hostRef} onContextMenu=${(e) => e.preventDefault()}></div>
     ${viewKind === 'loading' ? html`<div class="gm__loading"><${Spinner} label="LOADING FIELD" /></div>` : null}
@@ -2090,7 +2124,8 @@ function MatchScreen() {
     ${showPrep && view && viewKind !== 'loading' && priv && !pen ? html`<${StandInTags} view=${view} priv=${priv} getChess=${gd.chess} backups=${gd.backups} diyData=${{ chess: data.get('chess'), backups: data.get('backups') }} />` : null}
 
     <div class=${cx('gm__hud', hudIn && `is-${hudIn}`)} ref=${hudElRef}>
-      ${dive && !hasResult && mode !== 'result' ? html`<${EchoBlessing} key="echo-blessing" pub=${pub} />` : null}
+      ${dive && !hasResult && mode !== 'result' ? html`<${EchoDeepGuide} key="echo-deep-guide" pub=${pub} />` : null}
+      ${dive && !hasResult && mode !== 'result' ? html`<${EchoBlessing} key="echo-blessing" pub=${pub} otherPanelOpen=${blessingYields} />` : null}
       ${dive && !hasResult && mode !== 'result' ? html`<${EchoSupplyPanel} key="echo-supply" pub=${pub} />` : null}
       ${dive && !hasResult && mode !== 'result' ? html`<${EchoProjectionPanel} key="echo-projection" pub=${pub} priv=${priv} />` : null}
       <${EchoBuffBar} pub=${pub} />

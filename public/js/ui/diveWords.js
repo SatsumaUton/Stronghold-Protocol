@@ -96,10 +96,36 @@ export function parseSoloHoldDetail(detail) {
 }
 
 /**
+ * 建新房时服务端回的「你有一局单人深潜正在保存」（`room.create` 的 ROOM_STARTED detail）。
+ *
+ * 格式 `saved-run:<房号>:<剩余分钟>`（server/lobby.js 的 `savedSoloRoomOf`）。
+ * 与 `solo-hold:` 的区别：那一个是「你被挡在门口」（SESSION_IN_USE，来自另一个账号座位），
+ * 这一个是「你主动要建新房，但旧存档还在」—— 客户端据此弹出**选择框**而不是一条报错。
+ * @param {unknown} detail
+ * @returns {{ code: string, minutes: number } | null}
+ */
+export function parseSavedRunDetail(detail) {
+  if (typeof detail !== 'string') return null;
+  const m = /^saved-run:([A-Za-z0-9]{2,12}):(\d{1,7})$/.exec(detail);
+  if (!m) return null;
+  return { code: m[1], minutes: Number(m[2]) };
+}
+
+/**
  * 「你的单人深潜 {code} 正在保存中（{left}）……」
  * @param {{ code: string, minutes: number }} held
  */
 export function soloHoldBlockedText(held) {
   const left = holdLeftLabel(held.minutes * 60_000);
   return t('你的单人深潜 {code} 正在保存中（{left}），现在还开着别的对局就会把它放弃掉。要玩别的，请先回那间房离开这局；不想保留就直接放弃。', { code: held.code, left });
+}
+
+/**
+ * 「你的单人深潜 {code} 正在保存中（{left}）。新建房间会把这一局存档删掉。」
+ * 用在建房前的选择框（screens/lobby.js）：玩家点「创建房间」而旧存档还在时弹出来。
+ * @param {{ code: string, minutes: number }} held
+ */
+export function savedRunWarnText(held) {
+  const left = holdLeftLabel(held.minutes * 60_000);
+  return t('你有一局单人深潜 {code} 正在保存中（{left}）。如果现在新建房间，这一局的存档会被删除，之后就找不回来了。', { code: held.code, left });
 }

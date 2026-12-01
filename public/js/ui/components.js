@@ -538,6 +538,14 @@ export const confirmDialog = (opts) => openDialog(opts, 'confirm');
  */
 export const confirmWithCheck = (opts) => openDialog(opts, 'confirmCheck');
 /**
+ * 多选一对话框（维护者 2026-11-30：建房时「返回存档 / 放弃存档并新建 / 取消」需要三个按钮，
+ * confirmDialog 只有两个）。Resolves the picked `value`, or null when dismissed.
+ * @param {{ title?: string, text?: any, tone?: string, micro?: string,
+ *   actions: Array<{ value: any, label: string, variant?: string, icon?: string }> }} opts
+ * @returns {Promise<any>}
+ */
+export const choiceDialog = (opts) => openDialog(opts, 'choice');
+/**
  * Imperative alert dialog.
  * @param {{ title?: string, text?: any, okText?: string, tone?: string, micro?: string }} opts
  * @returns {Promise<true>}
@@ -584,16 +592,31 @@ export function DialogHost() {
     checkLabel = null } = d.opts;
   const isConfirm = d.kind === 'confirm';
   const isCheck = d.kind === 'confirmCheck';
-  /** Close with the answer; a confirmCheck dialog resolves { ok, checked }. */
-  const done = (ok) => closeDialog(d.id, isCheck ? { ok, checked } : isConfirm ? ok : true);
+  const isChoice = d.kind === 'choice';
+  /** Close with the answer; a confirmCheck dialog resolves { ok, checked }, a choice dialog its picked value. */
+  const done = (ok) => closeDialog(d.id, isCheck ? { ok, checked } : isConfirm ? ok : isChoice ? (ok && ok.value != null ? ok.value : null) : true);
   // Enter confirms unless a specific button has focus (then the native click decides).
   const onKey = (e) => {
-    if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') { e.preventDefault(); done(true); }
+    if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') {
+      e.preventDefault();
+      // 多选一按 Enter = 主动作（第一个按钮），不是「确认」
+      if (isChoice) {
+        const first = Array.isArray(d.opts.actions) ? d.opts.actions.find((a) => a && a.value != null) : null;
+        closeDialog(d.id, first ? first.value : null);
+      } else done(true);
+    }
   };
+  // 多选一：每个按钮带自己的 value（维护者 2026-11-30 的「返回存档 / 放弃并新建 / 取消」。
+  // 顺序由调用方给，第一个是主动作（data-autofocus）。
+  const choiceActions = Array.isArray(d.opts.actions) ? d.opts.actions.filter((a) => a && a.value != null && a.label) : [];
   return html`<div onKeyDown=${onKey}>
     <${Modal} key=${d.id} open=${true} title=${title} micro=${micro} tone=${tone || (danger ? 'red' : 'mint')}
-      onClose=${() => done(false)}
-      actions=${html`
+      onClose=${() => closeDialog(d.id, null)}
+      actions=${isChoice
+        ? html`${choiceActions.map((a, i) => html`<${Button} key=${String(a.value)} variant=${a.variant || (i === 0 ? 'primary' : 'secondary')}
+            icon=${a.icon || null} data-autofocus=${i === 0 ? '' : undefined}
+            onClick=${() => closeDialog(d.id, a.value)}>${a.label}<//>`)}`
+        : html`
         ${isConfirm || isCheck ? html`<${Button} variant="secondary" onClick=${() => done(false)}>${cancelText}<//>` : null}
         <${Button} variant=${danger ? 'danger' : 'primary'} icon="check" data-autofocus onClick=${() => done(true)}>${okText}<//>`}>
       ${typeof text === 'string' ? html`<p class="modal__text">${text}</p>` : text}

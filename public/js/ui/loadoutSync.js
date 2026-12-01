@@ -131,6 +131,20 @@ export function refreshViews({ target = loadoutStore } = {}) {
   const s = target.get();
   const patch = {};
   const map = shownCharMap();
+  /**
+   * ★ 2026-12-01（维护者：「干员调配中的甄选干员、皮肤、技能模组变成默认了」）：
+   *   `map` 是**当前屏幕上那份 chess.json** 的 charId↔chessId 映射，而它要等数据加载完才有。
+   *   以前这里在 map 为 null 时**整段跳过**：`entries` / `notOwned` 保持 store 的初始值 `{}`，
+   *   界面读到空表 → 每个干员都回落默认（技能 / 模组 / 潜能全按默认显示），
+   *   看起来就是「设置丢了」。而 `installSettingsViews` 的订阅只在 `chess` / `config`
+   *   **变化**时才重算 —— 若数据在这次订阅之前就已就绪，或者换了版本后 map 短暂为 null，
+   *   视图就再也不会被重算，一直停在空表上。
+   *
+   *   两处一起修：
+   *   ① 拿不到 map 时**保持已有视图不动**（不要用空表覆盖，也不要停在初始空表）；
+   *   ② 数据一就绪就必定重算一次 —— 下面 installSettingsViews 里的 ready 轮询负责兜底，
+   *      保证「换设备 / 换版本 / 数据晚到」这三种情况下最终都会算出正确视图。
+   */
   if (map && s.byChar) {
     const view = entriesView(s.byChar, map);
     if (!same(view, s.entries)) patch.entries = view;
@@ -232,6 +246,22 @@ export function installSettingsViews() {
   const off = data.subscribe((name) => { if (name === 'chess' || name === 'config') refreshViews(); });
   void migrateSettings();
   refreshViews();
+  /**
+   * ★ 2026-12-01（维护者：「干员调配中的甄选干员、皮肤、技能模组变成默认了」）：
+   *   视图依赖「屏幕上那份 chess 数据」，而它可能**晚于**这里的订阅才就绪（首屏 / 换版本 / 换到别的
+   *   内容集）。订阅只对「之后的 `chess` 变化」生效，赶不上「订阅前就已存在、但 `getRaw` 当时还是空」
+   *   这种情况 —— 那一次 `refreshViews()` 算不出 `entries`，界面就会一直停在空表（显示默认值）。
+   *   这里补一个轻量轮询：直到 chess 数据真的就绪并成功算出一次视图为止。
+   *   只跑一次、成功后立刻停，不是常驻定时器；`getRaw` 是内存读，代价可忽略。
+   */
+  let tries = 0;
+  const readyTick = () => {
+    tries += 1;
+    if (shownCharMap()) { refreshViews(); return; }        // 数据到了：算一次并收工
+    if (tries >= 60) return;                               // 约 30 秒还拿不到就不再轮询（避免常驻）
+    setTimeout(readyTick, 500);
+  };
+  if (!shownCharMap()) setTimeout(readyTick, 500);
   return off;
 }
 

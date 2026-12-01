@@ -37,10 +37,12 @@
 import { TestMark } from '../ui/testConsole.js';
 import { EchoCodex, EchoCodexButton } from '../ui/echoCodex.js';
 import { ResumeMatchButton } from '../ui/resumeMatch.js';
+import { findAccountRoom, resumeRoomUrl } from '../ui/accountRoom.js';
+import { parseSavedRunDetail, savedRunWarnText } from '../ui/diveWords.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { DIFFICULTIES, DIFFICULTY_NAMES, DIFFICULTY_COLORS, ROOM_CODE_LEN, MAX_SEATS, MAX_SPECTATORS, modeIdFor, ERR } from '../../../shared/constants.js';
 import { PLAYER_CAPACITIES } from '../../../shared/playerCapacity.js';
-import { html, confirmDialog, Button, Icon, MicroLabel, Modal, PingPill, Spinner, DifficultyIcon, TextField } from '../ui/components.js';
+import { html, confirmDialog, choiceDialog, Button, Icon, MicroLabel, Modal, PingPill, Spinner, DifficultyIcon, TextField } from '../ui/components.js';
 import { Sprite, Img } from '../ui/gameComponents.js';
 // 本服独有：深渊回响的跨版本战场池（data/echo-stages.json）
 import { ECHO_STAGES_FILE, echoStagePool } from '../ui/echoStages.js';
@@ -1720,8 +1722,27 @@ export function LobbyScreen() {
       };
     } catch { return null; }
   };
+  /**
+   * 「你有一局单人深潜正在保存」的选择框（维护者 2026-11-30）。
+   *
+   * 三个动作而不是两个：只给「确认/取消」的话，玩家要么被迫放弃存档，要么只能取消 ——
+   * 而最该做的第一件事其实是**回去接着打**。所以主动作是「返回存档」，第二个才是「放弃并新建」（红色）。
+   * @param {{ code: string, minutes: number }} held
+   * @returns {Promise<'resume'|'discard'|null>}
+   */
+  const savedRunDialog = (held) => choiceDialog({
+    title: t('有存档还没结束'),
+    micro: 'SAVED RUN',
+    tone: 'mint',
+    text: savedRunWarnText(held),
+    actions: [
+      { value: 'resume', label: t('返回那局继续'), variant: 'primary', icon: 'play' },
+      { value: 'discard', label: t('放弃存档，直接新建'), variant: 'danger', icon: 'exit' },
+      { value: 'cancel', label: t('取消'), variant: 'secondary' },
+    ],
+  });
   // 独立模拟: at the difficulty picked on 选择模拟协议; 创建同盟: at the remembered one, changed in the room by the host
-  // (`version`: the lobby's, only when welcome.versions is present — protocol §4; omitted when the server offers 第二期下半 alone)
+  // (`version`: the lobby's, only when provided — protocol §4; omitted when the server offers 第二期下半 alone)
   const create = (mode, variant = null, overrides = null) => {    // 后台维护开关关闭创建房间：与新版其它提示一致，用页面顶部的 toast，而不是标题/弹窗。
     if (!createOpen) { toast(t('服务器暂时关闭了创建房间，请稍后再试'), 'warn'); return; }
     // 本服账号功能：游客不能建房，先提示，服务端还会再校验一次。
@@ -1741,24 +1762,66 @@ export function LobbyScreen() {
       toast(t('服务器暂时关闭了「深渊回响」，请稍后再试'), 'warn');
       return undefined;
     }
-    return run('create', async () => {
-      const answer = await net.request('room.create', {
-        mode, difficulty, ...(testMode && asTest ? { test: true } : {}), // ★ 2026-11-21（维护者：在第二期下半大厅建房却变成规程）：深潜房**也**要带大厅版本 ——
+    /** 发一次 `room.create`；`discardSaved` 只在玩家确认「放弃旧存档」时为 true。 */
+    const sendCreate = (discardSaved) => net.request('room.create', {
+      mode, difficulty, ...(testMode && asTest ? { test: true } : {}), // ★ 2026-11-21（维护者：在第二期下半大厅建房却变成规程）：深潜房**也**要带大厅版本 ——
       //   服务端用 shared/versions.js 的 ECHO_VERSIONS 白名单校验，不在白名单才退回默认版本。
       ...(versions ? { version } : {}),
-        ...(mode === 'solo' && soloFree && soloTimed === true ? { soloUnlimited: true } : {}),
-        // 「深渊回响」：第三个模式，底层仍是 coop，靠 variant 区分（协议只接受 'deepecho'）。
-        // 它不支持实验性功能（服务端会拒），所以这里一个 experimental 都不带。
-        ...(variant
-          ? { variant, ...(overrides && overrides.echo ? { echo: overrides.echo } : {}) }
-          : (() => { const experimental = experimentalForCreator(); return experimental ? { experimental } : {}; })()),
-      });
+      ...(mode === 'solo' && soloFree && soloTimed === true ? { soloUnlimited: true } : {}),
+      // 「深渊回响」：第三个模式，底层仍是 coop，靠 variant 区分（协议只接受 'deepecho'）。
+      // 它不支持实验性功能（服务端会拒），所以这里一个 experimental 都不带。
+      ...(variant
+        ? { variant, ...(overrides && overrides.echo ? { echo: overrides.echo } : {}) }
+        : (() => { const experimental = experimentalForCreator(); return experimental ? { experimental } : {}; })()),
+      ...(discardSaved ? { discardSaved: true } : {}),
+    });
+    /** 把玩家送去那间保存中的房间（与大厅「恢复对局」同一个入口，仍然是**玩家亲手点**）。 */
+    const goSaved = (room) => {
+      const url = resumeRoomUrl(room);
+      if (!url) return false;
+      try { sessionStorage.setItem('sp.accountResume', '1'); } catch { /* ignore */ }
+      location.assign(url);
+      return true;
+    };
+    return run('create', async () => {
+      // ★ 2026-11-30（维护者：有存档时要提示「是否返回房间」，并告知建房会删掉旧存档）：
+      //   建房前先问一次：这个账号名下有一局**正在 24 小时保存中的单人深潜**吗？
+      //   有就弹选择框（返回存档 / 放弃存档并新建 / 取消），绝不默默把旧存档删掉。
+      //   服务端 `create` 也有同一道闸（`savedSoloRoomOf`），那条是兜底 —— 探测失败、或前端是老版本时也不丢档。
+      let savedRoom = null;
+      let discardSaved = false;
+      try {
+        const probe = await findAccountRoom();
+        if (probe && probe.soloHold) savedRoom = probe;
+      } catch { /* 探测失败就交给服务端那道闸 */ }
+      if (savedRoom) {
+        const choice = await savedRunDialog({
+          code: savedRoom.code,
+          minutes: Math.max(0, Math.ceil(Number(savedRoom.soloHold.leftMs) / 60000) || 0),
+        });
+        if (choice === 'resume') { goSaved(savedRoom); return undefined; }
+        if (choice !== 'discard') return undefined;
+        discardSaved = true;
+      }
+      let answer;
+      try {
+        answer = await sendCreate(discardSaved);
+      } catch (err) {
+        // 服务端说「你有一局存档」：detail = `saved-run:<房号>:<剩余分钟>`。
+        // 走到这里说明上面那次探测没看见（老 matchmaker / 网络抖动 / 探测与建房之间刚存上）。
+        const held = parseSavedRunDetail(err && err.detail);
+        if (!held) throw err;
+        const choice = await savedRunDialog(held);
+        if (choice === 'resume') { goSaved({ code: held.code }); return undefined; }
+        if (choice !== 'discard') return undefined;
+        answer = await sendCreate(true);
+      }
       // 「公开深潜」：建房时带 listed，建完立刻挂到公开同盟列表（深潜房以前压根不公开）
       if (variant === 'deepecho' && overrides && overrides.listed) {
         try { await net.request('room.setListed', { listed: true }); } catch { /* 挂不上就还是私有房 */ }
       }
       // 建好合作房以后，进房时问一次「要不要公开到同盟列表」（ui/roomList.js 的 ListPromptDialog）：
-      // 大厅到房间是一次跳转，用 sessionStorage 把这个问题带过去。深潜房不公开，所以不问。
+      // 大厅到房间是一次跳转，用 sessionStorage 把这个问号带过去。深潜房不公开，所以不问。
       // 深潜房也会问一次（问的是「公开深潜」，维护者 2026-11-06）；已经用「公开深潜」建好的不再问
       if (mode === 'coop' && !(variant === 'deepecho' && overrides && overrides.listed)) markListPrompt();
       return answer;
