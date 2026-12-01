@@ -286,7 +286,10 @@ describe('3: the temp overflow row (临时整备区)', () => {
     // 不再自己钉 top（那正是被压住的原因）
     const css = read('public/css/screens/game.css');
     assert.doesNotMatch(css, /\.gm__effects \{ position: absolute; right: \.3rem; top: 2\.4rem; \}/, '旧的固定定位不能再回来');
-    assert.doesNotMatch(css, /\.gm\.has-readywhy \.gm__effects \{ top:/, '「原因行把效果栏推下去」的补丁也不需要了');
+    // 上游 0.4.1 自己就有这条（readiness 原因行把效果栏推下去），本服已按官方补回来：
+  // 所以这里只要求它必须是**上游那一份**，不是本服当年临时写的固定 rem。
+  assert.match(css, /\.gm\.has-readywhy \.gm__effects \{ top: calc\(2\.4rem \+ max\(/, 'has-readywhy 必须是上游那条 calc 规则');
+  assert.doesNotMatch(css, /\.gm\.has-readywhy \.gm__effects \{ top: 2\.4rem; \}/, '本服当年那句固定 top 不能再回来');
     assert.match(css, /\.gm__effects \{ align-self: flex-end;/, '在自己那一列里右对齐');
   });
 });
