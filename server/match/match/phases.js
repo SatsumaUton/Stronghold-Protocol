@@ -724,6 +724,12 @@ export class MatchPhases {
     // The official round start and its draw/draft finish first; only entering prep waits.
     this.sp = null;
     const step = () => this.enterPrep();
+    // ★ 2026-11-29（维护者：16 层引导要「多人模式下所有人都点确认才继续，且不会卡住玩家」）：
+    //   深潜 16 层的引导本身也是一个**阻塞窗口**：所有人点完才进 prep（= 才开始计时）。
+    //   它排在普通 offer 之前，所以看到的顺序是「引导 → 其它窗口 → 备战」。
+    //   15 秒超时自动收（_offerDeadline → _offerDefault），掉线/挂机的座位由 offersChanged 兜底 ——
+    //   任何一个环节都不会留下「有人没点、全队永远卡住」的状态。
+    if (this._echoOpenDeepGuide() === 'open') { this._offerResume = step; return; }
     if (this.openOfferWindow('prep', this.round) !== 'open') { step(); return; }
     this._offerResume = step;
   }

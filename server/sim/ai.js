@@ -670,6 +670,17 @@ function planLeg(b, e, leg) {
       const nb = nearestWalkable(b, r0, c0);
       if (nb) {
         pts.push({ x: nb.c, y: nb.r });
+        // ★ 2026-12-01（维护者：「规程也会出现敌对目标从红门刷新以后站在原地没动，之后就消失了，
+        //   导致玩家打不到只能等待时间结束扣血」）：
+        //   **这一格只是「从墙里挪出来」，不是本段路的终点。**
+        //   以前把最近可走格当成唯一航点就收工，敌人走到它之后 `ptIdx >= pts.length` 成立，
+        //   引擎判定「这一段走完了」—— 如果恰好是 final 腿（大多数出兵路线都是），
+        //   就直接按**到达终点**处理：漏怪、消失，玩家根本打不到（也拿不到击杀）。
+        //   实测：act3autochess_h08_01 的 route#7/#8 起点 [3,12] / [3,8] 在 m02/m03/m05/m06/m09/m12
+        //   六张图上都是墙格（数据本身如此），出生的敌人走 0.5–1 格后第 2–3 秒「消失」。
+        //   现在的做法：**先脱困，再就地重规划**（`R.needsReplan`）。走到那一格后
+        //   `advanceRoute` 会把 pts 清空、下一帧从新位置重新算到本段终点 —— 而不是把脱困当成到达。
+        R.needsReplan = true;
       } else {
         const far = nearestWalkable(b, r0, c0, Infinity);
         if (!far) {
@@ -699,6 +710,10 @@ function planLeg(b, e, leg) {
   R.blocked = false;
   R.ptIdx = 0;
   R.version = b.grid.version;
+  // 脱困模式（见上面 onWall 分支）：走到「最近的可走格」之后要**重新规划到本段终点**，
+  // 不能把那一格当成终点（否则 final 腿会在那里直接漏怪 —— 敌人凭空消失、玩家打不到）。
+  R.replanAfterPts = R.needsReplan === true;
+  R.needsReplan = false;
   // suffix lengths for remaining-distance queries
   const suf = new Float64Array(pts.length);
   for (let i = pts.length - 2; i >= 0; i--) suf[i] = suf[i + 1] + hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
@@ -936,6 +951,17 @@ function advanceRoute(b, e, dt, R, standing = false) {
     }
     budget = dist / speed;
     if (R.pts && !R.blocked && R.ptIdx >= R.pts.length) {
+      // ★ 2026-12-01（维护者：「规程也会出现敌对目标从红门刷新以后站在原地没动，之后就消失了，
+      //   导致玩家打不到只能等待时间结束扣血」）：
+      //   这一串航点是**脱困用**的（起点压在墙格里，见 planLeg 的 onWall 分支），
+      //   走到最后一格只代表「已经从墙里出来了」，**不代表到达本段终点** ——
+      //   以前这里直接走 `leg.final → leak`，于是敌人出生后挪 0.5–1 格就凭空消失（漏怪、打不到、
+      //   白扣血）。现在先就地重算一趟到真正的终点，重算完再判定。
+      if (R.replanAfterPts) {
+        R.replanAfterPts = false;
+        R.pts = null;
+        continue;
+      }
       if (leg.final) {
         if (!portalPickup(b, e)) { b.leak(e); return; }
       }

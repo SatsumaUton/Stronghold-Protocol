@@ -67,8 +67,12 @@ test('有人在玩 / 两个真人 / 不是深潜 / 没开局 → 都没有标记
   // 单人模拟（mode: 'solo'）也不是深潜
   assert.equal(soloHoldDoc(room({ room: { variant: 'deepecho', mode: 'solo' } }), () => session()), null, 'mode 必须是 coop');
 
-  // 这一局已经结束（没有 match）：房间在等人开局，不是「保存」
-  assert.equal(soloHoldDoc(room({ room: { match: null } }), () => session()), null, '没开局不叫保存');
+  // 这一局已经结束（没有 match）：★ 2026-11-30 起**仍然算保存**。
+  //   维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」——对局结束后 `room.match` 被置空，
+  //   旧判据当场失效，于是刚打完的那一局 15 分钟内就被当空房回收（WKMN，玩家「12」，深度 44）。
+  //   现在由 `savedRunHoldOf` 接手：不要求 match，只要「深潜 + 1 个真人 + 不是自己放弃 + 窗口没过」。
+  //   反例（不该有标记）见 test/persist/solo-hold-after-match.test.js 与 saved-run-create-guard.test.js。
+  assert.ok(soloHoldDoc(room({ room: { match: null } }), () => session()), '对局已结束但仍在保存窗口里 → 仍要标');
 });
 
 test('会话没了 / 没有断线时刻 → 不给猜出来的倒计时', () => {

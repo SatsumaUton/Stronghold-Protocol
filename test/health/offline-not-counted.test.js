@@ -16,7 +16,8 @@ test('lobby.stats：humans 只数在线，离线单独计', () => {
   assert.ok(i > 0, '找得到 stats()');
   const body = src.slice(i, src.indexOf('\n  }', i));
   assert.match(body, /if \(s\.connected\) humans\+\+; else offline\+\+;/, '在线/离线分流');
-  assert.match(body, /offline, bots, spectators/, '返回值带 offline');
+  // 2026-11-29：返回值多了 departed（已离场，见 departed-vs-offline.test.js），这里只要求离线仍在
+  assert.match(body, /humans, offline(, departed)?, bots, spectators/, '返回值带 offline');
   assert.ok(
     !/\(s\.isBot \? bots\+\+ : humans\+\+\)/.test(body),
     '不能再写成「非 bot 一律算 humans」',
@@ -24,16 +25,19 @@ test('lobby.stats：humans 只数在线，离线单独计', () => {
 });
 
 test('matchmaker roomInfo：房间的 humans 也只数在线', () => {
-  const src = read('../matchmaker/server.js');
-  assert.match(src, /const humans = seatList\.filter\(\(s\) => !s\.isBot && s\.connected !== false\)\.length;/, 'humans 只数 connected');
-  assert.match(src, /const offline = seatList\.filter\(\(s\) => !s\.isBot && s\.connected === false\)\.length;/, 'offline 单独算');
-  assert.match(src, /humans, offline, bots, players/, 'roomInfo 返回 offline');
+  // 2026-11-29：真实生产目录与 repo-sync 分离，测试必须读**仓库内**的副本（'../../' 的 ROOT 是 repo-sync）
+  const src = read('matchmaker/server.js');
+  // 2026-11-29：现在还要求排除「已离场」（left === true）—— 那群人不算在线也不算离线
+  assert.match(src, /const humans = seatList\.filter\(\(s\) => !s\.isBot && s\.left !== true && s\.connected !== false\)\.length;/, 'humans 只数 connected');
+  assert.match(src, /const offline = seatList\.filter\(\(s\) => !s\.isBot && s\.left !== true && s\.connected === false\)\.length;/, 'offline 单独算');
+  assert.match(src, /humans, offline(, departed)?, bots, players/, 'roomInfo 返回 offline');
 });
 
 test('控制台：节点卡片显示「N 玩家 · M 离线」，汇总带 offline', () => {
   const app = read('dashboard/public/app.js');
   assert.match(app, /const offline = h \? \(h\.offline \?\? 0\) : 0;/, '读 offline');
-  assert.match(app, /`\$\{players\} 玩家 · \$\{offline\} 离线`/, '离线时追加显示');
+  // 2026-11-29：卡片文案改成「玩家 · N 离线 · M 已离场」，由 extras 拼出来（见 departed-vs-offline.test.js）
+  assert.match(app, /` · \$\{offline\} 离线`/, '离线时追加显示');
   const srv = read('dashboard/server.js');
   assert.match(srv, /offline: Number\(h\.offline\) \|\| 0,/, '节点行带 offline');
   assert.match(srv, /offline: nodes\.reduce\(\(s, x\) => s \+ \(x\.offline \|\| 0\), 0\)/, '汇总带 offline');

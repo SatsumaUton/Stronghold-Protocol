@@ -6,6 +6,11 @@ import { spTap } from './choiceOverlay.js';
 import { t } from '../../../shared/i18n.js';
 
 export const offerSeat = (offer, myId) => offer?.seats?.find(s => s.playerId === myId) || null;
+/** 深潜 16 层引导窗口的 id（与服务端 echoPhase._echoOpenDeepGuide、ui/echoDeepGuide.js 同一个值）。
+ *  写在这里而不是从 echoDeepGuide.js 导入：那个模块依赖 actions/store，导入会绕成环。 */
+export const ECHO_GUIDE_WINDOW = 'echo-deep-guide';
+/** 只算**真正的插件窗口**：带 quorum、且不是引导那种纯确认窗口。 */
+export const pluginOffersOf = (offers) => (Array.isArray(offers) ? offers : []).filter(o => o && o.id !== ECHO_GUIDE_WINDOW);
 export const offerPickable = (offer, myId, readOnly, busy) => !readOnly && busy == null && offerSeat(offer, myId)?.picked === false;
 export const offerBlocksPrep = offers => !!offers?.some(o => o.quorum !== 'none');
 // [ASSUMED] Nonblocking picks auto-collapse; a deliberate reopen can inspect the completed seat.
@@ -23,7 +28,10 @@ export function OfferOverlay({ pub, myId, readOnly = false, onAction }) {
   const [armed, setArmed] = useState(null);
   const [busy, setBusy] = useState(null);
   const root = useRef(null);
-  const offers = pub?.offers || [];
+  // ★ 2026-11-30：`pub.offers` 里还有「深潜 16 层引导」那种纯确认窗口（quorum:'all'）——
+  // 它不是插件窗口，有自己的一套界面（ui/echoDeepGuide.js）。这里必须滤掉，
+  // 否则引导会被当成本局的插件选择面板画出来，盖在引导自己的文字上面。
+  const offers = (pub?.offers || []).filter(o => o && o.id !== ECHO_GUIDE_WINDOW);
   const offer = offerVisible(offers, myId, dismissed, selected);
   const open = o => { setSelected({ seq: o.seq, picked: offerSeat(o, myId)?.picked }); setArmed(null); };
   const dismissible = offer?.quorum === 'none';

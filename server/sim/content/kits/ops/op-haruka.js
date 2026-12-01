@@ -218,12 +218,23 @@ export default {
           const r = num(b2.ability_range_radius, S2_RADIUS);
           battle.on('heal', (c) => {
             if (c.source !== unit || c.opts?.regen || !skillOn(unit, S2) || !(c.amount > 0) || !(scale > 0) || !n) return;
+            // ★ 2026-11-29（node-11 的 HPWR 局 heal↔damaged 自我递归，事件循环被占满 → 宿主 version-hang）：
+            //   这里在 heal 里造成伤害，而伤害命中会再次 emit damaged/heal —— 若对面也挂了「受伤即治疗」
+            //   之类的钩子（缪尔赛思的流形复制了她时就会），就会无限自我触发。
+            //   重入保护：本单位的这一次 heal 造成的伤害，不再触发本单位下一次的 heal 效果。
+            if (unit.mem.harukaS2InHeal) return;
             const t = c.target;
             const foes = battle.foesInRadius(t.x, t.y, r);
             foes.sort((x, y) => hypot(x.x - t.x, x.y - t.y) - hypot(y.x - t.x, y.y - t.y) || x.spawnSeq - y.spawnSeq);
+            if (!foes.length) return;
             const amount = c.amount * scale;
-            for (const e of foes.slice(0, n)) battle.dealDamage(unit, e, { amount, type: 'arts', isSkill: true, tags: ['skill', 'haruka:s2'] });
-            if (foes.length) battle.fx('aoe', { x: t.x, y: t.y, radius: r, id: unit.id, skill: 'haruka:s2' });
+            unit.mem.harukaS2InHeal = true;
+            try {
+              for (const e of foes.slice(0, n)) battle.dealDamage(unit, e, { amount, type: 'arts', isSkill: true, tags: ['skill', 'haruka:s2'] });
+            } finally {
+              unit.mem.harukaS2InHeal = false;
+            }
+            battle.fx('aoe', { x: t.x, y: t.y, radius: r, id: unit.id, skill: 'haruka:s2' });
           }, { owner: unit, priority: -1000 });
         } },
       ],

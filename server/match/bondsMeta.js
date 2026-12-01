@@ -80,11 +80,12 @@ function membership(gd, ps) {
   }
   for (const p of handChess) {
     const base = gd.baseIdOf(p.id);
-    // 整备区（手牌）也带上投影：变形同构体对手牌里的干员一样生效（pieceBonds 只看装备），
-    // 投影要与它同口径 ——「这个干员属于哪些盟约」不该因为在手上就少一条。
-    // 投影那 8 条盟约都是 `countMode: BOARD`，所以这条不会改变激活 / 档位，只是让「自身所属盟约」
-    // 类效果（获得时 +N）在手上拿到时也算投影。
-    for (const b of pieceBonds(gd, p, ps.m?.rules, proj)) add(inHand, b, base);
+    // ★ 2026-11-30（维护者：盟约投影**只对部署到场上的干员**生效，整备区不算）：
+    //   以前这里也传了 `proj`，理由是「变形同构体对手牌里的干员也一样生效，投影要与它同口径」。
+    //   但投影的语义是「场上己方干员都算它的成员」—— 一个还躺在整备区、这一回合根本不上场的干员
+    //   不该因为它持有投影，就让「获得时：自身所属盟约 +N」这类效果在手上也算数。
+    //   现在整备区**不传投影**：只有场上的干员吃投影。
+    for (const b of pieceBonds(gd, p, ps.m?.rules, null)) add(inHand, b, base);
   }
   return { onBoard, onBoardVariant, inHand, goldenOnBoard: boardChess.filter((p) => gd.isGolden(p.id)).length };
 }

@@ -76,6 +76,23 @@
   font-size: 10px;
 }
 
+/* 已离场（2026-11-29，维护者：「被踢」和「离线」不要用同一个状态显示）：
+   永久离场的人（挂机移出 / 投票移出 / 自己退出 / 窗口到期）不是「掉线等重连」，
+   胶囊压暗、标签走暗红，与「离线」的灰色一眼分得开。 */
+:is(#rooms-bar, #roomBody) .room-player.is-left {
+  border-color: rgba(217, 83, 79, .34);
+  background: rgba(217, 83, 79, .07);
+  color: #c3a8a6;
+  opacity: .82;
+}
+
+:is(#rooms-bar, #roomBody) .room-player.is-left i,
+:is(#rooms-bar, #roomBody) .room-player .is-left {
+  color: #ff9c90;
+  font-style: normal;
+  font-size: 10px;
+}
+
 /* ---- 身份标签 ---- */
 :is(#rooms-bar, #roomBody) .room-kind {
   flex: none;

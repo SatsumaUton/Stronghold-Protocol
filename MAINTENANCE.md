@@ -1163,6 +1163,42 @@ node repo-sync\deploy\check-node1-drift.mjs --list # 只列，不判失败（排
 
 生效方式：**`public/js` 和 `public/css` 只需玩家刷新页面，不用重启节点**。
 
+#### 第 9.9h 部署闸门的另一半：`SP-Rolling-Restart` 的 baseline 也可能算错（2026-11-29，已修）
+
+> 维护者：「可以修吗现在」—— 症状是滚动重启**每 30 分钟重启一批节点**（07:02 起一直循环到 11:32），
+> 玩家反复「连接已中断」。
+
+**判据（`deploy/rolling-restart.ps1`）**：进程启动时间 ≥ `server/` 的 mtime（覆盖 `server/*.js`）
+**且** `/healthz` 的 `build` 等于「磁盘实算的 baseline build」（覆盖 `public/`、`shared/`、`data/`、`server/sim`）。
+
+**根因**：baseline 是脚本用 `computeBuildTag(root, { servedVersionDirs })` 自己算的，而它推
+`servedVersionDirs` 的逻辑错了 —— 原来写的是「取 `/healthz` 的 `versions.enabled`，**排除 `default`** 之后剩下的」。
+但 `server/versions.js` 的 `others` 收的是「所有**非 `DEFAULT_VERSION`** 的启用版本」，
+**与「这台机器的默认版本」无关**。本服 `DEFAULT_VERSION` 常量是 `act2autochess`，
+而 `LOBBY_DEFAULT_VERSION` 是 `act3autochess@V3_1` —— 「排除 default」把**规程的目录漏掉了**。
+
+实测三种口径（30 台逐节点核对，结果一致）：
+
+| 口径 | build |
+|---|---|
+| 节点运行时（`servedDirs()`，4 个目录全算） | `c3df9e4c8792` |
+| 脚本旧逻辑（漏规程，3 个目录） | `f48683e97184` ← 永远对不上 |
+| 修好后（只排除 `act2autochess`，4 个目录） | `c3df9e4c8792` ✅ |
+
+两个值永远对不上 → 每轮都把一大片节点判成「旧代码」→ 每 30 分钟重启一批。
+
+**修法**：只排除 `DEFAULT_VERSION`（`act2autochess` 的目录就是机器自己的 `data/`，不在 `data/versions/` 下）。
+修完实跑一轮：candidates 从 **21 台降到 2 台**，判据从 `mtime+build` 变成纯 `mtime`，baseline 与运行时一致。
+
+**两个配套操作**：
+
+- 排查这类问题先**冻结**脚本而不改判据：建 `data/rolling-restart-observe` 空文件，
+  它每轮只写 `OBSERVE ONLY (no restart): would restart N/M -> ...`，日志里保留「本会重启谁」。
+  这比把 `maxBatch` 改成 0 安全（不会静默失效）。查到根因、改完再删掉这个文件。
+- **该脚本由计划任务以 PowerShell 5.1 运行**（`powershell.exe -File`），5.1 对无 BOM 的 `.ps1`
+  **按 GBK 解析**。新增中文注释时必须补 UTF-8 BOM，否则中文会毁掉整个文件（见 §9.18 的教训）。
+  改完用 `[System.Management.Automation.PSParser]::Tokenize($raw, [ref]$errs)` 确认 `errors=0`。
+
 #### 已经存下的旧记录救不回来
 
 截断发生在 `normalizeRecord`，而它对**写入**也生效 —— 也就是第 7 名以后的玩家
@@ -1260,6 +1296,44 @@ concurrentDraft() { return !!this.capacityExperiment && !this.isSolo && this.all
 > 不会出现两套计时器互相打架；③ 没有任何全局开关能让它静默失效；
 > ④ 与「掉线由 AI 接管」天然配套 —— 有人在线时对局继续打，而不是把整局扔掉。
 
+#### 掉线时到底谁接管：AI 代打、24 小时窗口、`onExpire` 是**先后**不是二选一
+
+这条被误解过两次（2026-11-29 维护者问「掉线玩家不是默认会有 ai 接管吗」），记清楚：
+
+> **AI 接管先发生。`onExpire` 不是「掉线后立刻过期」，它是窗口真正走完之后的最后出口。**
+> 把两者当成互斥的两件事来描述，是错的。
+
+时间线（多人同盟房）：
+
+| 阶段 | 发生什么 | 谁负责 |
+|---|---|---|
+| ① 刚掉线，**局内还有别人在线** | 座位由 AI 代打（对局继续打，不扔局）；`resumeWindowMs` 拉到 24h、`matchHeld=true` | `refreshMatchWindows` |
+| ② 局内**一个真人都不在了** | 窗口退回普通重连窗口（10 min），从**此刻**重算，`matchHeld=false`。AI 照样代打，但不再挂 24h | 同上 |
+| ③ 窗口真正走完 | registry 清 session → `onExpire` → 释放座位、对局以 `'abandoned'` 结束 | `net.js` 窗口 + `lobby.onExpire` |
+
+所以「默认有 AI 接管」**是对的**：只要还有活人，局就一直打下去，掉线的人回来就交还座位。
+② 收的只是**等待时长**，不是取消接管。
+
+#### 「深渊回响」单人深潜走的是另一条路（不经过上面这套）
+
+`refreshMatchWindows` 开头就 `if (!room?.match || room.disposed || this.soloLikeRun(room)) return;`
+（`lobby.js` L1380）—— 单人深潜**直接跳过**①②，因为它没有队友可等，直接拿 24 小时保存。
+它走 `server/soloHold.js` 的 `soloHoldOf` 这一条链（保存角标、存档、判空共用）。
+
+判据要分清「被动断线」和「自己走了」（`seatAbandoned()`）：
+
+| 座位状态 | 含义 | 深潜房 |
+|---|---|---|
+| 掉线但座位还在 | 连不上，人还在等 | **保留 24 小时** |
+| `leftReason` = `afk` / `kicked` / `expired` / `timeout` | **系统**把他移出去的 | **保留 24 小时** |
+| `leftReason` = `left` | 他点了「离开房间」 | 当场收房 |
+| `leftReason` = `switch` | 他换到别的房去了 | 当场收房 |
+
+后两行是 2026-11-29 补的：不区分的话，「打完一局 → 离开 → 换房」会在控制台上留一间只有 AI 座位、
+没有回合数的空壳深潜房（维护者看到的 node-7 那两间）；而**收紧成「必须有人在线」会连真保存一起废掉**，
+所以只能按原因分流。这条判据**只对 `mode:'coop' + variant:'deepecho'` 生效**，
+普通同盟房的判空逻辑没动（`test/persist/echo-hold-vs-abandon.test.js` 有专门断言）。
+
 #### 机制二（兜底）：`sweepOldRooms`
 
 每 20 秒扫一次。对**对局中**的房间，2026-11-02 之后只兜一种情况：
@@ -1288,7 +1362,9 @@ concurrentDraft() { return !!this.capacityExperiment && !this.isSolo && this.all
 | `server/net.js` `resumeWindowMs` / `windowOf()` | 重连窗口**只能延长不能缩短**（`own > reconnectWindowMs ? own : reconnectWindowMs`）—— 机制一靠「改起点」而不是「缩短窗口」 |
 | `server/lobby.js` `sweepOldRooms()` | 机制二兜底 |
 | `server/lobby.js` `roomTtlEnabled()` / `roomTtlMs()` | 读 `shared/data/room-ttl.json`（缓存 5s），**只影响等人中的房间** |
+| `server/soloHold.js` `soloHoldOf()` / `seatAbandoned()` | 单人深潜的 24 小时保存判据（**不经过** `refreshMatchWindows`）；`seatAbandoned` 区分「自己走了」和「被系统移出」 |
 | `test/lobby-room-window.test.js` | 8 个用例覆盖两条机制；改完必须绿 |
+| `test/persist/echo-hold-vs-abandon.test.js` | 深潜保存 vs 主动放弃的 8 个用例（含「普通同盟房不受影响」） |
 
 #### 排查「房间不消失」的顺序
 

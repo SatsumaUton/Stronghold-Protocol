@@ -132,6 +132,8 @@ export class Battle {
     this.allyUnits = [];
     this._hooks = Object.create(null);
     this._emitDepth = 0;
+    // 本轮递归链里深度闸门是否已经触发过（触发后剩下的层静默跳过，见 battle/hooks.js 的 emit）
+    this._depthTripped = false;
     this._frameName = new Array(MAX_HOOK_DEPTH).fill(null);   // open hook/callback frames (diagnostics, _chain)
     this._frameOwner = new Array(MAX_HOOK_DEPTH).fill(null);
     this._frameCtx = new Array(MAX_HOOK_DEPTH).fill(null);

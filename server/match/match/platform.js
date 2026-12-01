@@ -406,6 +406,9 @@ export class MatchPlatform {
       try { this._pauseMemberGone?.(); } catch { /* ignore */ }
       // 投票移出：这个座位走了，针对它的投票结束（proposer 退出同理）
       try { this._kickVoteMemberGone?.(playerId); } catch { /* ignore */ }
+      // 「放弃深潜」的全员投票：走的人不再占票，剩下的人全同意就立刻结算
+      // （维护者 2026-12-01：有人中途退出后，剩下的人点完放弃却干等到超时，什么提示都没有）
+      try { this._echoGiveUpMemberGone?.(playerId); } catch { /* ignore */ }
       this.cancelSetupVote();
       // A seat that is gone for good takes its reroll cooldown with it (it cannot ask again in this match anyway).
       this._rerollStartAt.delete(playerId);

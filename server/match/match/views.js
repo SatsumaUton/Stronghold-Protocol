@@ -189,7 +189,12 @@ export class MatchViews {
         return v;
       }),
     };
-    if (this.offers.length) v.offers = this.offerViews();
+    // ★ 2026-11-29：以前只在「有插件声明 offers」时才下发。深潜 16 层引导用的是同一个窗口机制
+    //   （`openConfirmWindow`，没有插件），于是它的窗口永远到不了客户端 —— 玩家看得到阻挡、
+    //   看不到界面。改成「只要有开着的窗口就下发」，两边的窗口都能被客户端看到。
+    if (this.offers.length || (Array.isArray(this.offerWin) && this.offerWin.some((w) => w && !w.closed))) {
+      v.offers = this.offerViews();
+    }
     if (this.teamLp != null) v.teamLp = Math.max(0, Math.round(this.teamLp));
     // 最终攻势 / 隐秘核心: when the overtime drain starts (ms epoch; `deadline` is the level's 120 s countdown)
     if ((this.phase === PHASE.FINAL_ASSAULT || this.phase === PHASE.HIDDEN_CORE) && this.overtimeAt) v.overtimeAt = this.overtimeAt;

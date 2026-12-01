@@ -168,6 +168,8 @@ import { ensurePixi } from './app/pixi.js';
 import { advanceEffectClock } from './app/playback.js';
 import { createWindUpLookahead } from './app/windup.js';
 import { pieceDirOf, pickUnitOf } from './app/pick.js';
+// 「隐藏核心准备阶段看不到 BOSS 模型」的现场诊断（维护者 2026-11-30）：只记不改。
+import { installLeaderDiag, leaderTrace, leaderDiagClear, brief } from './app/leaderDiag.js';
 import { CAMERA_MS, BOARD3D_STABLE_MS, BOARD3D_RETRY_MS, PEN_CAMERA_MS, RANGE_GROUPS, LEADER_HIT_STYLE, DRAG_HOLD_TILES, CHAIN_KINDS, DROP_PENDING_MS, DEPLOY_REPLAY_MS } from './app/tune.js';
 import { boardPreference, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
 import { renderInfo, FORCED_EXIT, showsDeathFx } from './app/info.js';
@@ -201,6 +203,10 @@ export { releaseGl } from './app/host.js';
  */
 export async function createFieldView(host, options = {}) {
   if (!host || typeof host.appendChild !== 'function') throw new TypeError('createFieldView: host element required');
+  // 「隐藏核心准备阶段看不到 BOSS 模型」的现场诊断（维护者 2026-11-30）：
+  // 装一个 `window.__spLeaderDiag()`，玩家在控制台敲一行就能把 nextEnemies → leaderStand → setLeader
+  // → 显隐 每一步的结果打出来。只记录，不改任何渲染行为。
+  try { installLeaderDiag(); leaderTrace('view-create', { stage: opts.data?.stageId ?? null }); } catch { /* ignore */ }
   const opts = options && typeof options === 'object' ? options : {};
   const signal = opts.signal;
   signal?.throwIfAborted();
@@ -1147,6 +1153,15 @@ export async function createFieldView(host, options = {}) {
   /** Show a preview list (m.private.nextEnemies shape) in the pen; null / [] empties it. Unchanged lists are kept. */
   function setPenList(list) {
     const sig = Array.isArray(list) && list.length ? penSignature(list) : '';
+    // 诊断：只有在「出现了 boss 条目」时才记，避免用海量普通回合的日志把缓冲区冲掉。
+    try {
+      if (Array.isArray(list) && list.some((e) => e && e.boss)) {
+        leaderTrace('pen-list', {
+          n: list.length, sigChanged: sig !== penSig,
+          boss: list.filter((e) => e && e.boss).map((e) => ({ k: e.enemyKey, start: e.start, tag: e.tag })),
+        });
+      } else if (sig !== penSig) leaderTrace('pen-list-noboss', { n: Array.isArray(list) ? list.length : 0 });
+    } catch { /* 诊断不影响渲染 */ }
     if (sig === penSig) return;
     clearPen();
     penSig = sig;
@@ -1154,6 +1169,12 @@ export async function createFieldView(host, options = {}) {
     if (!sig) return;
     // the leader with a spawn tile stands on the boss field (setLeader), not in the pen
     const stand = leaderStand(list, (k) => data.enemy(k)?.hitArea ?? null, hitTiles);
+    leaderTrace('stand', {
+      found: !!stand,
+      key: stand ? stand.entry.enemyKey : null,
+      at: stand ? [stand.row, stand.col] : null,
+      tiles: stand ? brief(stand.tiles, 4) : null,
+    });
     setLeader(stand);
     const pen = layoutPen(stand ? list.filter((e) => e !== stand.entry) : list, { stage: stageRec });
     for (const f of pen.figures) {
@@ -1183,6 +1204,14 @@ export async function createFieldView(host, options = {}) {
     if (hidden) {
       for (const k of ['root', 'hud', 'shadow', 'facingArrow', 'blockIcon']) if (v[k]) v[k].visible = false;
     } else {
+      // ★ 2026-11-30（维护者：隐藏核心准备阶段看不到 BOSS 模型）：
+      //   这里以前**只**清 `culled`、让视口裁剪重新决定可见性 —— 但 `hidden` 分支是把
+      //   `root` / `hud` 等的 `.visible` 直接置 false 的，视口裁剪不会把它们改回来。
+      //   于是「建 view 时相机还没切到 bossPrep → 先隐藏 → 之后切过去只清了 culled」
+      //   这条路径里的对象**永远是 invisible**：日志里 `setLeader-done {hidden:false, vk:"bossPrep"}`
+      //   却什么也看不到，就是这个。
+      //   现在显式把可见性恢复（谁被隐藏过，谁就恢复），再让裁剪决定最终可见。
+      for (const k of ['root', 'hud', 'shadow', 'facingArrow', 'blockIcon']) if (v[k]) v[k].visible = true;
       v.culled = undefined; // viewport culling decides the visibility again — now (fresh screen geometry for hit tests)
       try { v.update(0, cam, clock); } catch { /* the next frame retries */ }
     }
@@ -1193,7 +1222,12 @@ export async function createFieldView(host, options = {}) {
     penViews.clear();
     penSig = null;
     penList = null;
-    clearLeader();
+    // ★ 2026-11-30（维护者：隐藏核心准备阶段看不到 BOSS 模型）：
+    //   以前这里无条件 `clearLeader()` —— 于是**任何一次预览列表变化**都会把场上那个领袖视图销毁。
+    //   实测时序（leader-diag）：建好领袖（`setLeader-done hidden:false vk:"bossPrep"`）→ 战斗开始预览清空
+    //   （`pen-list-noboss {"n":0}`）→ 领袖被一起销毁 → 回到 bossPrep 时预览里已经没有 boss 条目
+    //   （`pen-list-noboss {"n":13}`）→ `setLeader(null)` → 再也建不回来。
+    //   领袖的生死现在只由 `setLeader` 决定（它自己会在需要时 `clearLeader()`），这里不再顺带销毁。
   }
 
   /**
@@ -1202,11 +1236,16 @@ export async function createFieldView(host, options = {}) {
    */
   function setLeader(stand) {
     const key = stand ? `${stand.entry.enemyKey}@${stand.row},${stand.col}` : null;
-    if ((leader ? leader.key : null) === key) return;
+    // 诊断：key 没变就直接返回 —— 这里是「view 明明建过、却一直不显示」的第一个可疑点
+    if ((leader ? leader.key : null) === key) {
+      leaderTrace('setLeader-skip', { key, hidden: leaderHidden, vk: viewKind(camKind, camOpts) });
+      return;
+    }
     clearLeader();
-    if (!stand) return;
+    if (!stand) { leaderTrace('setLeader-none', {}); return; }
     const k = stand.entry.enemyKey;
     const rec = data.enemy(k);
+    leaderTrace('setLeader-build', { k, recFound: !!rec, spine: rec?.spine ? brief(rec.spine, 3) : null });
     // not a prep view: a boss shows its HP bar (full: the round has not begun)
     const v = new UnitView(ctx, {
       id: 'leader:' + k, kind: 'enemy', side: 'enemy', defId: k, enemyKey: k, preview: true, name: rec?.name || k, tier: 3, golden: false,
@@ -1217,6 +1256,7 @@ export async function createFieldView(host, options = {}) {
     leader = { key, view: v, stand, area: rec?.hitArea ?? null };
     faceLeader();
     if (leaderHidden) hidePenView(v, true);
+    leaderTrace('setLeader-done', { key, hidden: leaderHidden, vk: viewKind(camKind, camOpts) });
     syncLeaderHits();
   }
   /** The leader faces the player's half of the boss field (left half → left) [ASSUMED look]. */
@@ -1228,6 +1268,8 @@ export async function createFieldView(host, options = {}) {
     syncLeaderHits();
   }
   function setLeaderHidden(hidden) {
+    // 诊断：只记变化（每帧都调会淹掉真正的信息）
+    if (leaderHidden !== !!hidden) leaderTrace('hidden', { from: leaderHidden, to: !!hidden, hasLeader: !!leader, vk: viewKind(camKind, camOpts) });
     leaderHidden = !!hidden;
     if (leader) hidePenView(leader.view, leaderHidden);
     syncLeaderHits();
@@ -2173,6 +2215,11 @@ export async function createFieldView(host, options = {}) {
         if (v.remove) { dropView(key); if (mode === 'battle') gone.add(key); }
       }
       if (!penHidden) for (const v of penViews.values()) v.update(dt, cam, clock);
+      // 诊断：leader 存在却没进 update（= 永远不画）时记一次 —— 这是「模型看不到」最直接的判据。
+      if (leader && leaderHidden && !frame.leaderWarned) {
+        frame.leaderWarned = true;
+        leaderTrace('draw-skip', { key: leader.key, vk: viewKind(camKind, camOpts), mode });
+      }
       if (leader && !leaderHidden) leader.view.update(dt, cam, clock);
       tiles.update(dt);
       fx.update(dt);

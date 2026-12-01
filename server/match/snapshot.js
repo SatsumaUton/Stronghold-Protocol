@@ -83,6 +83,18 @@ export const MATCH_FIELDS = Object.freeze({
     'echoCurseIds', 'echoCounterIds',
     // 本回合随机刷新的诅咒（2026-11-05）；读档后从下一回合重新刷
     'echoRoundCurse',
+    // 深度 16 层引导的「看没看过」（维护者 2026-11-30：断点续玩也要保留，否则第一次走到 16 层
+    // 就重启的玩家会永久错过这条引导，而已经看过的又可能被重弹一次 —— 两种都不对）。
+    //   `echoDeepGuideShown`：这一局已经弹过引导（不再弹）；
+    //   `echoSawShallow`   ：这一局确实在 16 层之前待过（跳关直接摆到深层的玩家不该弹）。
+    // 纯追加的布尔量，旧存档缺这两项时 = false，恢复出来的对局与加这个功能之前一模一样。
+    'echoDeepGuideShown', 'echoSawShallow',
+    // 「一次性播报」的回执（维护者 2026-11-30，断点续玩排查时补）：
+    //   `echoInflationAnnounced`：「深渊通胀」在 16 层只播一次，不存的话重启回到 16 层会重播；
+    //   `echoAltarAnnounced`    ：祭坛「本回合已开启」的播报记的是回合号，同一个回合重启会再播一次。
+    // 都在 `_echoOpenProjection` 那条「播报」链上，属于「说一遍就够」的东西，丢了只是重复打扰。
+    // 纯追加，旧存档缺这两项时 = false / 0。
+    'echoInflationAnnounced', 'echoAltarAnnounced',
     // 部署禁令（2026-11-05）：被封锁的地块与被排异的盟约，读档不能丢，否则玩家可以靠重连绕过
     'echoBannedTiles', 'echoBannedBonds',
     // 「护盾」已用掉（抵消过排异）的标记（2026-11-05）：不存的话读档后护盾会「复活」成一条还有效的祝福。
@@ -122,6 +134,16 @@ export const MATCH_FIELDS = Object.freeze({
     'echoFixedCurseLayers',
     // 已击杀的悬赏卡回执（2026-11-05）：读档后仍能对账
     'echoBountyPaid',
+    // ★ 2026-11-30（断点续玩排查时补的漏项）：**开局「盟约二选一」的抽签结果**。
+    //   `bondChoice = { groups, picked }` 是 INFO_CHECK 阶段那张「禁哪一组盟约」的抽签：
+    //     · `groups`：两组候选，选中哪一组会被禁；
+    //     · `picked`：选没选过。
+    //   以前只存了结果 `disabledBonds`，**候选本身**没存。于是在 INFO_CHECK 阶段重启之后
+    //   `bondChoice` 变回构造函数的 null：`pickBondGroup` 直接 `fail(WRONG_PHASE)`，
+    //   `enterBandDraft` 里 `bondChoice?.picked === null` 也不再成立 —— 这一局的禁盟约抽签
+    //   **整个消失**，玩家既看不到也选不了，只能被默认值带走。
+    //   纯追加：旧存档缺这项时 = null，读档结果与加它之前一模一样。
+    'bondChoice',
   ]),
   special: Object.freeze([
     'phase', 'round', 'deadline', 'startedAt', '_battleSeq', 'poolGroups', 'playerItemPools',
@@ -143,6 +165,20 @@ export const MATCH_FIELDS = Object.freeze({
     'offers', 'test',
     // 0.3.2: the official version (a hosted match: never checkpointed), the bot strategy, the room's simulation pool, the external AI
     'version', 'bot', 'simPool', 'externalAI',
+    // ★ 2026-11-30（断点续玩排查时把「未分类」清干净）：下面这些**都由构造参数 / 房间设置重新算出来**，
+    //   不需要单独存 —— 读档时 lobby.startMatch 仍会带上同样的 opts，构造函数会重算出一样的值。
+    //   `seatBots` 也是（`opts.botStrategySeats`，房间级设置）。
+    'echoCfg', 'revivalUnlimited', 'traitStackUnlimited', 'uniteHumansFirst',
+    'enemyHpMulAt', 'enemyAtkMulAt', 'bossMuls', 'seatBots',
+    // 回合开始的截止时间函数（phases.js 的 setDeadline 用它算「这一回合还剩多久」）：
+    // 由 mode / difficulty 推出来，读档后 enterPhase 会重新挂上。
+    '_phaseDeadlineFn',
+    // 深潜面板的**投票票数与计时器**（护盾指定 / 弃选替换 / 投票暂停）：
+    // 与 `_echoBlessingVotes` 同一条规则 —— 面板本身不存档（canSnapshot 挡着），票数自然也不用存。
+    '_echoShieldVotes', '_echoShieldTimer', '_echoDiscardVotes', '_echoDiscardTimer',
+    '_pauseVotes', '_pauseVoteAt', '_pauseHeld',
+    // 攒着还没发出去的那条播报：读档时丢掉即可（下一次 _echoFlushAnnounce 会重新攒）
+    '_echoAnnounce',
   ]),
   transient: Object.freeze([
     '_rehearsalTasks', 'paused', '_pausedAt', '_bossPubTimer', '_bossPubAt', '_bossClockOn',
@@ -165,6 +201,21 @@ export const MATCH_FIELDS = Object.freeze({
     // 深潜决策面板按住的那段准备时间（`_echoPausePrepClock`）：面板本身不存档，所以这个也不存 ——
     // canSnapshot 在面板开着时直接拒绝存档（见上面），读档回来的局面里不存在「按住」这个状态
     '_echoPrepPausedMs',
+    // 深潜各决策面板的**打开状态**（维护者 2026-11-30 断点续玩排查时补齐登记）：
+    // 祝福三选一 / 弃选替换 / 刷新投票 / 深潜补给 / 盟约投影 / 护盾指定 / 祭坛待发。
+    // 它们**有意不存**，因为 `canSnapshot` 在任一面板开着时直接返回 false（见上面那段注释：
+    // 面板开着时准备时钟是「按住」的，存下来读档会变成 0 秒备战，而面板本身也回不来）。
+    // 登记在这里只是让「每个字段都被分类」这条规则有据可查 —— 以前它们不在任何表里，
+    // 只能靠读 canSnapshot 的注释去猜，排查断点续玩时看不出是漏了还是故意的。
+    'echoBlessingPendingPick', 'echoBlessingDiscardOffer', 'echoBlessingDiscardReason',
+    'echoBlessingDiscardEndsAt', 'echoBlessingReplace', 'echoBlessingRefreshVote', 'echoDiscardPending',
+    'echoSupply', 'echoSupplyEndsAt', 'echoSupplyPending',
+    'echoProjectionOffer', 'echoProjectionEndsAt', 'echoShieldOffer', 'echoShieldEndsAt',
+    'echoAltarPendingPick',
+    // 「投票暂停」的状态（2026-11-08）：`paused` / `_pausedAt` 会进存档，但 `echoPaused`（谁发起的、
+    // 谁已经确认）有意不存 —— 存了就会变成一个**永远暂停**、又没人能点「继续」的对局。
+    // `canSnapshot` 在 `m.echoPaused` 时直接返回 false，所以存档里不会出现「暂停中」的局面。
+    'echoPaused',
     // an open plugin window and its continuation (match/offers.js): checkpoints wait for it to close (canSnapshot)
     'offerWin', '_offerTimers', '_offerResume', '_offerResumeTimer',
     // how the bot rehearsals offered to simPool ended
@@ -204,10 +255,28 @@ export const PLAYER_FIELDS = Object.freeze({
     'echoAltarBank',
     'deviceOverrides', 'tileOverrides', 'stats', 'eliminatedRound', 'creditedKills', 'lpAtFinal', 'lastResult',
     '_botFocus', '_botFocusId', '_botSeenUids', '_deferItemMerge',
+    // ★ 2026-11-30：**选择自编（CUSTOM_CHECK）已经确认的槽位**。`diyBring` 是玩家在这一步
+    //   「带哪几个自选干员进来」的决定（`phases.js` 的 `_applyDiyBring` 写它）。
+    //   不存的话在 CUSTOM_CHECK 阶段重启会退回「还没决定」，`maybeEndCustom` 当它没选过、
+    //   直接套默认值 —— 玩家的自选编队被悄悄改掉。（`diyStock` 走 special 那块，本来就存了。）
+    //   纯追加：旧存档缺这项时构造函数给 null。
+    'diyBring',
+    // ★ 2026-11-30（维护者：「断点续玩是不是没有保存随机骰子改变的策略，导致重启恢复成原来的策略」）：
+    //   **策略指令（command*）从来没进过存档。** `bandId` 一直是存的，所以读档回来策略本身对，
+    //   但 `syncCommand()` 一看 `ps.command` 是 null（构造函数给的默认值），就**重新建一份**
+    //   从该策略的第一条指令开始 —— 玩家用「投机骰子」（`openSkillChangeDraft` 的 skill_change_1）
+    //   换过的指令、已解锁的升级、本回合已用次数、按次数打折（`commandDiscounts`）、
+    //   以及指令留下的箱子/标记（`commandMarks`）全部丢失，表现就是「重启后恢复到原来的策略」。
+    //   `commandDrafts`（骰子开出来还没选的三张）同理：不存的话重启等于白送一次重摇。
+    //   都是纯追加：旧存档缺这几项时构造函数给 null / []，读档结果与加它们之前一模一样。
+    'command', 'commandMarks', 'commandDrafts', 'commandDiscounts',
   ]),
   special: Object.freeze(['ready', 'connected', 'loadout', 'ops', 'skins', 'diyStock']),
   derived: Object.freeze([
     'm', 'gd', 'playerId', 'seat', 'name', 'isBot', 'standIns', '_standInSet', 'diy', '_diyRecords', 'diyBanned', 'bonds',
+    // 「ioleta 自适应」AI 的跨回合计划（botIoletaPolicy.js 懒创建的，只有 AI 座位会有）。
+    // 读档重建一份即可 —— 它只是「这一局打算怎么打」的提示，不参与任何确定性判定。
+    'botStrategyState',
   ]),
   transient: Object.freeze([
     '_deployMap', '_deployField', '_legalityStale', '_botPrepToken', '_botPrepWork', '_lastPriv', '_botRangeRecs',

@@ -554,7 +554,7 @@ export const C2S = {
   // soloUnlimited: the timed-solo opt-out 「不限时」 (DESIGN §35.23.10). Optional, and only the literal boolean —
   // the server applies `true` solely to a solo room of a version whose solo is timed, and ignores it otherwise, so a
   // default create stays the message it was.
-  'room.create': { mode: (v) => v === 'solo' || v === 'coop', difficulty: (v) => DIFFICULTIES.includes(v), test: (v) => v === true, version: isVersionId, soloUnlimited: isBool, experimental: (v) => v && typeof v === 'object' && !Array.isArray(v), variant: (v) => v === 'deepecho', $optional: ['test', 'difficulty', 'version', 'soloUnlimited', 'experimental', 'variant'] },
+  'room.create': { mode: (v) => v === 'solo' || v === 'coop', difficulty: (v) => DIFFICULTIES.includes(v), test: (v) => v === true, version: isVersionId, soloUnlimited: isBool, experimental: (v) => v && typeof v === 'object' && !Array.isArray(v), variant: (v) => v === 'deepecho', discardSaved: isBool, $optional: ['test', 'difficulty', 'version', 'soloUnlimited', 'experimental', 'variant', 'discardSaved'] },
   'room.join': { $optional: ['testAck'], testAck: (v) => v === true, code: (v) => isStr(v, ROOM_CODE_LEN + 2) && /^[A-Za-z0-9]+$/.test(v) },
   'p2p.enable': { enabled: isBool },
   'p2p.signal': { epoch: isId, to: isId, description: isPeerDescription, candidate: isPeerCandidate, $optional: ['description', 'candidate'] },

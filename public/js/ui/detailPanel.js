@@ -260,8 +260,13 @@ export function MorphGrantLine({ item, off = null, carried = null, mode = 'offic
 /**
  * 「盟约投影」的效果条目（维护者 2026-11-06）：拿到投影后，场上每个己方干员都算该核心盟约的成员 ——
  * 卡面上要像变形同构体那样有一条说明：「盟约投影：视为【X】成员」+ 这条盟约的效果原文。
- * 本来不属于该盟约的干员都挂（见 ChessDetail 的 projectedBond）：场上写「生效中」，
- * 商店 / 备战区的卡片写「部署后生效」（维护者 2026-11-07 晚：描述卡片上也要能看到投影）。
+ * 本来不属于该盟约的干员都挂（见 ChessDetail 的 projectedBond）：场上写「生效中」，没上场写「部署后生效」。
+ *
+ * ★ 2026-11-30（维护者：整备区的干员在干员信息界面里还有盟约投影的描述，应该没有）：
+ *   ChessDetail 现在**只在场上**给这类干员挂这条说明（`onBoard` 条件回到了调用点）。
+ *   以前商店 / 备战区的卡片也写一行「部署后生效」，但服务端根本不把投影算给没上场的干员
+ *   （match/effectsMeta.js 的 ctx.pieceBonds 按 area 判断），那行说明是假的。
+ *   本组件的 `onBoard` 参数保留：调用方仍可能传 false，角标要写对。
  * @param {{ projection: any, bondId: string }} props — projection: 公开视图 `echo.projections[playerId]`
  */
 export function ProjectionLine({ projection, bondId, onBoard = true }) {
@@ -519,11 +524,13 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
   // 2026-11-07：不再限定「自己的干员」—— 观战队友时他的干员同样挂着**他**那条投影，
   // 否则观战看到的内容和对局中玩家自己看到的不一致（玩家反馈）。
   // ★ 2026-11-07 晚（维护者截图反馈「buff 栏和已获祝福里都有了，干员描述卡片里还是没有」）：
-  //   **描述卡片上任何干员都要能看到投影**。以前 `projectedBond` 带着 `onBoard` 条件，
-  //   商店 / 备战区（手牌第 7 行、临时区第 8 行）的卡片整条说明都不画 —— 玩家在买人、编队时
-  //   根本看不到自己这层选的是哪条投影；而 ProjectionLine 本来就有 `onBoard` 参数
-  //   （场上写「生效中」，没上场写「部署后生效」）。所以说明行不再看 `onBoard`；
-  //   盟约条上的「投影」角标仍只在场上打（没上场的干员不该标成已生效）。
+  //   那一版为了让玩家在买人 / 编队时也看得到自己选的投影，把说明行的 `onBoard` 条件去掉了。
+  // ★ 2026-11-30（维护者：整备区的干员在干员信息界面里还有盟约投影的描述，应该没有）：
+  //   投影的规则是「**场上**己方干员都算它的成员」—— 一个还躺在整备区、这一回合没上场的干员
+  //   在卡面上写着「盟约投影：视为【X】盟约成员」是错的（服务端也已经不把投影算给它了，
+  //   见 match/effectsMeta.js 的 ctx.pieceBonds 与 match/bondsMeta.js 的 membership）。
+  //   现在说明行**重新带上 `onBoard`**：只有场上的干员卡才画这条，和盟约角标（561 行）同一口径。
+  //   想看自己这层选的是哪条投影，buff 栏 / 盟约面板 / 已获祝福里都有，不靠在整备区卡片上写一行假的。
   const nativelyHas = Array.isArray(c.bonds) && c.bonds.includes(projectedId);
   const projectedBond = nativelyHas ? null : projectedId;
   const bondIds = (() => {
@@ -559,7 +566,7 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
         </div>
         ${hp ? html`<div class="dhp"><i style=${`width:${Math.max(0, Math.min(100, (hp.hp / Math.max(1, hp.max)) * 100))}%`}></i><span class="num">${fmtNum(hp.hp)} / ${fmtNum(hp.max)}</span></div>` : null}
         <${BondChips} bondIds=${bondIds} bonds=${bonds} off=${offBonds} onBond=${onBond} granted=${grantedIds} projected=${onBoard ? projectedBond : null} />
-        ${projectedBond && projection ? html`<${ProjectionLine} projection=${projection} bondId=${projectedBond} onBoard=${onBoard} />` : null}
+        ${projectedBond && projection && onBoard ? html`<${ProjectionLine} projection=${projection} bondId=${projectedBond} onBoard=${onBoard} />` : null}
       </div>
     </div>`;
   blocks.garrison = garrisons.length > 1
