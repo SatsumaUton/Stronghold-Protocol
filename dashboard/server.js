@@ -202,14 +202,60 @@ const PM2_JS = resolvePm2Js();
 /** pm2 的 JS 入口探测结果（启动时算一次；控制台/运维据此在日志里说明为什么读不到）。 */
 const PM2_AVAILABLE = (() => { try { return !!PM2_JS && fs.existsSync(PM2_JS); } catch { return false; } })();
 
-function pm2Jlist() {
+/**
+ * 上一次成功读到的 pm2 进程表。`jlist` 偶尔会因为守护进程忙 / 拉不起来而失败，
+ * 这时**不要**把整块面板清空，继续用这一份（并在页面上标成「上次已知」）。
+ * @type {any[] | null}
+ */
+let lastPm2List = null;
+/** 最近一次 jlist 失败的真实原因（给页面/日志看，不再是笼统的「读取失败」）。 */
+let lastPm2Error = null;
+
+/**
+ * 调一次 `pm2 jlist`。
+ *
+ * ★ 2026-12-01（维护者：「刚刚提示 pm2 可执行入口找到了，但 jlist 读取失败」）：
+ *   实测 `node <pm2> jlist` 只要 **0.8 秒**、输出 300+ KB，所以 8 秒本来够 ——
+ *   失败是偶发的：守护进程正忙（并发 reload/restart）、或那一瞬间 fork 出来的 node
+ *   被系统拖慢。一次失败就把整个面板判成「pm2 没运行」太脆了。现在：
+ *     ① 超时 8 s → **25 s**（30 个应用的 jlist 输出会更大）；
+ *     ② 失败**重试一次**（间隔 400 ms）；
+ *     ③ 仍失败时**沿用上一次成功的列表**，并把真实 stderr 记进 lastPm2Error。
+ * @returns {Promise<{ list: any[] | null, error: string | null, stale: boolean }>}
+ */
+function pm2JlistOnce() {
   return new Promise((resolve) => {
-    execFile(process.execPath, [PM2_JS, 'jlist'], { timeout: 8000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
-      (err, stdout) => {
-        if (err) return resolve(null);
-        try { resolve(JSON.parse(stdout)); } catch { resolve(null); }
+    execFile(process.execPath, [PM2_JS, 'jlist'], { timeout: 25000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (err) {
+          const why = String((stderr || '').trim() || err.message || err).slice(0, 300);
+          return resolve({ list: null, error: why });
+        }
+        try {
+          const j = JSON.parse(stdout);
+          if (!Array.isArray(j)) return resolve({ list: null, error: 'jlist returned a non-array' });
+          return resolve({ list: j, error: null });
+        } catch (e) {
+          return resolve({ list: null, error: `jlist JSON parse failed: ${e.message}` });
+        }
       });
   });
+}
+
+async function pm2Jlist() {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const r = await pm2JlistOnce();
+    if (r.list) {
+      lastPm2List = r.list;
+      lastPm2Error = null;
+      return { list: r.list, error: null, stale: false };
+    }
+    lastPm2Error = r.error;
+    if (attempt === 1) await new Promise((res) => setTimeout(res, 400));
+  }
+  // 两次都失败：有上一次成功的结果就继续用它，并在页面上标明是「上次已知」
+  if (lastPm2List) return { list: lastPm2List, error: null, stale: true, why: lastPm2Error };
+  return { list: null, error: lastPm2Error, stale: false };
 }
 
 async function probe(n) {
@@ -262,7 +308,8 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try {
-    const list = await pm2Jlist();
+    const pm2 = await pm2Jlist();
+       const list = pm2.list;
     const byName = new Map((list || []).map((p) => [p.name, p]));
     const nodes = await Promise.all(Array.from({ length: NODES }, async (_, i) => {
       const n = i + 1;
@@ -318,8 +365,10 @@ async function refresh() {
        */
       error: list ? null
         : (PM2_AVAILABLE
-          ? 'pm2 可执行入口找到了，但 jlist 读取失败（pm2 守护进程可能未运行，或本次调用超时）'
+          ? `pm2 可执行入口找到了（${PM2_JS}），但 jlist 连续两次失败：${pm2.error || '原因未知'}`
           : `找不到 pm2 的可执行入口（找过 ${PM2_JS || '多个候选路径'}）。可在启动 dashboard 前设置环境变量 SP_PM2_JS 指向 pm2 的 bin/pm2`),
+      /** true = 这份数据来自上一次成功的 jlist（本次读取失败），页面据此标注「上次已知」。 */
+      pm2Stale: !!pm2.stale,
     };
     try { pushHistory(snapshot.summary); } catch { /* 忽略 */ }
   } finally {
@@ -567,7 +616,8 @@ async function opsState() {
   if (opsCache.data && Date.now() - opsCache.at < OPS_STALE_MS) return opsCache.data;
   const codeInfo = latestCodeMtime(true);
   const codeAt = codeInfo.at;
-  const list = await pm2Jlist();
+  const pm2 = await pm2Jlist();
+       const list = pm2.list;
   const byName = new Map((list || []).map((p) => [p.name, p]));
   const nodes = await Promise.all(Array.from({ length: NODES }, async (_, i) => {
     const n = i + 1;
