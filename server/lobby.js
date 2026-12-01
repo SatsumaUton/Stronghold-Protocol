@@ -616,7 +616,6 @@ export class Room {
     /** @type {(Seat | null)[]} */
     this.seats = new Array(this.capacity).fill(null);
     /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator seats, ≤ MAX_SPECTATORS (header) */
-    this.seats = new Array(MAX_SEATS).fill(null);
     /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator seats, ≤ maxSpectators (header) */
     this.spectators = [];
     /** @type {{ playerId: string, name: string, connected: boolean }[]} hidden admin watchers */
