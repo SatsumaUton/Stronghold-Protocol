@@ -211,6 +211,7 @@
   .gtop__half { padding: 0 .08rem; }
   .gtop__left { gap: .08rem; }
 }
+  .gtop__decotxt { display: none; }}
 /* the two official 🔍 buttons (ui/hud.js CheckBtn): btn_check_player (mint, left) and btn_check_enemy (amber, right);
    sprites are 35×29 (plain) / 61×29 (with chevrons) → .555rem / .967rem × .46rem */
 .gtop__iconbtn {
@@ -503,6 +504,7 @@
      我加的 5 覆盖掉它，主题装饰重新盖住盟约栏，于是整行盟约看不见。
      两栏本来就靠纵向位置分开（buff 栏在 2.3rem），不需要用层级去抢；
      buff 栏与盟约栏的重叠风险由 `ui/echoStatus.js` 运行时测量下沿来保证（见那边的注释）。 */
+.gm__bonds { position: absolute; left: 1.56rem; top: 1rem; right: 5.2rem; pointer-events: none;
   display: flex; align-items: flex-start; gap: max(.1rem, calc(8px * var(--sp-ui, 1))); }
 /* Only the bond discs (and the +N chip) take the pointer: the strip's box spans the width under the top bar, where the
    top board row's units stand (row 12 at 16:9 / 21:9 / 720p / phones, the boss field's row 5 in a boss prep) — it used
@@ -931,8 +933,7 @@
 .combat-metrics button:focus-visible { outline: 2px solid var(--mint-400); outline-offset: -2px; }
 @media (pointer: coarse), (any-pointer: coarse) {
   .combat-metrics__close, .combat-metrics__scopes button { min-height: 44px; }
-  .combat-metrics__close { min-width: 44px; }
-}
+  .combat-metrics__close { min-width: 44px; }}
 @media (max-height: 460px) {
   .combat-metrics__body { display: block; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
   .combat-metrics__list { overflow: visible; }
@@ -941,8 +942,7 @@
   .combat-metrics__tools { padding-top: 4px; padding-bottom: 4px; }
   .combat-metrics__totals, .combat-metrics__legend { padding-bottom: 4px; }
   .combat-metrics__note { padding-top: 4px; padding-bottom: 4px; }
-  .combat-metrics__note br { display: none; }
-}
+  .combat-metrics__note br { display: none; }}
 /* Phones in landscape (short touch screens: 1rem is clamped at 40 px by theme.css): the ported desktop card — 12–16 px
    text, 340 px wide, 30 px thumbs — took 40 % of an 844 × 390 screen, about twice the HUD's own 6–7 px text, and hid
    the battle behind it. Scale the card by the HUD's proportion instead of the desktop one: 9–12 px text, 24 px thumbs,
@@ -972,8 +972,7 @@
   .combat-metrics__values { gap: 4px; }
   .combat-metrics__values small { font-size: max(calc(.14 * var(--t)), 8px); }
   .combat-metrics__values b { font-size: max(calc(.18 * var(--t)), 9px); }
-  .combat-metrics__note { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))); font-size: max(calc(.14 * var(--t)), 8px); }
-}
+  .combat-metrics__note { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))); font-size: max(calc(.14 * var(--t)), 8px); }}
 
 .gm__metrics[aria-expanded="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-900); }
 
@@ -2114,3 +2113,6 @@ html.sp-deepecho .etag img,
 html.sp-deepecho .gicon img {
   filter: hue-rotate(120deg) saturate(1.6) brightness(1.05);
 }
+
+/* 0.4.1: 规程的「为何不能准备」提示把特效列往下推（上游 game.css 原样） */
+.gm.has-readywhy .gm__effects { top: calc(2.4rem + max(.3rem, calc(16px * var(--sp-ui, 1)))); }

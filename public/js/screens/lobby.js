@@ -1654,6 +1654,9 @@ export function LobbyScreen() {
   const [achOpen, setAchOpen] = useState(false);
   // 协议数据库 (§37.403; every version since §37.406): 规程's yellow plate / 盟约's tile under 成就统计
   const [dbOpen, setDbOpen] = useState(false);
+  // 规程的官方大厅入口（RegulationEntries）不含本服的「深渊回响」——单独取出来，
+  // 由下面的 official 分支补渲染，否则 0.4.1 的规程大厅会把这张卡吞掉。
+  const echoCard = MODE_CARDS.find((c) => c.id === 'deepecho') || null;
   const [coarse] = useState(() => detectFeatures().coarse);
   const shortScreen = useMediaQuery(SHORT_SCREEN_QUERY);
   // 同盟人数：建房默认 4 人，具体人数到房间里的「实验性选项」再调。
@@ -2172,7 +2175,10 @@ export function LobbyScreen() {
         ${extras ? html`<${ProtocolDbPlate} compact=${true} look=${official ? 'regulation' : 'covenant'} onOpen=${() => setDbOpen(true)} />` : null}
       </aside>
       ${extras ? html`<${ThemeEntry} />` : null}
-      ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg} />` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
+      ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg} />
+        ${echoCard ? html`<section class="hub-entries hub-entries--echo" aria-label=${t('深渊回响')}>
+          <${HubEntry} key=${echoCard.id} card=${echoCard} onOpen=${openMode} />
+        </section>` : null}` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
         ${MODE_CARDS.map((c) => {
           const timedCard = c.id === 'solo';
           const timePoint = timedCard ? soloTimeMsgid('card', { timed: soloTimed, unlimited: soloFree }) : '';

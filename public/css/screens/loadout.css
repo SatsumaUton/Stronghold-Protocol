@@ -736,10 +736,10 @@
 }
 .lo--deck .lo__bg {
   background:
-    radial-gradient(60% 80% at 12% 0%, rgba(var(--mint-500-rgb), .05), transparent 60%),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, .025) 0 1px, transparent 1px 1.2rem),
-    repeating-linear-gradient(0deg, rgba(255, 255, 255, .02) 0 1px, transparent 1px 1.2rem),
-    linear-gradient(180deg, #161918, #0c0e0d 70%, #090b0a);
+    linear-gradient(rgba(255, 255, 255, .035) 1px, transparent 1px) 0 0 / 2.9rem 2.9rem,
+    linear-gradient(90deg, rgba(255, 255, 255, .035) 1px, transparent 1px) 0 0 / 2.9rem 2.9rem,
+    radial-gradient(80% 70% at 40% 45%, rgba(40, 40, 40, .6), transparent 70%),
+    linear-gradient(180deg, #121212, #0a0a0a 70%, #070707);
 }
 /* the index stands at the right from top to bottom (the official column): the bar and the deck leave it its width */
 .lo--deck.has-idx > .lo-top, .lo--deck.has-idx > .lo-deckwrap { margin-right: var(--idx-w); }
@@ -785,9 +785,9 @@
 .lo-pop__row .lo-tbtn { margin-left: auto; }
 .lo-pop--menu { display: flex; flex-direction: column; min-width: max(2.4rem, 32px, calc(150px * var(--sp-ui, 1))); padding: .06rem; }
 .lo-pop--menu button { display: flex; align-items: center; gap: .1rem; height: max(.44rem, 32px); padding: 0 .14rem; font: inherit; font-size: max(calc(.16 * var(--t)), 12px);
-  color: var(--text-md); background: none; border: 0; text-align: left; cursor: pointer; }
-.lo-pop--menu button:hover:not(:disabled) { color: var(--text-hi); background: rgba(var(--mint-500-rgb), .1); }
-.lo-pop--menu button:disabled { opacity: .4; cursor: default; }
+  color: var(--text-md); background: none; border: 0; text-align: left; cursor: var(--sp-cursor-pointer, pointer); }
+.lo-pop--menu button:hover:not(:disabled) { color: var(--text-hi); background: rgba(78, 216, 175, .1); }
+.lo-pop--menu button:disabled { opacity: .4; cursor: var(--sp-cursor-default, default); }
 .lo-pop--menu button.is-danger:hover:not(:disabled) { color: var(--red-premium); background: rgba(255, 84, 84, .1); }
 .lo-pop--menu .icon { width: max(.18rem, 12px); height: max(.18rem, 12px); }
 /* 干员持有 / 自选编队: the official 选配助战 (teal, its assist_btn icon, a hatch) and 自选编队 (the orange diy_btn plate,
@@ -901,13 +901,18 @@
 .lo-op { --tc: var(--tier-1); position: relative; display: flex; min-height: 0; }
 .lo-op--t2 { --tc: var(--tier-2); } .lo-op--t3 { --tc: var(--tier-3); } .lo-op--t4 { --tc: var(--tier-4); }
 .lo-op--t5 { --tc: var(--tier-5); } .lo-op--t6 { --tc: var(--tier-6); }
-.lo-op__card { position: relative; width: var(--opw); min-height: 0; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto auto; column-gap: max(.05rem, calc(3px * var(--sp-ui, 1))); padding: max(.06rem, calc(3px * var(--sp-ui, 1))) max(.06rem, calc(3px * var(--sp-ui, 1))) max(.07rem, calc(4px * var(--sp-ui, 1)));
-  background: linear-gradient(180deg, rgba(44, 50, 48, .94), rgba(24, 28, 27, .96)); border: 1px solid rgba(255, 255, 255, .08);
-  box-shadow: 0 .05rem .16rem rgba(0, 0, 0, .45); transition: border-color var(--t-fast), box-shadow var(--t-fast); cursor: pointer; }
-.lo-op:hover .lo-op__card { border-color: rgba(255, 255, 255, .22); }
-.lo-op.is-sel .lo-op__card { border-color: var(--mint-400); box-shadow: 0 0 0 1px var(--mint-400), 0 0 .18rem rgba(var(--mint-c25-rgb), .3); }
-.lo-op__rail { grid-row: 1 / 3; grid-column: 1; display: flex; flex-direction: column; align-items: center; gap: max(.08rem, calc(4px * var(--sp-ui, 1))); padding-top: 2px; }
+.lo-op__card { --h: var(--ch); position: relative; isolation: isolate; width: calc(var(--h) * .865); height: var(--h); display: grid;
+  grid-template-columns: calc(var(--h) * .16) calc(var(--h) * .345) calc(var(--h) * .25); grid-template-rows: calc(var(--h) * .67) auto minmax(0, 1fr);
+  column-gap: calc(var(--h) * .03); padding: 0 calc(var(--h) * .025) 0 0; cursor: var(--sp-cursor-pointer, pointer); }
+/* the card's own panel, from the middle of the rail to the right edge (the rail stands half over it) */
+.lo-op__card::before { content: ""; position: absolute; left: calc(var(--h) * .085); right: 0; top: calc(var(--h) * .035); bottom: calc(var(--h) * .03); z-index: -1;
+  background: linear-gradient(180deg, #2b2b2b, #202020 60%, #1a1a1a); box-shadow: 0 .04rem .14rem rgba(0, 0, 0, .5); transition: background var(--t-fast); }
+.lo-op:hover .lo-op__card::before { background: linear-gradient(180deg, #333, #262626 60%, #1e1e1e); }
+/* the selected card: the official white frame around the whole card */
+.lo-op.is-sel .lo-op__card::after { content: ""; position: absolute; inset: calc(var(--h) * -.01) calc(var(--h) * -.012); pointer-events: none;
+  border: max(2px, calc(var(--h) * .007)) solid #f4f4f4; box-shadow: 0 0 .1rem rgba(255, 255, 255, .35), inset 0 0 .1rem rgba(255, 255, 255, .2); }
+.lo-op.is-sel .lo-op__card::before { background: linear-gradient(180deg, #3a3a3a, #2c2c2c 60%, #232323); }
+.lo-op__rail { grid-row: 1 / 4; grid-column: 1; display: flex; flex-direction: column; align-items: center; gap: calc(var(--h) * .05); padding-top: calc(var(--h) * .055); }
 /* The square sprite needs the rail's full height too: width alone leaves an overflowing grid image (#811). */
 .lo-op__tier.tier { --tier-h: calc(var(--h) * .157); width: var(--tier-h); height: var(--tier-h); }
 .lo-op__tier img { min-width: 0; min-height: 0; }
@@ -921,10 +926,13 @@
   font-size: max(calc(.12 * var(--t)), 9px); text-align: center; color: #cfcfcf; }
 .lo-op__lvrow.is-elite .lo-op__phase { opacity: 1; color: var(--gold-2); }
 .lo-op__lvrow.is-elite img.lo-op__phase { filter: brightness(0) saturate(100%) invert(85%) sepia(70%) saturate(655%) hue-rotate(350deg); }
-.lo-op__mark { width: max(.12rem, 8px); height: max(.12rem, 8px); margin-top: auto; background: var(--mint-400); transform: rotate(45deg); box-shadow: 0 0 6px rgba(var(--mint-c25-rgb), .6); }
-.lo-op__pick { grid-row: 1; grid-column: 2; position: relative; display: block; min-height: 0; padding: 0; overflow: hidden; cursor: pointer;
-  background: linear-gradient(180deg, #d7dbd9, #aeb4b1 70%, #8d9390); border: 1px solid rgba(240, 244, 242, .55); }
-.lo-op__art { position: absolute; inset: 0 0 max(.42rem, calc(22px * var(--sp-ui, 1))) 0; display: block; overflow: hidden; }
+.lo-op__pot { position: relative; display: grid; place-items: center; width: calc(var(--h) * .1); height: calc(var(--h) * .1); }
+.lo-op__potimg { width: 100%; height: 100%; object-fit: contain; filter: brightness(0) invert(1); opacity: .9; }
+.lo-op__potcss { width: 70%; height: 70%; background: #e8e8e8; clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); }
+.lo-op__potn { position: absolute; right: calc(var(--h) * -.03); bottom: calc(var(--h) * -.02); font-size: max(calc(.15 * var(--t)), 8px); font-weight: 800; color: #f2f2f2; text-shadow: 0 0 3px #000, 0 0 2px #000; }
+.lo-op__pick { grid-row: 1; grid-column: 2; position: relative; display: block; min-height: 0; padding: 0; overflow: hidden; cursor: var(--sp-cursor-pointer, pointer);
+  background: linear-gradient(180deg, #f4f4f4, #d9d9d9 55%, #9c9c9c); border: 0; box-shadow: 0 0 0 1px rgba(255, 255, 255, .5); }
+.lo-op__art { position: absolute; inset: 0; display: block; overflow: hidden; }
 .lo-op__art img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 6%; display: block; }
 .lo-op__glyph { display: grid; place-items: center; width: 100%; height: 100%; font-size: max(calc(.5 * var(--t)), 22px); font-weight: 900; color: rgba(17, 22, 20, .45); }
 .lo-op__sub { position: absolute; left: 0; top: 0; width: calc(var(--h) * .075); height: calc(var(--h) * .075); padding: calc(var(--h) * .01); object-fit: contain; background: rgba(40, 40, 40, .88); }
