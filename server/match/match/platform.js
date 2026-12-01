@@ -211,6 +211,8 @@ export class MatchPlatform {
       if (this.clientCombat) this._authorityLost(ps, 'disconnect');
       // a rehearsal this host was running falls back to the server (DESIGN §14; a no-op without tasks)
       this._rehearsalHostChanged();
+      // 速查订阅不跨连接存活（重连后由 g.peek 重新打开）
+      this._peekForget(playerId);
       // 投票移出：掉线的投票人会被剔除并重算（目标掉线不算，它本来就不在投票人里）
       try { this._kickVoteMemberGone?.(playerId); } catch { /* ignore */ }
       this.markPublic();

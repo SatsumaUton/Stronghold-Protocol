@@ -115,7 +115,7 @@ export class MatchBoss {
         sharedBoss: this.bossPool,
         // the round's enemy effects for the leaders' mid-fight summons (server/sim/content/bosses.js summonMods);
         // 深潜的返场 boss 用 boss 专用曲线（_echoBossScale：随深度递增），不是固定 R15 档
-        flags: { layerGainsEnabled: false, ...this.gd.dp, enemyScale: this.echoVariant === 'deepecho' ? this._echoBossScale(this.round) : this.gd.enemyScale(this.round), ...this._ruleFlags() },
+        flags: { layerGainsEnabled: bossLayerGainsEnabled(this.gd), ...this.gd.dp, enemyScale: this.echoVariant === 'deepecho' ? this._echoBossScale(this.round) : this.gd.enemyScale(this.round), ...this._ruleFlags() },
         fieldId,
         enemyOverrides: wave.overrides,
         waveId: wave.templateId,

@@ -75,6 +75,7 @@ import { startBuildGuard } from './ui/buildGuard.js';
 import { startStickyNode } from './ui/stickyNode.js';
 import { installAccountObserver } from './ui/accountObserver.js';
 import { initLang, useLang, tickerText } from './ui/lang.js';
+import { acceptedSpectatorSeats } from '../../shared/constants.js';
 import { t, N_, translateWire } from '../../shared/i18n.js';
 import { recordError, installTrafficMeter } from './diag.js';
 import { installContent, installContentSet, installLobbyPlugins } from './content.js';
