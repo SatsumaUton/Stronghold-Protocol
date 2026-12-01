@@ -136,7 +136,7 @@ export class PlayerViews {
       bandId: this.bandId,
       ...(this.command ? { command: commandView(this), commandDraft: commandDraftView(this) } : {}),
       ready: this.ready,
-      canReady: this.alive && this.tempEmpty && !this.personalChoice && !this.commandDrafts.length && this.m.phase === PHASE.PREP,
+      canReady: this.alive && !this.tempBlocksReady && !this.personalChoice && !this.commandDrafts.length && this.m.phase === PHASE.PREP,
       afkWarn: this.afkWarned(),
       // 「盟约投影」每人各自选（维护者 2026-11-07）：自己已经选过哪一项（候选索引；= 候选数表示放弃）
       projectionPick: (() => {
