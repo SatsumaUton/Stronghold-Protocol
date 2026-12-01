@@ -305,8 +305,17 @@ export const MULTI_SEAT_DEFAULT = PLAYER_CAPACITIES.find((n) => n > MAX_SEATS) ?
 export const LOBBY_DEFAULTS = Object.freeze({
   lobbyGraceMs: 60_000,   // disconnected humans keep their lobby seat this long
   maxRooms: 1000,
-  maxRoomsPerAddr: 16,    // rooms created from one client network that may exist at once (0 = unlimited)
-  maxMatchesPerAddr: 8,   // matches started from one client network that may run at once (0 = unlimited)
+  /**
+   * 一个网络键最多几间房 / 几局同时进行（0 = 不限）。
+   *
+   * ★ 2026-12-01：和 `net.js` 的 `maxConnectionsPerAddr` 同一个原因 —— IPv4 的网络键就是那个
+   *   **公网 IP**，而手机运营商普遍在 CGNAT 后面（成千上万人共用一个出口 IP）。
+   *   原来 16 间房 / 8 局的上限，在晚高峰会让同一运营商出口的玩家「开不了房 / 开不了局」，
+   *   表现和「对局被结束」几乎一样。放宽到 48 / 24：正常滥用仍有闸门，
+   *   CGNAT 出口不再轻易撞顶。
+   */
+  maxRoomsPerAddr: 48,    // rooms created from one client network that may exist at once (0 = unlimited)
+  maxMatchesPerAddr: 24,  // matches started from one client network that may run at once (0 = unlimited)
   maxBotsPerAddr: 0,      // 同一 IP 跨房间累计的 AI 队友上限（0 = 不限）
   // ★★ 2026-10-31 维护者最终决定：**关闭按时间判定的挂机踢人**（默认 0）。
   //

@@ -48,3 +48,37 @@ test('错误提示说明真实原因，不再一律甩「pm2 未运行？」', (
 test('pm2 入口的存在性在启动时算一次（供提示使用）', () => {
   assert.match(SRC, /const PM2_AVAILABLE = \(\(\) => \{[\s\S]{0,160}fs\.existsSync\(PM2_JS\)/, 'PM2_AVAILABLE 要真实探测');
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 维护者 2026-12-01：「刚刚提示 pm2 可执行入口找到了，但 jlist 读取失败」。
+// 实测 `node <pm2> jlist` 只要 0.8 秒、输出 300+ KB，所以 8 秒本来是够的 ——
+// 失败是**偶发**的（守护进程正忙 / 那一瞬间 fork 太慢）。一次失败就把整块面板
+// 判成「pm2 没运行」太脆，必须重试 + 沿用上一次成功的列表。
+// ─────────────────────────────────────────────────────────────────────────────
+test('jlist 有超时上限、失败重试一次，并沿用上一次成功的列表', () => {
+  const i = SRC.indexOf('function pm2JlistOnce()');
+  assert.ok(i > 0, '要拆出单次调用 pm2JlistOnce');
+  const block = SRC.slice(SRC.indexOf('function pm2Jlist()'), SRC.indexOf('async function probe('));
+  assert.match(block, /for \(let attempt = 1; attempt <= 2/, '失败要重试一次');
+  assert.match(block, /lastPm2List/, '要留下上一次成功的列表');
+  assert.match(block, /stale: true/, '沿用旧列表时必须标记 stale');
+  assert.match(block, /return \{ list: null, error: lastPm2Error/, '两次都失败才真的返回空');
+});
+
+test('jlist 的超时从 8 秒放宽到 25 秒（30 个应用的输出更大）', () => {
+  const i = SRC.indexOf('function pm2JlistOnce()');
+  const block = SRC.slice(i, i + 900);
+  assert.match(block, /timeout:\s*25000/, '超时要是 25 秒');
+  assert.doesNotMatch(block, /timeout:\s*8000/, '旧的 8 秒必须已改掉');
+});
+
+test('jlist 失败时把 pm2 自己的 stderr 带出来，而不是吞掉', () => {
+  const i = SRC.indexOf('function pm2JlistOnce()');
+  const block = SRC.slice(i, i + 900);
+  assert.match(block, /stderr/, '要读 stderr');
+  assert.match(block, /error:\s*why/, '要把真实原因放进 error');
+});
+
+test('页面拿得到「这份数据是上次已知」的标记', () => {
+  assert.match(SRC, /pm2Stale:\s*!!pm2\.stale/, '快照要带 pm2Stale，前端才能标注');
+});
