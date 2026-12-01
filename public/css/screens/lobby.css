@@ -2725,3 +2725,20 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
   .rp-start__check { width: 20px; height: 22px; }
   .rp-start__label { font-size: min(calc(.5 * var(--t)), calc(20px + var(--t-step))); }
 }
+
+/* ---- 本服独有的入口卡（多人匹配 / 深渊回响）在规程官方大厅里的位置 ----------------------------
+   0.4.1 的规程大厅用 RegulationEntries（个人模拟 | 联合模拟 两块牌子），不含本服这两张卡。
+   它们由 lobby.js 的 official 分支额外渲染，class 是 .hub-entries--extra。
+   ⚠ .hub-entries 带 `grid-area: entries`：如果额外那块也用它，就会和官方牌子**落在同一个网格
+   单元里**——先渲染的牌子被后渲染的整块盖住，表现是「按钮全部堆在一起、只有最后那张能点」。
+   所以这里改成：同一个网格单元，但**贴在顶部**、并且**只有卡片本身接收指针**，
+   这样既不会盖住底部的官方牌子，也不会吃掉它们的点击。 */
+.hub-entries--extra {
+  grid-area: entries;
+  align-self: start;
+  flex-wrap: wrap;
+  gap: var(--hub-gap);
+  pointer-events: none;
+  z-index: 2;
+}
+.hub-entries--extra > * { pointer-events: auto; }
