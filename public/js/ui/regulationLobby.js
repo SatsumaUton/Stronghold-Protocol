@@ -206,6 +206,9 @@ const SLAB_ICONS = {
   ally: () => html`<circle class="reg-slab__ring" cx="32" cy="32" r="26" />
     <g class="reg-slab__ink"><path d="M32 15l7 7-7 7-7-7zM20 27l7 7-7 7-7-7zM44 27l7 7-7 7-7-7zM32 39l7 7-7 7-7-7z" /></g>
     <path class="reg-slab__line" d="M60 32h50" /><path class="reg-slab__ink" d="M60 32l9-5v10z" />`,
+  // 本服自加的两个入口，造型沿用官方 slab 的描边/填充三件套（维护者 2026-12-02 要求按新按钮适配）
+  match: () => html`<circle class="reg-slab__ring" cx="30" cy="29" r="19" /><path class="reg-slab__line reg-slab__line--thick" d="M44 44l11 11" /><circle class="reg-slab__ink" cx="30" cy="29" r="6" />`,
+  echo: () => html`<circle class="reg-slab__ring" cx="32" cy="32" r="26" /><circle class="reg-slab__line" cx="32" cy="32" r="17" /><circle class="reg-slab__ink" cx="32" cy="32" r="6" />`,
   solo: () => html`<circle class="reg-slab__line" cx="32" cy="32" r="24" /><circle class="reg-slab__line reg-slab__line--thick" cx="32" cy="32" r="15" />
     <circle class="reg-slab__ink" cx="32" cy="32" r="8" /><path class="reg-slab__ink" d="M10 32l-8-5v10z" /><path class="reg-slab__line" d="M47 32h60" />
     <path class="reg-slab__ink" d="M47 32l9-5v10z" />`,

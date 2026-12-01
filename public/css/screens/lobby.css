@@ -2736,8 +2736,9 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
 .hub-entries--extra {
   grid-area: entries;
   align-self: start;
-  flex-wrap: wrap;
-  gap: var(--hub-gap);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .2rem;
   pointer-events: none;
   z-index: 2;
 }

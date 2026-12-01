@@ -2177,7 +2177,9 @@ export function LobbyScreen() {
       ${extras ? html`<${ThemeEntry} />` : null}
       ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg} />
         ${extraCards.length ? html`<section class="hub-entries hub-entries--extra" aria-label=${t('其他玩法')}>
-          ${extraCards.map((c) => html`<${HubEntry} key=${c.id} card=${c} onOpen=${openMode} />`)}
+          ${extraCards.map((c) => html`<${RegSlab} key=${c.id}
+            kind=${c.id === 'deepecho' ? 'echo' : 'match'} name=${t(c.name)} title=${t(c.name)}
+            onClick=${() => openMode(c.id)} />`)}
         </section>` : null}` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
         ${MODE_CARDS.map((c) => {
           const timedCard = c.id === 'solo';
