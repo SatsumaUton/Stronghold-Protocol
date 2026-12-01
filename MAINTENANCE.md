@@ -7357,3 +7357,34 @@ git fetch origin custom/production                                  # 成功后�
 6. 改 `lobby.js` 前先备份（历史上批量删除曾误伤 5 处）；
 7. **仓库是公开的**：提交前确认没有本机绝对路径、Windows 用户名、真实凭据；
 8. 发现凭据曾进入过 Git 历史时，先撤销该凭据再谈清理历史（重写历史会改变 commit 哈希）。
+
+### 9.53 网络波动把玩家踢出对局（2026-12-01 修复）
+
+玩家反馈「网络波动会导致游戏对局被强制结束」。三个**独立**的硬阈值叠在一起：
+
+| # | 位置 | 原值 | 后果 | 现值 |
+|---|---|---|---|---|
+| ① | `server/net.js` `_heartbeatConn` | 漏 **1** 个 pong（30 s）就 `terminate` | 手机进隧道 / 电梯 / 4G↔5G 切换超过 30 秒即被**非正常关闭**：客户端在跑的本地战斗当场作废、服务端重新接管战场 | 漏 **2** 个（`heartbeatMisses`，≈60–90 s）。入站帧仍刷新 `alive`，活跃客户端不受影响 |
+| ② | `server/net.js` `maxConnectionsPerAddr` | **64** | IPv4 的网络键就是**公网 IP**，手机运营商普遍在 CGNAT 后面；撞顶后 `admission()` 在**协议升级阶段**返回 `per-address`（HTTP 429），那时还没有 `hello`，没法因为「老玩家回来」放行 → 重连被拒 → 15 分钟后判 abandoned | **256**（节点总量仍由 `maxConnections` 2000 兜底） |
+| ③ | `server/lobby.js` `maxMatchesPerAddr` | **8** | 同一 CGNAT 出口撞顶 → 开不了局 | **24** |
+
+⚠ **① 是主因**：`terminate` 不是正常关闭握手，客户端表现为「对局被打断」；而 ② 会让重连直接失败。
+
+**仍待业主决定**：`ecosystem.config.cjs` 里写死了 `SP_MAX_ROOMS_PER_ADDR: '3'`（每人/每 IP 最多 3 间房）。
+它覆盖了 `lobby.js` 的默认值（现为 48），在 CGNAT 出口下等于「整个运营商只有 3 间房」。
+这是业主的防滥用设定，**没有擅自改动**，需要时改 ecosystem 后 `pm2 restart node-N --update-env`。
+
+#### 顺带修掉：dashboard「pm2 入口找到了，但 jlist 读取失败」
+
+`node <pm2> jlist` 实测只要 0.8 秒、输出 300+ KB，8 秒本来够 —— 失败是偶发（守护进程正忙）。
+现在超时 8 s → **25 s**、失败**重试一次**、两次都失败则**沿用上一次成功的列表**并标 `pm2Stale`，
+错误提示带上 pm2 自己的 stderr。回归测试 `test/dashboard/pm2-entry-resolution.test.js`（8 条）
+与 `test/net/transient-disconnect.test.js`（5 条）。
+
+#### 验证方式
+
+```bash
+# 重启后的节点启动日志应显示新上限
+Select-String -Path logs/node-<N>.out-<N>.log -Pattern '\[http\] limits' | Select-Object -Last 1
+# → sockets 2000 (256/network), matches 24/network
+```
