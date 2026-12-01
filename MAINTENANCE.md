@@ -7674,3 +7674,26 @@ node-1 的 pm2 日志： [persist] checkpoints on (every 10 s)
 资源：/assets/char/skin/<新皮肤>.png、/data/assets.json、/data/<新数据>.json 全部 200
 后台：/api/status → 30 节点、error 为空
 ```
+
+#### 附：vendor 的 `.v2` 文件必须是「薄转出口」（2026-12-02）
+
+`.v2` 这个后缀是当年为绕开浏览器缓存加的，应用模块一直 import `.v2`；而上游 0.4.1 的
+测试与工具按上游写法 import `.js`。**同一个库有两个 URL = 两个模块实例**：
+
+```
+preact 的 options 两份、hooks 的 currentComponent 两份
+→ TypeError: Cannot read properties of undefined (reading '__H')
+```
+
+所以 `preact.module.v2.js` / `hooks.module.v2.js` / `htm.module.v2.js` 三个文件只能是转出口：
+
+```js
+export * from './preact.module.js';        // preact、hooks
+export { default } from './htm.module.js'; // htm 是 default 导出
+```
+
+`tools/vendor.mjs` 现在会在生成时自动写好这三个转出口，并且**默认跳过已存在的 vendor
+文件**（线上的 `.js` 是带本服补丁的发货版；实测用 node_modules 重新生成会让 6 条 UI 测试
+变红）。真要覆盖得显式 `node tools/vendor.mjs --force`。
+
+验收：`node tools/check-vendor-singleton.mjs --strict`。
