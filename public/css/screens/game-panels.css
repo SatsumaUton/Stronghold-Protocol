@@ -1049,16 +1049,55 @@ button.bpop__harmony:hover { border-style: solid; color: #fff; }
      HUD 子元素盖住，鼠标悬停落在 HUD 上，圆片的 title 气泡就再也不出现了（玩家反馈）。
      挪到顶栏下方的空白战场区后，圆片既能悬停（桌面）也能点（触屏），又不会挡住任何按钮。
      ⚠ 别挪太低（一度试过 .9rem，玩家反馈「下降太多」）：`.gtop` 是 `padding: .2rem .3rem 0 .26rem` +
-     约 .4rem 的内容，所以 .62rem 刚好贴住顶栏下沿。 */
-  position: fixed; top: .62rem; right: 3.4rem; z-index: 2;
+     约 .4rem 的内容，所以 .62rem 刚好贴住顶栏下沿。
+     ★ 2026-11-30（维护者：buff 栏被盟约栏遮挡、部分 buff 看不到）：
+     `.62rem` 正好落在**盟约栏**（`.gm__bonds`，top 1.36rem、下沿 HUD_REM.bondStripBottom = 2.16rem）的范围里，
+     而盟约栏在游戏层里、z-index 高于本栏的 2 —— 1920px 宽下横向还要重叠 167px（本栏 196px 宽几乎整条被压住）。
+     现在把整条栏挪到盟约栏**下沿之下**（2.3rem = 2.16 + .14 间距），两栏上下分离，谁也不压谁。
+     宽度保持 196px：居右时它落在盟约栏右边界（right: 5.2rem）以左的空间之外也没关系 ——
+     纵向已经不重叠，横向重合不再造成遮挡。 */
+  position: fixed; top: 2.3rem; right: 3.4rem; z-index: 2;
   /* 固定窄栏 + 强制换行：以前一整排会横向盖住 HUD 按钮 */
-  display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; gap: .06rem;
+  display: flex; flex-direction: column; align-items: flex-end; gap: .06rem;
   /* 用 px 固定宽度，保证一定换行（vw 在某些缩放档位下会被算得很大） */
-  width: 196px; max-width: 196px; max-height: 30vh; overflow: hidden;
+  width: 196px; max-width: 196px;
+  /* ★ 2026-11-30（维护者：部分 buff 看不到）：以前是 `max-height: 30vh; overflow: hidden` ——
+     词条 / 祝福 / 诅咒加起来超过 30vh 时，**后面的圆片直接被裁掉**（不是滚动，是消失），
+     玩家既看不到也点不到。现在把高度交给内层的 `.echo-buffbar__scroll` 滚动，
+     本层只做定位与边框，`overflow: visible` 让说明框（.echo-buffbar__tip）不被裁。 */
+  max-height: 30vh; overflow: visible;
   padding: .04rem .06rem;
   background: rgba(10, 5, 22, .55); border: 1px solid rgba(183, 156, 255, .28);
   pointer-events: none;
 }
+/* 收起 / 展开按钮（维护者 2026-11-30：手机上 buff 一多整栏拖得很长，要能收起来）。
+   收起后本栏只剩这一条 —— 高度约一行，宽度自动收缩，把屏幕还给战场。
+   按钮自己是 pointer-events: auto（外层是 none），点它不会穿透到战场。 */
+.echo-buffbar__toggle {  display: flex; align-items: center; gap: .04rem; flex: none; align-self: flex-end;
+  padding: .02rem .06rem; margin: 0 0 .02rem;
+  background: rgba(183, 156, 255, .16); border: 1px solid rgba(183, 156, 255, .38);
+  color: #d8ccff; font-size: calc(.12 * var(--t)); line-height: 1.3; cursor: pointer;
+  pointer-events: auto; border-radius: .03rem; white-space: nowrap;
+}
+.echo-buffbar__toggle:hover { background: rgba(183, 156, 255, .28); color: #fff; }
+.echo-buffbar__chev { width: .18rem; height: .18rem; flex: none; transition: transform .16s var(--ease-out); transform: rotate(-90deg); }
+.echo-buffbar__chev.is-collapsed { transform: rotate(90deg); }
+/* 收起态：整栏退化为一个小胶囊，宽度不再锁 196px，也不占高度上限 */
+.echo-buffbar.is-collapsed {
+  width: auto; max-width: none; max-height: none;
+  padding: .02rem; background: rgba(10, 5, 22, .42);
+}
+/* 圆片区可纵向滚动（内容再多也看得到） */
+.echo-buffbar__scroll {
+  display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start;
+  gap: .06rem; width: 100%; min-height: 0;
+  max-height: calc(30vh - .12rem); overflow-y: auto; overflow-x: hidden;
+  pointer-events: auto; overscroll-behavior: contain; touch-action: pan-y;
+  scrollbar-width: thin; scrollbar-color: rgba(183, 156, 255, .55) transparent;
+}
+.echo-buffbar__scroll::-webkit-scrollbar { width: .1rem; }
+.echo-buffbar__scroll::-webkit-scrollbar-thumb { background: rgba(183, 156, 255, .45); border-radius: .05rem; }
+.echo-buffbar__scroll::-webkit-scrollbar-track { background: transparent; }
 /* 触屏也要能看：圆片一直可点（点一下在栏里弹出说明，见 ui/echoStatus.js 的 EchoBuffBar）。
    以前这里用 `@media (pointer: coarse), (any-pointer: coarse) { pointer-events: none }` 把芯片整个禁掉了 ——
    `any-pointer: coarse` 连「带触摸屏的笔记本」都算触屏，于是那些机器上连鼠标悬停都没了（玩家反馈）。
@@ -1104,6 +1143,43 @@ button.bpop__harmony:hover { border-style: solid; color: #fff; }
 .echo-buffbar .ecochip.is-enemy { border-color: rgba(255, 150, 190, .5); }
 .echo-buffbar .ecochip.is-ally { border-color: rgba(255, 210, 140, .5); }
 .echo-buffbar .ecochip.is-curse { border-color: rgba(200, 139, 255, .55); }
+/* ★ 2026-11-30（维护者：手机上 buff 一多整栏拖得很长，要优化长度与位置）：
+   竖屏手机（窄且高）上，196px 宽的栏 + 30vh 的高度上限会盖住大半个战场右侧。
+   这里收紧宽度与高度，桌面（≥768px 且不矮）完全不受影响：
+     1. 宽度按视口收窄（最宽 42vw，最高 176px），圆片自动换行排成两三列也不会超出；
+     2. 高度上限从 30vh 降到 26vh，并给 `__scroll` 同步；
+     3. 圆片小一号，同样的高度能多放两行。
+   ★★ 2026-12-01（维护者：「手机的 buff 栏检查一下位置是不是有遮挡住其他的按钮」）：
+   **上一版把 `right` 收到 .5rem 是错的** —— 那条栏原本停在 `right: 3.4rem`，
+   正是为了离开**顶栏右侧那一列**（`.gtop__right`：倒计时 / 暂停 / 2 倍速投票 / 准备就绪 /
+   效果图标，见 ui/hud.js，它是一列、每加一个按钮就往下长）。收到 .5rem 之后整条栏
+   正好压在这一列下面：`.echo-buffbar` 的 z-index 是 2、`.gtop` 是 auto，于是圆片反而
+   画在按钮**上面**，既挡视线、点上去也被圆片吃掉了（圆片是 pointer-events: auto）。
+   现在恢复 3.4rem（桌面同款），**只收窄宽度**，两者横向彻底分开。
+   注意 `top` 也不在这里改 —— 它必须跟着盟约栏走（见下面那条 HUD 变体规则）。 */
+@media (max-width: 767px), (max-height: 520px) {
+  .echo-buffbar { width: min(42vw, 176px); max-width: min(42vw, 176px); max-height: 26vh; }
+  .echo-buffbar__scroll { max-height: calc(26vh - .12rem); gap: .04rem; }
+  /* 窄屏上圆片本身也小一号，同样的高度能多放两行 */
+  .echo-buffbar .ecochip { font-size: calc(.13 * var(--t)); padding: .015rem; }
+  .echo-buffbar .ecochip__icon { width: .19rem; height: .19rem; }
+  /* 收起态在手机上更要小：只留那一个胶囊 */
+  .echo-buffbar.is-collapsed { width: auto; max-width: 60vw; max-height: none; }
+}
+/* ★★ 2026-12-01（维护者：「检查一下位置是不是有遮挡住其他的按钮」）：
+   `top: 2.3rem` 是照**默认 HUD** 算出来的（盟约栏 `top: 1.36rem` + 下沿 2.16rem + .14 间距）。
+   可 HUD 有三种会**把盟约栏整体挪走**的变体，buff 栏以前不跟着走，于是一进这些状态就压住盟约栏 /
+   展开的顶栏：
+     · `.gm--unite-budget`（联防守家预算条）：盟约栏 → 1.8rem，下沿 ≈ 2.6rem；
+     · 竖屏 ≤600px 且 `.gm--expanded`（5–20 人房，顶栏折成两行）：盟约栏 → 3.2rem，下沿 ≈ 4.0rem；
+     · 两者同时：盟约栏 → 4.2rem，下沿 ≈ 5.0rem。
+   下面把 buff 栏的 top 按同一套基准往下让（盟约栏 top + .8rem 栏高 + .15rem 间距），
+   与 `.team` 在那几个变体里的做法一致。 */
+.gm--unite-budget .echo-buffbar { top: 2.85rem; }
+@media (max-width: 600px) and (orientation: portrait) {
+  .gm--expanded .echo-buffbar { top: 4.15rem; }
+  .gm--expanded.gm--unite-budget .echo-buffbar { top: 5.15rem; }
+}
 /* ---- 「深渊祝福」三选一：居中的卡片选择（维护者 2026-11-04，参照悬赏目标界面） ---- */
 .echo-bless-overlay {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
@@ -1361,3 +1437,60 @@ button.bpop__harmony:hover { border-style: solid; color: #fff; }
 .dshield .icon { width: .16rem; height: .16rem; flex: none; color: #7fc4f5; }
 .dshield b { font-size: calc(.16 * var(--t)); color: #e6f4ff; }
 .dshield span { color: var(--text-lo); }
+/* ---- 「深度 16 层」一次性引导（维护者 2026-11-29）----
+   复用 .echo-bless 的浮层/卡片视觉语言，只补自己的行式列表。
+   与祝福面板的区别：这里**不可取消**（必须点「知道了」），所以没有遮罩点击关闭。 */
+.echo-guide-overlay {
+  /* ★ 2026-11-30（维护者：16 层引导被其它界面挡住）：引导是**一次性**的、必须完整读一遍的东西，
+     所以它在任何其它浮层之上 —— 插件选择（.offerov，24）、祝福/补给/投影（.echo-bless-overlay，60）、
+     离开/暂停遮罩（.awayov，70）都不能盖住它。 */
+  position: fixed; inset: 0; z-index: 95; display: grid; place-items: center;
+  background: radial-gradient(120% 90% at 50% 0%, rgba(60, 30, 99, .92), rgba(6, 4, 12, .96));
+  backdrop-filter: blur(2px);
+}
+.echo-guide {
+  width: min(40rem, 92vw); max-height: 86vh; overflow: auto;
+  display: flex; flex-direction: column; gap: .16rem;
+  padding: .22rem .26rem; margin: 0;
+}
+.echo-guide__head { display: flex; flex-direction: column; gap: .06rem; padding-bottom: .14rem;
+  border-bottom: 1px solid rgba(183, 156, 255, .22); }
+.echo-guide__head b { font-size: calc(.24 * var(--t)); color: #e6dbff; letter-spacing: .02em; }
+.echo-guide__head span { font-size: calc(.15 * var(--t)); color: #b9a6dd; line-height: 1.5; }
+.echo-guide__rows { display: flex; flex-direction: column; gap: .1rem; margin: .12rem 0 0; padding: 0; list-style: none; }
+.echo-guide__row {
+  display: flex; align-items: flex-start; gap: .12rem;
+  padding: .1rem .12rem; border: 1px solid rgba(183, 156, 255, .3);
+  border-radius: .06rem; background: rgba(24, 14, 44, .74);
+}
+.echo-guide__ico {
+  flex: none; width: .46rem; height: .46rem; display: grid; place-items: center;
+  border-radius: 999px; background: rgba(125, 91, 214, .32);
+  box-shadow: 0 0 .18rem rgba(183, 156, 255, .4); color: #e6dbff;
+}
+.echo-guide__ico svg { width: 64%; height: 64%; }
+.echo-guide__txt { display: flex; flex-direction: column; gap: .02rem; min-width: 0; }
+.echo-guide__txt b { font-size: calc(.19 * var(--t)); color: #f0e9ff; }
+.echo-guide__how {
+  font-style: normal; font-size: calc(.12 * var(--t)); letter-spacing: .02em;
+  color: #9d8cc4;
+}
+.echo-guide__how.is-manual { color: #ffd978; }   /* 这一样要玩家自己点 —— 与「自动弹出」分开 */
+.echo-guide__where { font-size: calc(.15 * var(--t)); color: var(--echo-accent); }
+.echo-guide__note { font-size: calc(.14 * var(--t)); color: #9d8cc4; line-height: 1.5; }
+.echo-guide__foot {
+  display: flex; align-items: center; gap: .4rem; justify-content: space-between;
+  padding-top: .14rem; margin-top: .06rem; border-top: 1px solid rgba(183, 156, 255, .18);
+}
+.echo-guide__hint { font-size: calc(.13 * var(--t)); color: #8f7fb5; }
+.echo-guide__ok { flex: none; }
+@media (max-width: 720px) {
+  .echo-guide { width: 94vw; }
+  .echo-guide__foot { flex-direction: column; align-items: stretch; gap: .1rem; }
+  .echo-guide__hint { text-align: center; }
+}
+.echo-guide__wait {
+  margin-top: .06rem; font-size: calc(.14 * var(--t));
+  color: var(--echo-accent); font-variant-numeric: tabular-nums;
+}
+.echo-guide__ok:disabled { opacity: .55; cursor: default; }
