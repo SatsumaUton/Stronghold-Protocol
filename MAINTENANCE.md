@@ -7357,3 +7357,57 @@ git fetch origin custom/production                                  # 成功后�
 6. 改 `lobby.js` 前先备份（历史上批量删除曾误伤 5 处）；
 7. **仓库是公开的**：提交前确认没有本机绝对路径、Windows 用户名、真实凭据；
 8. 发现凭据曾进入过 Git 历史时，先撤销该凭据再谈清理历史（重写历史会改变 commit 哈希）。
+
+---
+
+### 9.51 上游 0.4.1 同步（2026-12-01）
+
+**结论：合并完成，新增测试失败 0 个。** 生产 `merge-040` 基线 2379 通过 / 159 失败；合并后 **2464 / 156**（失败更少，通过多 85 个）。
+
+#### 关键前提：本服 0.4.0 与上游 0.4.0 树内容完全相同，但提交链不同
+
+`git diff 6d2aee231 a610f6335` = **0 个文件差异**，可两个提交的父提交不一样（`4b9a64be5` vs `b926eef03`），
+所以 `git merge-base --is-ancestor a610f6335 HEAD` 返回假。直接合 0.4.1 会产生 **722 个伪冲突**。
+
+**做法**：先 `git merge -X ours a610f6335` 做一次「历史对齐」（冲突 430 → 1，本服改动零丢失），
+再合 `upstream/master`，冲突降到 **84 个**再逐个处理。
+
+#### 合并后修掉的真实回归（都是「上游改了、合并取 ours 丢了」）
+
+| 文件 | 症状 |
+|---|---|
+| `server/match/match/settle.js` | 上游把 import 换成 `{ PHASE }`，本服代码仍调 `layerGainRoom()` → **每回合结算抛 ReferenceError 被吞、对局卡在 SETTLE 不推进**（bosshp / playtest6 等 4 个文件全红） |
+| `server/match/Match.js` | 上游新增 `peek.js`（同盟盟约速查）但混入列表漏了 `MatchPeek` → `_flushPeek` 未定义，**所有对局开局报错** |
+| `server/match/match/platform.js` | 丢了上游的 `_peekForget(playerId)`（速查订阅不跨连接） |
+| `server/match/bondsMeta.js` | 上游新增的「无装备提前 return」在盟约投影追加**之前** → 投影对无装备干员全失效（9 条投影测试全红） |
+| `server/match/bondsMeta.js` | `membership` 里上游删了 `goldenOnBoard` 声明但 return 仍在引用 |
+| `server/match/bondsMeta.js` + `player/round.js` | `bondsWithGains` 第 3 参：上游传 GameData（查 noStack）、本服传 layerCapOff 布尔 → 现按 `typeof` 分流 |
+| `server/match/player/acquire.js` | 守卫从 `bondChoice?.picked === null` 改成上游的 `bondChoiceOpen?.()` |
+| `server/match/player/views.js` | shop 视图缺 `refreshSeq` / `specialRefresh` / `specialRefreshArmed`；`canReady` 从 `tempEmpty` 改成 `!tempBlocksReady` |
+| `server/match/match/intents.js` | 缺 `bossLayerGainsEnabled`（规程 boss 回合也保留叠层） |
+| `server/match/match/watch.js` | 上游 0.4.1 **放开了「另一组 boss 战场不给看」**；本服的「隐藏观战」保留 |
+| `public/js/battle/observe.js` | 整份采用上游版（新增 `liveWatch` 设置「作战中查看队友」，默认关） |
+| `server/lobby.js` | `this.seats` 被赋值两次：上游 `new Array(MAX_SEATS)` 覆盖了本服按容量分配的数组 → **8–20 人房只能坐 4 个人** |
+| `public/js/ui/settings.js` / `uiTheme.js` | 合并把两个文件都写坏了（重复声明 / 丢上游 `importedDocBlobs`），前者取 HEAD、后者整份采用上游 |
+| `public/js/main.js` | 用了 `acceptedSpectatorSeats` 没导入 |
+| `public/js/ui/matchChrome.js`「离开房间」 | 本服新按钮缺四语翻译（已补 en/ja/ko/zh-TW） |
+
+#### 补丁体系同步
+
+| 项 | 处理 |
+|---|---|
+| `patcher/orig/` | 换成 **0.4.1 官方原版**（lobby.js `FA695575…`、config.js `534AC3C0…`），否则 `restore.mjs` 会把 0.4.0 的文件盖到 0.4.1 上 |
+| `patcher/features/*/files/` | **未重新生成**：`snapshot-features.mjs` 会一次改 1557 个文件、把补丁文件从 1235 删到 1214（破坏性），已回滚。目前 `check-coverage` 的 membership 通过（未进补丁 0），但**快照内容仍是 0.4.0 的**；下次上游升级前必须按 feature 逐个重快照 |
+| `check-features.mjs` | 「只配过一个版本时用它」规则过时（代码已改成 `strip(map[keys[0]])`），生产上本来就红，已更新；现在 24/24 全通过 |
+| 深潜分仓 | `check-repo-split` 干净；深潜 `echo*.js` 是 gitignored，**部署时必须单独拷到每个节点** |
+
+#### 发布门槛（本次全部通过）
+
+```bash
+git merge-base --is-ancestor upstream/master HEAD   # 0（已包含上游）
+node patcher/check-coverage.mjs                     # 未进补丁: 0
+node patcher/check-features.mjs                     # 24/24
+node patcher/check-repo-split.mjs                   # 公开仓库干净
+node tools/i18n.mjs check --all --strict            # 四语 3487/3487 = 100%
+node --test test/docs-consistency.test.js test/docs-paths.test.js   # 32/32
+```
