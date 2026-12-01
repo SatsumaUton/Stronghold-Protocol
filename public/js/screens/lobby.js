@@ -413,6 +413,29 @@ async function hopToRoomNode(code, opts = {}) {
   return true;
 }
 
+/**
+ * This browser's 「AI 队友最后选择」 (#995, §37.334; default off): the host's last switch that the server took in a room
+ * (screens/room.js), the default of the next co-op room this browser creates.
+ */
+export const AI_LAST_PREF = 'lobby.aiPicksLast';
+
+/**
+ * Applies the remembered 「AI 队友最后选择」 to the room 创建同盟 has just made (#995, §37.334): an "on" goes out through
+ * the room's own room.setAiPicksLast, so the server stays the authority (host-only, co-op only) and room.create keeps
+ * its keys; a new room is off already, so "off" sends nothing. Only after this browser created a co-op room — never on
+ * joining, a host handover or a later match of the same room, so a value set in the current room is never overridden
+ * and nobody else's room changes. A refusal leaves the room off without a toast: the switch in ⚙ 同盟设置 shows the
+ * room's state and the host can still turn it on.
+ * @param {string} mode the mode of the room just created
+ * @param {(t: string, fields: object) => Promise<unknown>} request net.request
+ * @param {(key: string, fallback: boolean) => unknown} [load] store.js loadPref
+ * @returns {Promise<boolean>} whether the server took the remembered "on"
+ */
+export function sendRememberedAiLast(mode, request, load = loadPref) {
+  if (mode === 'solo' || load(AI_LAST_PREF, false) !== true) return Promise.resolve(false);
+  return request('room.setAiPicksLast', { on: true }).then(() => true, () => false);
+}
+
 export async function joinKnown(type, key) {
   const attempt = (extra) => net.request(type, { code: key, ...(extra || {}) });
   try {
@@ -1887,6 +1910,10 @@ export function LobbyScreen() {
         answer = await sendCreate(true);
       }
       // 「公开深潜」：建房时带 listed，建完立刻挂到公开同盟列表（深潜房以前压根不公开）
+    // #995（上游 0.4.1）：建房**成功之后**把本机记住的「AI 队友最后选择」发一次 room.setAiPicksLast。
+    //   只在本浏览器刚创建的合作房上发；拒绝就保持关，房间里的开关仍然显示服务端的真实状态。
+    //   进房 / 交接房主 / 同一房间的后续对局都不发，避免覆盖当前房间里的设置。
+    if (mode !== "solo") await sendRememberedAiLast(mode, (type, fields) => net.request(type, fields));
       if (variant === 'deepecho' && overrides && overrides.listed) {
         try { await net.request('room.setListed', { listed: true }); } catch { /* 挂不上就还是私有房 */ }
       }

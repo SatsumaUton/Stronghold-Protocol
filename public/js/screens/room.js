@@ -85,7 +85,7 @@ import { CARD_KEY, cardStore, setCard, cardOperators, cardContext, cardGroups, c
 import { CARD_ROSTER } from '../../../shared/cardRoster.js';
 import { skinsStore, SKINS_KEY, ownerSkin } from '../ui/skins.js';
 import { settingsStore } from '../ui/settingsStore.js';
-import { difficultyInfo, modeInfo, ProtocolSelect, DEEP_ECHO_DIFFICULTIES, EchoDifficultyCard, ProtoFit, ProtocolArt, BackPlate } from './lobby.js';
+import { AI_LAST_PREF, difficultyInfo, modeInfo, ProtocolSelect, DEEP_ECHO_DIFFICULTIES, EchoDifficultyCard, ProtoFit, ProtocolArt, BackPlate } from './lobby.js';
 import { useRise } from '../ui/transitions.js';
 import { t, tc } from '../../../shared/i18n.js';
 // 实验性战斗规则的可选倍率（shared/experimental.js 是唯一来源，服务端校验同一份）
@@ -1309,7 +1309,12 @@ export function RoomScreen() {
   };
   const setDifficulty = (difficulty) => run('diff', () => net.request('room.setDifficulty', { difficulty }));
   const setAiTakeover = (on) => run('aihandover', () => net.request('room.setAiTakeover', { on }));
-  const setAiLast = (on) => run('ailast', () => net.request('room.setAiPicksLast', { on }));
+  // the room is the authority; an accepted switch is this browser's default for the next co-op room it creates
+  // (#995: lobby.js sendRememberedAiLast) — a guest's read-only switch sends nothing, so it remembers nothing
+  const setAiLast = async (on) => {
+    const sent = await run('ailast', () => net.request('room.setAiPicksLast', { on }));
+    if (sent) savePref(AI_LAST_PREF, on === true);
+  };
   // 公开同盟（同盟列表）：房主把房间挂上 / 摘下大厅的「公开同盟」列表
   const setListed = (on) => run('listed', () => net.request('room.setListed', { listed: on }));
   // 给 AI 座位指定策略（bandId = null 表示「自动选择」，即取消指定）
