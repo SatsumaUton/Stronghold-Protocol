@@ -216,7 +216,7 @@ export function ownerBoard(field, ownerId, extra = null) {
 export function stripView({ pub, priv = null, myId, fieldId = null, field = null, layer = 'ALL', halves = false, watched = null, live = null, temporary = null }) {
   const ownerId = bondOwnerId({ pub, myId, fieldId, field, layer, halves, watched });
   const self = ownerId === myId;
-  const bonds = withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub));
+  const bonds = withTemporaryLayers(withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub)), temporary, ownerId, live);
   return { ownerId, self, name: self ? null : nameOf(pub, ownerId), bonds };
 }
 
@@ -243,8 +243,8 @@ export function screenStrip({ pub, priv = null, myId, combat = false, settle = f
  * The bonds of any player with the live layers laid over (the detail card's bond chips of a teammate's unit).
  * @param {{ pub: any, priv?: any, myId: string, ownerId: string, temporary?: Record<string, Record<string, number>>|null, live?: Record<string, Record<string, number>>|null }} o
  */
-export function playerBonds({ pub, priv = null, myId, ownerId, live = null }) {
-  return withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub));
+export function playerBonds({ pub, priv = null, myId, ownerId, live = null, temporary = null }) {
+  return withTemporaryLayers(withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub)), temporary, ownerId, live);
 }
 
 /**
