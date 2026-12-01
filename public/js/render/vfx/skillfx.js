@@ -318,6 +318,7 @@ export class SkillFx {
     this.tloops = new Map();   // `${target id}|${key}` → { h, until, U, tgt, bySkill } (skills.js targetsOf `hit`)
     this.marks = [];           // FX_BINDINGS reached effects: { owner, r, c, until, h, cover }
     this.locks = [];           // FX_BINDINGS hold 'lock' crosshairs: { src, tv, x, y, shell, idle, hs } (_lockOn)
+    this.shells = [];          // ENEMY_FX_BINDINGS `shell` fx in flight: { x, y, until, hs } until their shot (0.4.1)
     this.drifts = new Map();   // FX_BINDINGS `drift` areas: zone key → { owner, at, hs, until } (_drift)
     this.born = new Map();     // unit id → { frame, own } of its official birth effect (deployed: FxWiring.deploy's key)
     this.frame = 0;            // FxWiring.tick counts frames: events of one frame share a value
@@ -1208,6 +1209,98 @@ export class SkillFx {
   // ---- kit fx -----------------------------------------------------------------------------------------------------
 
   /** b.ev ['fx', kind, x, y, extra]: true when the official layer stands for it (module header: bindings 1–4). */
+  /**
+   * ENEMY_FX_BINDINGS `launch` (0.4.1): the kit's projectile leaves a unit and flies to the point — the
+   * client's EmitProjectile. Returns whether the flight was installed (the procedural fx stays otherwise).
+   */
+  _launch(U, bind, x, y, extra) {
+    const src = U.v;
+    const proj = bind.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
+    if (!src || !proj || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const main = lc(proj.main);
+    if (!main || !this.w.ofx.lib.has(main)) return false;
+    const now = this.w.ofx.time;
+    const point = { id: `shell:${U.id}:${this.frame}`, x, y, z: 0, alive: true };
+    const a = this.w.modeAbility(src, bind.launch);
+    if (a) this.w._casts(a, src, point, 'all');
+    const t = Number(extra.t);
+    const speed = Number(proj.movement?.speed);
+    const dist = Math.hypot(x - src.x, y - src.y);
+    const dur = Math.min(3, Math.max(0.04, t > 0 ? t : speed > 0 && dist > 0 ? dist / speed : 0.04));
+    const ref = {};
+    this.w._fly(proj, src, point, 'ranged', now, { dur, followUp: true, ref });
+    (U.shells ||= []).push({ ref, until: now + dur + SHELL_GRACE_S });
+    return true;
+  }
+
+  _ends(U, ends, x, y) {
+    if (FX_BINDINGS[U.skillId]?.[ends]?.lanes) this._cutLane(U, x, y);
+    else this._endShell(U);
+  }
+
+  _lanes(U, bind, x, y, extra) {
+    const proj = bind.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
+    const parts = proj ? projectileParts(proj) : null;
+    const main = parts?.main;
+    if (!main || !this.w.ofx.lib.has(main)) return false;
+    const bb = U.srec?.bb || {};
+    const exit = Number.isFinite(Number(bb.wave_exit_distance)) ? Number(bb.wave_exit_distance) : LANE_EXIT;
+    const lanes = heatwaveLanes({ x, y, dir: extra.dir, n: extra.n }, this.w.ofx.ctx?.fieldRect?.() ?? null, { back: LANE_BACK, exit });
+    const speed = Number(bb.wave_speed) > 0 ? Number(bb.wave_speed) : LANE_SPEED;
+    const life = parts.life > 0 ? parts.life : Infinity;
+    const delay = Number(bb.random_birth_delay) > 0 ? Number(bb.random_birth_delay) : 0;
+    U.lanes = (U.lanes || []).filter((s) => !s.done && !(s.h && s.h.alive === false));
+    let drew = false;
+    lanes.forEach((L, i) => {
+      const shot = { L, dur: Math.max(0.04, Math.min(life, L.len / speed)), x: L.x0, y: L.y0, h: null, done: false, cut: false };
+      const go = () => { shot.h = this._flyLane(main, shot); if (!shot.h) shot.done = true; };
+      const wait = delay * ((i * 0.618034) % 1);
+      if (wait > 0) later(this.w.ofx, wait, go);
+      else go();
+      if (!shot.done) { drew = true; U.lanes.push(shot); }
+    });
+    return drew;
+  }
+
+  _cutLane(U, x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    let best = null, bd = LANE_HIT_REACH;
+    for (const s of U.lanes || []) {
+      if (s.done || s.cut || !s.h || s.h.alive === false) continue;
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bd) { bd = d; best = s; }
+    }
+    if (best) best.cut = true;
+  }
+
+  _endShell(U) {
+    const now = this.w.ofx.time;
+    const list = (U.shells || []).filter((s) => s.until > now);
+    const s = list.shift();
+    U.shells = list;
+    if (s && typeof s.ref.cut === 'function') s.ref.cut();
+  }
+
+  _flyLane(main, shot) {
+    const L = shot.L, dur = shot.dur;
+    const yaw = Math.atan2(L.y1 - L.y0, L.x1 - L.x0);   // the Unity frame's x / y are the board's column / row
+    const head = (k, out) => {
+      shot.x = L.x0 + (L.x1 - L.x0) * k; shot.y = L.y0 + (L.y1 - L.y0) * k;
+      return boardToUnity(shot.x, shot.y, 0, out);
+    };
+    return this.w.ofx.spawn(main, { pos: head(0, [0, 0, 0]), yaw, groundZ: 0, rootRot: ID_ROT }, {
+      important: true,
+      track: (fx) => {
+        if (shot.done) return;
+        // the kit's explosion met it: it stops where its last tick put it (_stopAfterFirstHit)
+        if (shot.cut) { shot.done = true; fx.stop({ hit: true }); return; }
+        head(Math.min(1, fx.time / dur), fx.anchor);
+        fx.yaw = yaw; fx.pitch = 0; fx.mirror = false;
+        if (fx.time >= dur) { shot.done = true; fx.stop({}); }
+      },
+    });
+  }
+
   simFx(kind, x, y, extra) {
     if (!extra || typeof extra !== 'object' || typeof kind !== 'string') return false;
     // a 指挥中心 / 结构性原理 is remembered even while 官方特效 is off: the summon or the shield already happened,
@@ -1399,15 +1492,15 @@ export class SkillFx {
     if (bind.landing) { this.kitFlights.get(extra.flame)?.stop(); this.kitFlights.delete(extra.flame); }
     const keys = bindingEffects(this.w.idx, bind).filter((k) => this.w.ofx.lib.has(k));
     if (!keys.length) return false;
-    if (bind.drift) return this._drift(U, bind, keys, x, y, extra);
-    if (bind.at === 'target') {
-      // once on the unit the fx names (泡泡's attacker, 归溟幽灵鲨 S1's ally), else where it happens; turned by the owner's side
-      const tv = this.w.view(extra[bind.target || 'target']) || { id: 'fx:point', x, y, z: 0 };
+    // `each` (煌 S3's cut): one oneshot on every unit id the fx names. None drawn → the procedural fx stays.
+    // ⚠ 0.4.1 这块是**独立**的一块并带 Array.isArray 守卫；合并时它被错塞进 at === 'target' 分支、还多出一份重复的 drift，
+    //   于是 extra[bind.each] 为 undefined 时抛 "not iterable"，而且那个假的 at-target 分支会提前 return。
+    if (typeof bind.each === 'string' && Array.isArray(extra?.[bind.each])) {
       let drew = false;
       for (const id of extra[bind.each]) {
-        const tv = this.w.view(id);
-        if (!tv) continue;
-        for (const k of keys) if (this.w.playOn(k, tv, { flipFrom: U.v || undefined, important: true })) drew = true;
+        const tv2 = this.w.view(id);
+        if (!tv2) continue;
+        for (const k of keys) if (this.w.playOn(k, tv2, { flipFrom: U.v || undefined, important: true })) drew = true;
       }
       return drew;
     }

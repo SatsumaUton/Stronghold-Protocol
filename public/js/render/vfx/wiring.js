@@ -301,6 +301,12 @@ export class FxWiring {
     this.skills = new SkillFx(this);
     this.talents = new TalentFx(this);
     this.funnels = new FunnelFx(this);
+    // 0.4.1 的四个特效通道（合并时构造器这一块被丢掉了，sync/release/clear 却在调用它们，
+    // 于是 `this.cannons.sync is not a function` → 260 条 render 测试全红）
+    this.cannons = new CannonFx(this);
+    this.orbits = new OrbitFx(this);     // 魔王's RotateAround 微尘 (render/vfx/orbitfx.js)
+    this.bounces = new BounceFx(this);   // 真言 S3's BouncedAdvancedMovement (render/vfx/bouncefx.js)
+    this.radian = new RadianFx(this);    // 赛柯's strike / volley (render/vfx/radianfx.js)
     // ★ 2026-11-18：诊断钩子必须在**构造函数**里装 —— 放进 begin() 末尾时，ofx.active 为 false
     //   会让 begin() 第一行就 return，钩子根本不存在（玩家执行时 got
     //   __SP_FX_DEBUG__ is not defined）。而这个未定义本身就是诊断信息：官方特效没开/不可用。
