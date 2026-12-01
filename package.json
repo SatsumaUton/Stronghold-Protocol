@@ -37,7 +37,11 @@
     "ci": "node tools/ci.mjs",
     "shards": "node tools/ci-shards.mjs",
     "package": "node tools/package.mjs",
-    "package:lite": "node tools/package.mjs --lite"
+    "package:lite": "node tools/package.mjs --lite",
+    "check:named-imports": "node tools/check-named-imports.mjs",
+    "check:vendor": "node tools/check-vendor-singleton.mjs",
+    "check:css-gaps": "node tools/audit-css-gaps.mjs",
+    "check:upstream": "node tools/check-named-imports.mjs --quiet && node tools/check-vendor-singleton.mjs --strict && node tools/audit-css-gaps.mjs --strict"
   },
   "engines": {
     "node": ">=22"

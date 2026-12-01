@@ -7457,3 +7457,220 @@ node --test test/docs-consistency.test.js test/docs-paths.test.js   # 32/32
   `pm_out_log_path`，不要看旧后缀的文件。
 - `/mm/admin.html` 返回 **404 是设计如此**：`matchmaker/server.js` 的 `account.adminGate(req)`
   没过就故意回 404 隐藏后台，不是坏链。
+### 9.55 升级上游时最容易踩的坑（2026-12-01/02 0.4.1 实战总结）
+
+这一节是按**事故现象**编排的排查手册：下次升级（比如 0.4.2）出问题时，先在这里找症状。
+
+#### 0. 升级后必须按顺序跑这 7 条
+
+```powershell
+cd D:\Stronghold-Protocol\repo-sync
+node patcher/check-coverage.mjs            # 未进补丁: 0      —— 文件是否都进了补丁
+node patcher/check-features.mjs            # 24/24            —— 本服功能的关键代码还在不在
+node patcher/check-repo-split.mjs          # 公开仓库干净      —— 深潜文件没进公开仓库
+node tools/check-imports.mjs               # 只有 nodeData.js 那 3 条既有违规
+node tools/check-named-imports.mjs         # 0 处             —— 具名导入必须真实存在
+node tools/check-vendor-singleton.mjs --strict   # 每个 vendor 只有一套
+node tools/audit-css-gaps.mjs --strict     # 0 个文件缺上游 class
+node tools/i18n.mjs check --all --strict   # 四语 100%
+node --test test/docs-consistency.test.js test/docs-paths.test.js
+```
+
+前 4 条是原有的；**后 4 条是 0.4.1 升级事故之后新加的**（对应下面 §2/§3/§4 的坑）。
+一次跑完用 `npm run check:upstream`（前三条串起来）。
+
+---
+
+#### 1. 「历史对不齐」→ 700 多个伪冲突
+
+**现象**：`git merge upstream/master` 报几百个冲突，可两边内容明明一样。
+
+**根因**：本服的 0.4.0 与上游的 0.4.0 **树内容完全相同**（`git diff` = 0 个文件），
+但两个提交的父提交不同（`4b9a64be5` vs `b926eef03`）。git 因此认为历史无关。
+
+**修法**：先做一次「历史对齐」，再合新版本。
+
+```powershell
+git merge --no-commit --no-ff -X ours <上游当前版本对应的提交>
+git commit -m "历史对齐：合并上游 <版本>（内容与本服相同，冲突一律取本服）"
+git merge upstream/master          # 冲突从 722 降到 84
+```
+
+验证对齐成功：`git merge-base --is-ancestor upstream/master HEAD` 返回 0。
+
+---
+
+#### 2. 客户端成片 `ReferenceError: xxx is not defined`
+
+**现象**（0.4.1 实录）：
+
+```
+pluginTag.js:150  ReferenceError: useEffect is not defined
+lobby.js:1672     ReferenceError: lobbyPreview is not defined
+```
+
+**根因**：冲突解决后文件变成「**函数体是上游的，函数签名 / `const` 声明 / `import` 是本服的**」。
+表现为三类，都必须补回来（**只加不删**）：
+
+| 类型 | 例子 | 补什么 |
+|---|---|---|
+| 缺 import | `useEffect`、`lobbyPreview`、`alertDialog` | 从上游同文件/同模块的 import 行搬 |
+| 缺声明 | `const [bondsOpen, setBondsOpen] = useState(false)`、`const officialProto = …` | 从上游同名函数体开头搬 |
+| 缺函数参数 | `CardPicker` 少了 `others/byChar/pending/rosterState/roomVersion` | 用上游的签名，本服额外参数保留 |
+
+**发现方法**（这是关键，靠肉眼找不完）：
+
+```powershell
+npx eslint public/js --config test/ui/eslint-no-undef.config.mjs -f json
+```
+
+**防回归**：`test/ui/client-undefined-symbols.test.js` 把这条做成测试（出现一个就红）。
+已验证它真会拦：临时撤掉一个导入即报 `ui/bondStrip.js:356 tc is not defined`。
+
+> ⚠ 单元测试**抓不到**这类问题：它们只测纯逻辑，不加载这些 UI 模块。
+
+---
+
+#### 3. `TypeError: Cannot read properties of undefined (reading '__H')`
+
+**现象**：任何用 `useState`/`useEffect` 的组件一渲染就崩，堆栈里能看到
+`hooks.module.js`（**没有 `.v2`**）。
+
+**根因**：本仓 vendor 有两套文件名（`preact.module.js` / `preact.module.v2.js`，
+`.v2` 是当年为绕开浏览器缓存改的名，应用入口用 `.v2`）。合并进来的上游文件按上游写法
+导入 `hooks.module.js` → 页面里两份 hooks，各有各的 `currentComponent`。
+
+**修法**：把导入统一成 `.v2`，然后 `node tools/check-vendor-singleton.mjs --strict` 必须通过。
+
+```powershell
+# 找出来
+Get-ChildItem public/js -Recurse -Filter *.js |
+  Select-String "vendor/(hooks|preact|htm)\.module\.js'"
+```
+
+0.4.1 时一共 9 个文件中招：`deckScroll / diyDeck / protocolDb / themeScreen /
+readyCards / regulationBoot / regulationLobby / settingsBrowser / shop/ShopCanvas`。
+
+---
+
+#### 4. 按钮「没有样式」但不报错
+
+**现象**：规程大厅的按钮变成白板、潜能徽章不见了、方形头像没有边框。
+
+**根因**：样式文件里**整块新规则没进来**（它们追加在文件末尾，冲突解决取了本服那份）。
+0.4.1 时 `lobby.css` 有 75 处 `reg-*`，本服只有 21 处 —— 开关、两块牌子、
+「请选择模拟难度」整屏全缺。
+
+**发现方法**：
+
+```powershell
+node tools/audit-css-gaps.mjs        # 列出每个 CSS 缺的上游 class
+```
+
+**修法**：**三方合并，不要覆盖**（覆盖会丢掉本服自有的样式，比如深渊回响的 275 处 `echo*`）：
+
+```powershell
+git show <上次升级的官方提交>:<file> > base.css
+git show upstream/master:<file>       > theirs.css
+git merge-file -p --diff3 ours.css base.css theirs.css > merged.css
+```
+
+冲突的处理原则：
+
+| 冲突形态 | 取谁 |
+|---|---|
+| 上游**整块重写**了这个组件（卡片、大厅入口、背景） | **取上游**（两边都留会括号不平衡） |
+| 本服在旧规则上**加了东西**（新增变量、新增选择器） | **两边都留**（本服在前、上游在后） |
+
+合并后必须自检花括号平衡（`{` 数 == `}` 数）——0.4.1 时 `loadout.css` 就因为
+「两边都留」而不平衡，那里其实该取上游。
+
+---
+
+#### 5. 本服的入口/功能被上游改版挤掉
+
+**现象**：深渊回响的按钮在大厅里不见了（0.4.1 实录）。
+
+**根因**：上游把规程大厅改成了 `RegulationEntries`（个人模拟 | 联合模拟 两块牌子），
+而本服的功能卡片在**经典入口列表** `MODE_CARDS` 里，`official ? … : …` 分支根本不渲染它。
+
+**修法**：在新分支里**补渲染**，别去改上游那两块牌子。
+
+```js
+${official ? html`<${RegulationEntries} … />
+  ${echoCard ? html`<section class="hub-entries hub-entries--echo">
+    <${HubEntry} card=${echoCard} onOpen=${openMode} />
+  </section>` : null}` : html`<section class="hub-entries">…`}
+```
+
+**升级后人工过一遍的清单**（自动化查不到）：大厅（规程/盟约两个版本各看一次）、
+房间准备、对局内（盟约栏、商店、队伍面板）、结算、设置、主题、深潜大厅。
+
+---
+
+#### 6. 数据与代码必须同时切换（`data/` 是全节点共用的 junction）
+
+**现象**：`data/` 一改，30 个节点的**旧代码立刻读新数据**——没法滚动升级。
+
+**0.4.1 用的顺序**（已验证）：
+
+```
+1. 备份 shared/data  → backups/pre-deploy-<版本>-<时间>/data
+2. repo-sync 的代码镜像到 node-1（public/shared/server/plugins/packs/schemas）
+   · 遇到 node-1 的 junction（public/css、i18n、assets、vendor、fonts、data）就写穿
+     → 一次写入全节点生效
+3. check-node1-drift.mjs 通过 → sync-nodes.cjs --apply（data 还没切时可加 --skip-drift）
+4. 切换 data 文件（**排除** assets.json / create-room.json / *.bak，那是本机自有状态）
+5. 重启全部节点，逐个等 app 版本号对上
+```
+
+**切换 data 前**先确认差异清单：只要 6 个新增 + 12 个变更就够，不要整个目录覆盖
+（`assets.json` 是生产生成的 4.5 MB 清单，覆盖回去等于把玩家皮肤清单清空）。
+
+---
+
+#### 7. 补丁体系的两件事（每次升级都要做）
+
+| 项 | 做什么 | 漏了会怎样 |
+|---|---|---|
+| `patcher/orig/` | 换成**新版本的官方原版**（`git show upstream/master:<file>`） | `restore.mjs` 会把旧版文件盖到新版上 |
+| `patcher/features/*/files/` | **没有**自动重快照的可靠办法；`snapshot-features.mjs` 会一次改 1500+ 文件、删掉 20 多个补丁文件，**破坏性**，别盲跑 | 下次升级用旧快照，把本服改动回退成旧版本的样子 |
+
+`check-coverage.mjs` 只查「文件是否被某个 feature 声明」，**不查快照内容是否过期**。
+快照过期只能在下次升级时暴露，所以每次升级都要**记住这一点**。
+
+> 0.4.1 这次 `patcher/features/*/files/` 的快照仍是 0.4.0 的，已记在 §9.51。
+
+---
+
+#### 8. 文档与翻译也要跟上
+
+- `docs/*.md`：本服那份如果**是上游的严格子集**（自己独有的行数 = 0），直接采用上游版本。
+  判断方法：`Compare-Object` 两边，只看「本服独有」是不是 0。
+- `public/i18n/*.json`：四语按「**本服优先、缺的补上游**」做并集：
+  `{ ...upstream, ...ours }`。0.4.1 每语补进 187–198 条。
+- 本服新按钮要记得补翻译（0.4.1 漏了「离开房间」）。
+
+---
+
+#### 9. 推送与日志的两个坑
+
+| 坑 | 现象 | 处理 |
+|---|---|---|
+| `ghfast.top` 镜像的 ref 缓存 | `git push` 报 `cannot lock ref 'refs/heads/X': is at A but expected B`，**`--force` 也不行** | 用 GitHub API 直接改 ref：`PATCH /repos/<owner>/<repo>/git/refs/heads/<branch>`，body `{sha, force:true}`，token 在 `.secrets/github-token.txt`。⚠ 该 commit **必须先 push 成功**，否则 API 报 422 `Object does not exist` |
+| 日志文件「不更新了」 | `logs/node-1.out-1.log` 的最后一行是很久以前 | pm2 的 out 日志**后缀会随重启递增**（`out-0`、`out-1`…）。要查当前进程的日志：`pm2 describe node-1` 里的 `pm_out_log_path` |
+
+另外：`/mm/admin.html` 返回 **404 是设计如此** —— `matchmaker/server.js` 的
+`account.adminGate(req)` 没过就故意回 404 隐藏后台，不是坏链。
+
+---
+
+#### 10. 升级后的验收（这次实际做的）
+
+```
+30 节点 /healthz：app 字段全部等于新版本号，offline 0
+node-1 的 pm2 日志： [persist] checkpoints on (every 10 s)
+                     [persist] restored N session(s) … —— 断点续玩在重启后真的生效
+资源：/assets/char/skin/<新皮肤>.png、/data/assets.json、/data/<新数据>.json 全部 200
+后台：/api/status → 30 节点、error 为空
+```

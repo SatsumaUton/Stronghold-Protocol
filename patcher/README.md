@@ -465,3 +465,25 @@ SP_IDLE_KICK_MS: '240000',       // 多久没有操作就踢出房间（0 = 关�
 ```
 
 改完需要让 PM2 重新读取环境：`pm2 start ecosystem.config.cjs --update-env`（两个 bat 已经这么做了）。
+
+### 前端 vendor 文件名统一（`client-vendor-v2-paths`，2026-12-02）
+
+**要求：`public/js` 里对 vendor 的导入只能用一套文件名。**
+
+本仓 vendor 有两套名字（`preact.module.js` / `preact.module.v2.js`，`.v2` 是当年为绕开
+浏览器缓存改的，**应用入口用 `.v2`**）。合并上游时，上游文件按上游写法导入非 `.v2` 的
+文件，页面里就会出现两份 hooks，各有各的 `currentComponent`：
+
+```
+TypeError: Cannot read properties of undefined (reading '__H')
+```
+
+任何用 `useState`/`useEffect` 的组件一渲染就崩（0.4.1 时是 `ReadyCards`）。
+
+- 涉及文件：`public/js/screens/{deckScroll,diyDeck,protocolDb,themeScreen}.js`、
+  `public/js/ui/{readyCards,regulationBoot,regulationLobby,settingsBrowser}.js`、
+  `public/js/ui/shop/ShopCanvas.js`
+- 所属补丁：`client-vendor-v2-paths`
+- 生效方式：**玩家刷新页面**（前端文件）
+- 验收：`node tools/check-vendor-singleton.mjs --strict` 必须通过
+  （每个 vendor 模块只有一套实例，且导入的文件确实存在）

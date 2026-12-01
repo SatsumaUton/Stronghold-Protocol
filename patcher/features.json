@@ -695,6 +695,25 @@
         "游客进大厅",
         "标题页按钮"
       ]
+    },
+    {
+      "id": "client-vendor-v2-paths",
+      "name": "前端 vendor 统一走 .v2 文件名（避免 hooks/preact 双实例）",
+      "status": "active",
+      "files": [
+        "public/js/screens/deckScroll.js",
+        "public/js/screens/diyDeck.js",
+        "public/js/screens/protocolDb.js",
+        "public/js/screens/themeScreen.js",
+        "public/js/ui/readyCards.js",
+        "public/js/ui/regulationBoot.js",
+        "public/js/ui/regulationLobby.js",
+        "public/js/ui/settingsBrowser.js",
+        "public/js/ui/shop/ShopCanvas.js"
+      ],
+      "tests": [
+        "test/ui/client-undefined-symbols.test.js"
+      ]
     }
   ]
 }
