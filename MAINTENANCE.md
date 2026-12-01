@@ -7411,3 +7411,49 @@ node patcher/check-repo-split.mjs                   # 公开仓库干净
 node tools/i18n.mjs check --all --strict            # 四语 3487/3487 = 100%
 node --test test/docs-consistency.test.js test/docs-paths.test.js   # 32/32
 ```
+
+### 9.54 0.4.1 正式上线（2026-12-01 23:52）
+
+维护者确认「断点续玩生效就可以操作」，当晚完成升级。
+
+#### 上线前的验证（维护者要求的条件）
+
+| 项 | 结果 |
+|---|---|
+| `test/persist`（19 个文件） | **119 通过 / 0 失败** |
+| 深潜 + 持久化联合 | **683 通过 / 0 失败** |
+| 连续重启核心 4 个文件 | **35 通过 / 0 失败** |
+| 实机启动（真 Redis） | `[persist] checkpoints on (every 10 s)`、`persist=True store=True` |
+
+#### 执行顺序（data 与代码必须一起切）
+
+`data/` 是所有节点共用的 junction，所以**无法滚动升级** —— 一改 data，30 台的旧代码立刻读新数据。做法：
+
+1. 备份 `shared/data`（126 文件 / 148 MB）→ `backups/pre-deploy-041-<ts>/data`
+2. 镜像 repo-sync(merge-041) 的代码到 node-1（`public/shared/server/plugins/packs/schemas`，
+   遇到 junction 就写穿 → CSS/i18n/assets 一次写入全节点生效）：**328 个文件**
+3. `sync-nodes.cjs --apply --skip-drift` 分发到 node-2…30：**8671 个文件**，复检 0 处差异
+   （`--skip-drift` 的理由：data 还没切，属于计划内）
+4. 切换 14 个 data 文件（2 新增 / 12 变更），**排除** `assets.json`、`create-room.json`、`*.bak`
+5. 重启全部 30 个节点，逐个等 `app === '0.4.1'`：**30/30 成功**
+
+#### 上线后的实测（node-1 的 pm2 日志）
+
+```
+23:52:19 [http] limits: rooms 1000 (3/network), matches 24/network, sockets 2000 (256/network)
+23:52:19 [persist] saved lobby read: 1 room(s), 2 session(s) in 0.0 s
+23:52:19 [persist] room RZYN restored by fallback
+23:52:19 [persist] restored 2 session(s) (0 expired), 1 room(s), 1 match(es)
+23:52:19 [persist] checkpoints on (every 10 s)
+```
+
+**断点续玩在 0.4.1 上真实生效**（重启读回了会话、房间与对局）。30 节点版本一致 `0.4.1 x30`，
+新皮肤 `char_1047_halo2_striker_4`、`game.css`、`data/assets.json`、`data/card-roster.json` 全部 HTTP 200。
+
+#### 排查记录（避免下次误判）
+
+- `node-1/…` 那份 `logs/node-1.out-1.log` 自 11-25 后就没写了；**当前进程写的是 pm2 的
+  `logs/node-1.out-0.log`**（后缀会随重启递增）。查日志要用 `pm2 describe node-1` 里的
+  `pm_out_log_path`，不要看旧后缀的文件。
+- `/mm/admin.html` 返回 **404 是设计如此**：`matchmaker/server.js` 的 `account.adminGate(req)`
+  没过就故意回 404 隐藏后台，不是坏链。
