@@ -320,6 +320,9 @@ export function bondList(gd, bonds, { full = false, off = null, tempLayers = {},
  * @param {boolean} [uncapped] the room's experimental disableLayerCap (m.public experimental)
  */
 export function bondsWithGains(bonds, gains, uncapped = false, gd = null) {
+  // 第 3 个参数有两种来源：上游 0.4.1 传 GameData（要查 noStack），
+  // 本服深潜传 layerCapOff 布尔（取消 999 层上限）。两者都要支持。
+  if (uncapped && typeof uncapped === 'object') { gd = uncapped; uncapped = false; }
   if (!gains || typeof gains !== 'object') return bonds;
   let out = null;
   for (const [id, n] of Object.entries(gains)) {
