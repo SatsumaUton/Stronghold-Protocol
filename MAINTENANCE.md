@@ -7697,3 +7697,18 @@ export { default } from './htm.module.js'; // htm 是 default 导出
 变红）。真要覆盖得显式 `node tools/vendor.mjs --force`。
 
 验收：`node tools/check-vendor-singleton.mjs --strict`。
+#### 附：搬上游代码块时注意 TDZ（`Cannot access 'alive' before initialization`）
+
+2026-12-02 实录：把 0.4.1 的画布商店门控块（`seatHasShop` / `webglShopOn` / 预加载 effect）
+插到了 `game.js` 的 `const shopWebglCapable` 之后，**但那块用到了 `alive`，而 `alive` 的
+`const` 声明在它下面 60 行**。ESLint 的 `no-undef` 查不出来（名字是存在的），浏览器直接：
+
+```
+ReferenceError: Cannot access 'alive' before initialization   at MatchScreen (game.js:420)
+```
+
+**规则：插入的位置必须在「它引用的每一个 `const/let`」之后**，不是「看起来相关的那一行之后」。
+搬完请把块里用到的标识符逐个确认声明行号小于插入行（`Select-String -Pattern 'const <名字>'`）。
+
+> `no-use-before-define` 规则能查这类问题，但对本项目实测有 155 条命中，绝大多数是
+> 回调里自引用的误报，**不适合当闸门**；靠人工确认 + 崩溃堆栈定位更快。

@@ -414,6 +414,19 @@ function MatchScreen() {
     return data.subscribe((name) => { if (name === 'local') read(); });
   }, []);
   const shopWebglCapable = shopCapability(shopWebglGroups, playerSettings.uiTheme).ok;
+  const cc = isClientCombat(pub);
+  const battleState = useStore((s) => s.match.battle, shallowEqual); // local battle runner (client-side combat)
+
+  const phase = pub?.phase;
+  // the ranking leaves a tall right column alone (可露希尔's TV countdown, the overtime warning under it: §37.201)
+  const leaderSpot = useLeaderRankSpot(isBossPhase(phase) && Array.isArray(pub?.leaderTop));
+  const mode = phaseMode(phase);
+  const combat = isCombatPhase(phase);
+  const solo = roomSolo || String(pub?.modeId || '').includes('single');
+  const players = sortedPlayers(pub);
+  const meP = players.find((p) => p.playerId === myId) || null;
+  // a spectator seat watches like an eliminated player (it has no m.private and no row in m.public)
+  const alive = spectator ? false : priv ? priv.alive !== false : meP?.alive !== false;
   // A seat that can own a shop at all: a spectator has no m.private and an eliminated seat has no shop to draw.
   // The preload is gated on this (a spectator / an eliminated seat must not install the theme's faces), not on the
   // current turn: the runtime is cached, so a ready shop survives combat instead of flipping back to the DOM bar.
@@ -464,19 +477,6 @@ function MatchScreen() {
       uninstallThemeFontFaces();
     };
   }, [shopWebglCapable, seatHasShop, playerSettings.uiTheme]);
-  const cc = isClientCombat(pub);
-  const battleState = useStore((s) => s.match.battle, shallowEqual); // local battle runner (client-side combat)
-
-  const phase = pub?.phase;
-  // the ranking leaves a tall right column alone (可露希尔's TV countdown, the overtime warning under it: §37.201)
-  const leaderSpot = useLeaderRankSpot(isBossPhase(phase) && Array.isArray(pub?.leaderTop));
-  const mode = phaseMode(phase);
-  const combat = isCombatPhase(phase);
-  const solo = roomSolo || String(pub?.modeId || '').includes('single');
-  const players = sortedPlayers(pub);
-  const meP = players.find((p) => p.playerId === myId) || null;
-  // a spectator seat watches like an eliminated player (it has no m.private and no row in m.public)
-  const alive = spectator ? false : priv ? priv.alive !== false : meP?.alive !== false;
   // 协议已失效 (ui/downedPlate.js): once, when the player's own `alive` — as read from real data, never a reload's empty
   // first view — turns false while a teammate is still in; 继续观战 closes it, 离开模拟 opens the exit dialog
   const [downed, setDowned] = useState(false);
