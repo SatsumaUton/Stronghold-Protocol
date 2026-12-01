@@ -321,10 +321,14 @@ export function StepHeader({ step, of, title, micro, pub, total, onExit, extra =
         ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
         ${pub?.test ? html`<${TestMark} />` : null}
       </div>
-    </div>
-    <div class="stephead__center">
-      <${MicroLabel} tone="mint">${micro}</${MicroLabel}>
-      <h1 class="stephead__title"><b class="num">${step}</b><span class="num stephead__of">/${of}</span>${title}</h1>
+      <div class=${`stephead__mode${extra ? ' has-extra' : ''}`}>
+        ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
+        ${pub?.test ? html`<${TestMark} />` : null}
+        ${extra}
+      </div>
+      <i class="stephead__sep" aria-hidden="true"></i>
+      <h1 class="stephead__title"><b class="num">${step}</b><span class="num stephead__of">/${of}</span><span class="stephead__name">${title}</span></h1>
+      <${MicroLabel} tone="mint" class="stephead__micro">${micro}</${MicroLabel}>
     </div>
     <div class="stephead__right">
       ${extra}
