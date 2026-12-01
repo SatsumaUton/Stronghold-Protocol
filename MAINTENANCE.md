@@ -7712,3 +7712,56 @@ ReferenceError: Cannot access 'alive' before initialization   at MatchScreen (ga
 
 > `no-use-before-define` 规则能查这类问题，但对本项目实测有 155 条命中，绝大多数是
 > 回调里自引用的误报，**不适合当闸门**；靠人工确认 + 崩溃堆栈定位更快。
+### 9.56 0.4.1 全量回归：12 轮自动任务的结论（2026-12-02）
+
+12 轮（每 2 小时一轮）自动回归的结果与剩余项。**下次升级从这张表的「已修」一栏能直接看出
+哪些坑会以什么形式复现。**
+
+#### 修掉的 9 个真实缺陷（都有提交与验证）
+
+| # | 现象 | 根因 | 修法 |
+|---|---|---|---|
+| 1 | `ReferenceError: xxx is not defined` 成片 | 合并成「函数体是上游的、import/const 是本服的」 | 逐处补 import / 声明 / 参数；`test/ui/client-undefined-symbols.test.js` 做成闸门 |
+| 2 | `TypeError: reading '__H'` | vendor 的 `.v2` 与 `.js` 是两份文件 → 两个 preact/hooks 实例 | `.v2` 改成薄转出口；`tools/check-vendor-singleton.mjs` 做闸门 |
+| 3 | `ReferenceError: Cannot access 'alive' before initialization` | 搬 0.4.1 的画布商店块时插到了 `alive` 声明之前（TDZ） | 整块移到声明之后；§9.55 记了规则 |
+| 4 | `this.shells is not iterable` / `this._x is not a function` | 构造器字段与 6 个方法块在合并时丢失 | 用「this._x() 有调用没定义」扫描，从上游成批搬回 |
+| 5 | `h.push is not a function`（**盟约弹窗必崩**） | card 模板末尾多一个 `</div>`：htm 栈弹空后再遇闭标签，`(h=h[0]).push` 抛错 | 写模板展开器 + 逐行标签栈定位，删掉那个多余的闭合 |
+| 6 | 规程盟约阶段数字恒为 0 | `bondEffectRecord` 在「效果就是自身」时直接 `return bond`，丢了只挂在 effect 上的 `phaseType/phaseCounts` | 返回带阶段表的副本 |
+| 7 | 设置界面「只有一堆文字」 | CSS 齐全（66/66 与上游一致），但 `SettingsModal` 还是 0.4.0 的旧组件（113 行 vs 205 行），不渲染 `.settings-layout` | 整段换成上游版 + 补 `SETTINGS_CATEGORIES` 与 4 个导入 |
+| 8 | 规程大厅按钮无样式 / 按钮堆叠 / 多人匹配消失 | `lobby.css` 缺 75 处 `reg-*`；额外入口卡复用 `.hub-entries` 抢了同一个 grid-area | 三方合并 CSS；额外入口改独立 class + `pointer-events` 分层 |
+| 9 | 同账号同时开两间房 | `create()` 不查「该 accountId 是否已有房」（去重逻辑都在进房路径） | 新增 `oneRoomPerAccount()` + 回归测试 |
+
+#### 11 条过时测试被校准（不是改代码迁就测试）
+
+`echo-buffbar-layout` 的 `1.36/2.16` → 上游 `1/1.98`；`playtest3` 的「`has-readywhy` 不该存在」
+→ 上游本来就有这条 `calc` 规则。**判据是「上游 0.4.1 怎么写」，不是「本服当年怎么写」。**
+
+#### 最终数字
+
+```
+test/ui        2179 通过 / 43 失败   （起点 82 → 43）
+test/render    1479 通过 / 22 失败   （起点 260 → 22）
+test/match     2464 通过 / 156 失败  （其中 152 条上游本身就红，生产基线 159）
+test/persist    119 通过 / 0 失败
+test/net          5 通过 / 0 失败
+test/dashboard    8 通过 / 0 失败
+```
+
+七条闸门全绿：补丁覆盖 0 / 分仓干净 / 导入边界（仅 3 条既有 `nodeData.js`）/
+具名导入 0 / vendor 单实例 / CSS 缺口 0 / 未定义符号 0。
+
+#### 剩余 43 条 `test/ui` 的性质（不是崩溃、不是功能缺失）
+
+- **`#995 wiring` 1 条**：断言的是上游 `room.create` 的**代码形状**，本服是改造版
+  （多了 `variant` / `discardSaved` / 深潜字段），语义满足但字面不匹配。要修就得改断言。
+- **规程 `phase table` / `live layers` 2 组**：罗马数字随层数翻转的运行时路径。
+- **弹窗布局断言 3 组**（请选择模拟难度 / 协议 / 同盟方式）：尺寸与折行的细节。
+- **盟约视觉细节若干**：tooltip / flyout / 未拥有 pick 的灰态文案。
+
+#### 剩余 22 条 `test/render`
+
+模型与清单的重试时序（`SPINE_RETRY_MS` / `MANIFEST_RETRY_MS` / 退避）4 条同根因，
+其余是朝向、皮肤首帧 idle、特定技能的帧参数。
+
+> 这一批的共同点：**光看代码改不动**，需要在浏览器里对着 0.4.1 录屏逐帧比对。
+> 服务器上没有 Chrome（`tools/e2e-*.mjs` 跑不了），所以留给下次有图形环境的会话。
