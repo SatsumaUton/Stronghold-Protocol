@@ -1066,7 +1066,20 @@ const roomDir = new Map(); // node -> { codes: string[], at: number }
         }
         scheduleWriteRoomDir();
       } catch { /* ignore */ }
-      return json(res, 200, { ok: true });
+      // ★ 2026-12-02 跨节点单账号单房：把「其他节点上各账号占用的房号」回给上报方。
+      //   节点存成 remoteOwners，create() 同步查表 —— 不用在建房请求里再往返一次。
+      let elsewhere = {};
+      try {
+        const self = Number(d.node) | 0;
+        for (const [node, entry] of roomDirModule.entries()) {
+          if (node === self || !entry || !entry.owners) continue;
+          if (Date.now() - (entry.at || 0) > 60_000) continue;   // 对面 60 秒没上报 = 视为离线
+          for (const [code, acc] of Object.entries(entry.owners)) {
+            if (acc && !elsewhere[acc]) elsewhere[acc] = code;
+          }
+        }
+      } catch { /* ignore */ }
+      return json(res, 200, { ok: true, elsewhere });
     });
     return;
   }

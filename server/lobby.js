@@ -1076,6 +1076,8 @@ export class Lobby {
     if (testHostOpt != null) this.setTestHost(testHostOpt);
     /** @type {Map<string, Room>} */
     this.rooms = new Map();
+    /** 其他节点上「账号 → 房号」（跨节点单账号单房；由房间上报顺带刷新） */
+    this.remoteOwners = new Map();
     // 房间目录：每 10 秒把本节点房间码报给匹配服务（跨节点邀请链接找房、控制台房间列表）。
     // 升级 0.3.3 时这段丢了，导致 matchmaker 的 content/rooms.json 一直是空的，
     // 节点控制台和后台都看不到任何房间。匹配服务侧 POST /api/rooms/report 仍在。
@@ -1094,7 +1096,17 @@ export class Lobby {
                 node: nodeNo,
                 codes: [...this.rooms.values()].filter((r) => r.variant !== 'deepecho').map((r) => r.code),
                 echoCodes: [...this.rooms.values()].filter((r) => r.variant === 'deepecho').map((r) => r.code),
+                // ★ 2026-12-02：房号 → 房主的 accountId。匹配器据此做**跨节点**的「同账号单房」
+                //   （A 在 node-3 有房、换到 node-7 再建一间时，本节点的 oneRoomPerAccount 看不见）。
+                owners: Object.fromEntries([...this.rooms.values()]
+                  .map((r) => [r.code, (r.seats || []).map((x) => x && x.accountId).find(Boolean) || null])
+                  .filter(([, acc]) => acc)),
               }),
+            }).then((r) => r.json()).then((d) => {
+              // 匹配器在响应里回「其他节点上各账号占用的房号」（见 matchmaker/server.js）
+              if (d && d.elsewhere && typeof d.elsewhere === 'object') {
+                this.remoteOwners = new Map(Object.entries(d.elsewhere));
+              }
             }).catch(() => {});
           } catch { /* ignore */ }
         }, 10_000);
@@ -1914,6 +1926,13 @@ case 'room.list': return this.roomList(msg);
     if (prior) {
       if (prior.match) return fail(ERR.BAD_MSG, msg('你已有一间正在进行对局的房间，请先结束或离开它'));
       try { this.disposeRoom(prior, 'replaced'); } catch { /* ignore */ }
+    }
+    // 跨节点（2026-12-02）：本节点没有，但该账号在**别的节点**上可能还有一间。
+    // remoteOwners 由每 10 秒的上报顺带刷新（匹配器在响应里回「其他节点上各账号占用的房号」），
+    // 所以这里是同步查表、零延迟，不会拖慢建房。
+    const elsewhere = this.remoteOwners && this.remoteOwners.get(session.accountId);
+    if (elsewhere) {
+      return fail(ERR.BAD_MSG, msg('你已在另一个房间上有一间房（{code}），请先离开或结束它', { code: elsewhere }));
     }
     // 「深渊回响」（DESIGN-ABYSS.md）：**对所有玩家开放**（维护者 2026-11-07 取消测试名单 / 管理员限制）。
     // 以前这里有一道 `session.adminId / echoTester` 的门禁，连同管理后台的「深渊回响测试权限」一起删掉了。
