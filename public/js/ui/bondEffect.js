@@ -11,7 +11,12 @@ export function bondEffectRecord(bond, effect, layers = 0) {
   if (!bond || !effect || effect.effectType !== 'BOND') return bond;
   // The bond's own effect is already the display record. Overlaying effect.params would replace bb
   // on every season, including when params is an empty object.
-  if (effect.effectId === bond.effectId) return bond;
+  // ⚠ 但阶段表（phaseType / phaseCounts）**只挂在 effect 上**：直接返回 bond 会让
+  // bondDisplay → bondStage 拿不到 phaseCounts，规程的「阶段 Ⅰ/Ⅱ/Ⅲ」数字就永远是 0
+  // （2026-12-02 修：test/ui 的规程 strip/popup 那 70 多条断言全红就是这个）。
+  if (effect.effectId === bond.effectId) {
+    return { ...bond, phaseType: effect.phaseType ?? null, phaseCounts: effect.phaseCounts ?? null };
+  }
   const record = {
     ...bond,
     effectId: effect.effectId,
