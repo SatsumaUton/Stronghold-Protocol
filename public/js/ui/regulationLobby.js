@@ -4,7 +4,7 @@
 // (RegulationProtocol, RegulationEntries) and css/screens/lobby.css the look (.rp-*, .reg-*). 设置「经典界面」 (classicUi)
 // keeps the remake's earlier screens instead. Every [ASSUMED] below is eyeballed from that recording.
 import { html } from './components.js';
-import { useState } from '../../vendor/hooks.module.js';
+import { useState } from '../../vendor/hooks.module.v2.js';
 import { data, localAsset } from '../data.js';
 import { ProtocolScene } from './protocolScene.js';
 

@@ -26,7 +26,7 @@
 // 练度 is written at once, as every card of the 物资调配处 writes the loadout; prototypes stay locked.
 // Styles: css/screens/loadout.css (diy-ov*, diy-dk*, diy-dc*, lo-op--diypick, lo-op--diyadd, lo-ddfoot, lo-diyadj).
 
-import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, TierChip, confirmDialog } from '../ui/components.js';
 import { OperatorImage, Img, PromotionIcon } from '../ui/gameComponents.js';
 import { subProfIconUrl, bondIconUrl } from '../ui/assetUrls.js';

@@ -16,7 +16,7 @@ import { html } from './components.js';
 import { PlayerAvatar } from './gameComponents.js';
 import { uiUrl, factionIconUrl } from './assetUrls.js';
 import { cardOperators, cardContext, seatOperator } from './seatArt.js';
-import { useEffect, useRef } from '../../vendor/hooks.module.js';
+import { useEffect, useRef } from '../../vendor/hooks.module.v2.js';
 import { data } from '../data.js';
 import { t } from '../../../shared/i18n.js';
 

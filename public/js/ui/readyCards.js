@@ -7,7 +7,7 @@ import { html } from './components.js';
 import { PlayerAvatar } from './gameComponents.js';
 import { chessPortraitUrl } from './assetUrls.js';
 import { cardOperators, cardContext, seatOperator } from './seatArt.js';
-import { useEffect, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useState } from '../../vendor/hooks.module.v2.js';
 import { data } from '../data.js';
 import { t } from '../../../shared/i18n.js';
 

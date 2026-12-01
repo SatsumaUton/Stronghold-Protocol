@@ -15,7 +15,7 @@
 // ←/→, Home/End); the article scrolls (and takes the keyboard). The open page and tab are remembered (sp.pref).
 // Styles: css/screens/protocol-db.css (hub-db*, pdb-*).
 
-import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, Modal, Button, roman } from '../ui/components.js';
 import { Img, GIcon, Sprite } from '../ui/gameComponents.js';
 import { bondIconUrl, bandIconUrl, enemyIconUrl, factionIconUrl, chessAvatarUrl } from '../ui/assetUrls.js';

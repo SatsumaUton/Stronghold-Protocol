@@ -13,7 +13,7 @@
 // The host's callbacks are registered once at mount, so the click handlers read the live state through
 // refs (a plain `armed` state captured by the mount effect would never see the second tap).
 
-import { useEffect, useRef, useState } from '../../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../../vendor/hooks.module.v2.js';
 import { html } from '../components.js';
 import { t } from '../../../../shared/i18n.js';
 import { PHASE } from '../../../../shared/constants.js';

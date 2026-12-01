@@ -19,7 +19,7 @@
 //     plays the line at the 干员语音 volume (uiTheme.js playThemeVoiceLine), another tap stops it.
 // The back plate (and Esc) goes back from a sub-view, then closes. Styles: css/screens/theme.css.
 
-import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, useModalFocus } from '../ui/components.js';
 import { Img, PlayerAvatar } from '../ui/gameComponents.js';
 import { data, useData, localAsset } from '../data.js';
