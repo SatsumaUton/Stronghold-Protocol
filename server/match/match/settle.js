@@ -91,7 +91,7 @@ export class MatchSettle {
       // IN_BATTLE layer gains (normal battles only), at most the room left under BOND_LAYER_CAP (999, as the battle's
       // live copy: Battle.addLayers); a bond at the cap gains nothing and dispatches nothing
       for (const [bondId, n] of Object.entries(r.layerGains || {})) {
-        if (!this.gd.bond(bondId) || !(n > 0)) continue;
+        if (!this.gd.bond(bondId) || (this.gd.regulationLayers && this.gd.bond(bondId).noStack) || !(n > 0)) continue;
         const before = ps.layers[bondId] || 0;
         const add = layerGainRoom(before, Math.floor(n), this.layerCapOff);
         if (!(add > 0)) continue;
@@ -103,7 +103,7 @@ export class MatchSettle {
       if (r.tempLayerGains && typeof r.tempLayerGains === 'object') {
         const bag = {};
         for (const [bondId, n] of Object.entries(r.tempLayerGains)) {
-          if (!this.gd.bond(bondId) || !(typeof n === 'number' && n > 0)) continue;
+          if (!this.gd.bond(bondId) || (this.gd.regulationLayers && this.gd.bond(bondId).noStack) || !(typeof n === 'number' && n > 0)) continue;
           const add = Math.min(1e4, Math.floor(n));
           if (add > 0) bag[bondId] = add;
         }

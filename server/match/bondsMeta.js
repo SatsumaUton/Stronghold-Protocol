@@ -319,12 +319,13 @@ export function bondList(gd, bonds, { full = false, off = null, tempLayers = {},
  * @param {Record<string, number>|null|undefined} gains
  * @param {boolean} [uncapped] the room's experimental disableLayerCap (m.public experimental)
  */
-export function bondsWithGains(bonds, gains, uncapped = false) {
+export function bondsWithGains(bonds, gains, uncapped = false, gd = null) {
   if (!gains || typeof gains !== 'object') return bonds;
   let out = null;
   for (const [id, n] of Object.entries(gains)) {
     const b = bonds && bonds[id];
-    if (!b) continue;
+    // 规程：noStack 盟约不接受叠层（上游 0.4.1 补的守卫，本服合并时丢了）
+    if (!b || (gd?.regulationLayers && gd.bond(id)?.noStack)) continue;
     const add = layerGainRoom(b.layers, Math.floor(Number(n) || 0), uncapped);
     if (!(add > 0)) continue;
     if (!out) out = { ...bonds };
