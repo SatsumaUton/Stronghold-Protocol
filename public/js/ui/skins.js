@@ -24,6 +24,8 @@
 import { createStore, loadPref, savePref } from '../store.js';
 import { data } from '../data.js';
 import { SKIN_LIMITS } from '../../../shared/protocol.js';
+// 本站优先、资源站兜底：与 ui/assetUrls.js 共用同一实现，避免两份规则漂移。
+import { sameOriginAsset } from './assetUrls.js';
 
 /** The localStorage preference (`sp.pref.<key>`) of this browser's skin choices: `{ [charId]: skinId }`. */
 export const SKINS_PREF = 'skins';
@@ -157,13 +159,7 @@ export const skinFor = (charId) => (str(charId) ? (skinsStore.get()[SKINS_KEY] |
  * 皮肤格子直接用了原始地址，于是 404、格子空白（维护者 2026-11-16 的 404 截图）。
  * 与 gameComponents.js 的 localAssetSrc 保持一致：每次调用现算 origin（模块求值时它还没就绪）。
  */
-function sameOriginAsset(u) {
-  const src = typeof u === 'string' ? u : '';
-  if (!src) return null;
-  // 任意域名的 /assets/ 一律收成同源（不依赖 config.assetOrigin 是否已加载）
-  const ANY = /^https?:\/\/[^/]+\/assets\//i;
-  return ANY.test(src) ? '/assets/' + src.replace(ANY, '') : src;
-}
+// sameOriginAsset 已移到 ui/assetUrls.js（共用实现，见上方 import）
 export function availableSkins(charId) {
   const id = str(charId);
   if (!id) return [];

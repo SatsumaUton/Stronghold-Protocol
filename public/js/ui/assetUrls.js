@@ -11,6 +11,32 @@ import { localAsset } from '../data.js';
 const str = (v) => (typeof v === 'string' && v ? v : null);
 const obj = (v) => (v && typeof v === 'object' ? v : null);
 
+/** Any host's `/assets/…` → same-origin `/assets/…` (see sameOriginAsset below). */
+const ANY_ASSET_ORIGIN = /^https?:\/\/[^/]+\/assets\//i;
+
+/**
+ * 本站优先、资源站兜底（2026-12-02，维护者要求）。
+ *
+ * `data/assets.json` 由 `tools/build-data.mjs` 生成时把地址写成资源站外链
+ * （`https://assets.<host>/assets/~<hash>/…`）。这样能兜底（本站没有时资源站有），
+ * 但会带来三个问题：CSS mask 受 CORS 约束（资源站不发
+ * `Access-Control-Allow-Origin` 时 `ui/battleReady/bg_ring` 这类会被整体丢弃）、
+ * 跨域多一次 DNS/TLS、本站明明有完整素材（`shared/assets`）却绕出去。
+ *
+ * 规则：**URL 里带 `/assets/` 的一律收成同源 `/assets/…`**。本站 `/assets` 的
+ * 代理在本地文件缺失时才回源资源站，所以「本站优先」由服务端兜底，不需要客户端
+ * 再拼外链。`data:` / `blob:`、已是相对路径、以及不含 `/assets/` 的地址原样返回。
+ *
+ * 与 `ui/skins.js` 的同名实现一致（那处先有，此处共用同一规则，改动请同步）。
+ * @param {any} u @returns {string|null}
+ */
+export function sameOriginAsset(u) {
+  const src = typeof u === 'string' ? u : '';
+  if (!src) return null;
+  if (/^(data|blob):/i.test(src)) return src;
+  return ANY_ASSET_ORIGIN.test(src) ? '/assets/' + src.replace(ANY_ASSET_ORIGIN, '') : src;
+}
+
 /** Skin pictures belong to the effective operator, never the original chess of a stand-in / DIY slot. */
 function skinPicture(m, chess, skinId, field) {
   if (!skinId) return null;
@@ -20,9 +46,12 @@ function skinPicture(m, chess, skinId, field) {
   return str(elite && skin?.[`${field}E2`]) || str(skin?.[field]) || (field === 'portrait' ? str(skin?.illust) : null);
 }
 
-/** @param {any} m manifest @param {string} key 'group/key' */
+/**
+ * @param {any} m manifest @param {string} key 'group/key'
+ * @returns {string|null} 同源化后的地址（本站优先、资源站兜底）
+ */
 export function uiUrl(m, key) {
-  return str(obj(obj(m)?.ui)?.[key]);
+  return sameOriginAsset(str(obj(obj(m)?.ui)?.[key]));
 }
 
 /**

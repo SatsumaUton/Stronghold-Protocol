@@ -8086,6 +8086,8 @@ git stash pop                            # 确认无误后恢复
 | 开局动画的装饰元素在 DOM 里查不到 | `Art` 取不到 key → 输出隐藏 span；或查晚了 | §9.59-4 |
 | 打开某个开关完全没反应、也不报错 | 组件存在但没人 import（接线丢失） | §9.59-5 |
 | 「官方包里没有这个文件」 | 路径不同，功能在别的目录 | §9.59-6 |
+| CSS mask 元素（开局动画装饰）整体消失 | 素材 URL 是跨域外链且资源站不发 CORS | §9.60 |
+| 某个素材请求走了 `assets.luobomiao.love` | 取值没过 `sameOriginAsset()` | §9.60 |
 
 
 #### 附：`/healthz.build` 是**启动时**的快照，不是实时值（2026-12-02 实测）
@@ -8454,6 +8456,104 @@ git grep -n '<导出函数名>' -- public/js        # 应至少有一个调用�
 | 骷髅光标接线 | 有 | **丢失** | **已补回**（素材仍缺） |
 | 渲染层 `board3d/` | — | 曾偏离 | **已对齐上游** |
 | 渲染层其余 22 个文件 | — | 含本地功能 | **保留**（回退会红 59 条测试） |
+
+---
+
+#### 9.60 素材地址必须走「本站优先、资源站兜底」（2026-12-02，已统一）
+
+**一句话**：`data/assets.json` 里的地址是**资源站外链**（生成时就写成
+`https://assets.<host>/assets/~<hash>/…`）。客户端**不要直接用它**，一律先经
+`sameOriginAsset()` 收成同源 `/assets/…`，由服务端在本地缺文件时回源资源站。
+
+---
+
+##### 为什么必须同源化（三个具体后果）
+
+| 后果 | 说明 |
+|---|---|
+| **CSS mask 会被 CORS 拦掉** | 开局动画（`ui/protocolBoot.js` 的 `Art` 组件）把 URL 放进 `--src:url(...)` 当 **mask** 用。跨域时浏览器要求资源带 `Access-Control-Allow-Origin`；资源站目前发 `*` 所以能过，**哪天不发就整体失效**（元素直接消失，不报错） |
+| **多一次 DNS/TLS** | 本站明明有完整素材（`shared/assets`），却每次绕到资源站 |
+| **兜底逻辑错位** | “本站优先”本来该由服务端 `/assets` 的代理做（本地没有才回源），客户端绕出去等于跳过了这一层 |
+
+---
+
+##### 正确做法
+
+```js
+// public/js/ui/assetUrls.js
+const ANY_ASSET_ORIGIN = /^https?:\/\/[^/]+\/assets\//i;
+
+export function sameOriginAsset(u) {
+  const src = typeof u === 'string' ? u : '';
+  if (!src) return null;
+  if (/^(data|blob):/i.test(src)) return src;
+  return ANY_ASSET_ORIGIN.test(src) ? '/assets/' + src.replace(ANY_ASSET_ORIGIN, '') : src;
+}
+
+// 所有 ui 段取值的唯一入口
+export function uiUrl(m, key) {
+  return sameOriginAsset(str(obj(obj(m)?.ui)?.[key]));
+}
+```
+
+`ui/skins.js` 早期有一份**私有同名实现**，2026-12-02 已改成 import 上面这份
+（避免两处规则漂移）。**改这个正则要两处同步——现在只有一处。**
+
+---
+
+##### `~<hash>` 缓存前缀是安全的，别试图剥掉
+
+改写后的路径**保留 `~ccdef13c6492e5ab` 这类前缀**：
+
+```
+/assets/~ccdef13c6492e5ab/ui/battleReady/bg_ring.png   → 200（实测）
+```
+
+磁盘上**没有** `~` 目录（`shared/assets` 下 0 个），说明服务端 `/assets` 的处理器
+**会自己剥掉 `~hash` 再查本地文件**，本地缺了才回源资源站。所以：
+
+- ✅ 保留前缀 → 服务端仍能命中本地文件，也保留了“哪个版本抽出来的”信息
+- ❌ 剥掉前缀 → 对某些素材（本地按 hash 分版本存放的）可能查不到
+- ❌ **不要**在客户端拼 `https://assets.<host>/...` 去“兜底”——兜底是服务端的事
+
+---
+
+##### 判据：怎么知道某处没走同源化
+
+```bash
+# 1) 全仓搜“硬编码资源站域名”
+git grep -n 'assets\.luobomiao\.love' -- public/js
+#    只应出现在 config/assetOrigin 相关处，不应出现在 URL 拼接里
+
+# 2) 搜“直接用 ui 段取值而没过 uiUrl”
+git grep -n "get('assets').ui\|?.ui?\[" -- public/js
+
+# 3) 线上实测：某个装饰元素的 src/style 里应看到同源路径
+#    在对应界面跑：
+console.log(document.querySelector('.pboot__ring')?.getAttribute('style'));
+#    期望：--src:url("/assets/...")     不是 https://assets...
+```
+
+---
+
+##### 与「跨域外链」相关的两个易混点
+
+1. **`local-assets.json` 里存的是同源相对路径**（`/assets/local/...`），因为它由
+   `tools/local-extract` 的产物生成，天然同源。**只有 `assets.json` 的外链需要改写。**
+2. **`image` 元素不受 CORS 约束**（`<img src>` 一直能跨域）；受约束的是
+   **`<canvas>` 读像素** 和 **CSS `mask-image`/`-webkit-mask`**。
+   所以“有的地方看起来正常、有的地方消失”就是因为它用了 mask 而不是 img。
+
+---
+
+##### 本次改动范围（可对照）
+
+| 文件 | 改动 |
+|---|---|
+| `public/js/ui/assetUrls.js` | 新增 `export function sameOriginAsset(u)`；`uiUrl()` 改为经它返回 |
+| `public/js/ui/skins.js` | 删掉私有同名实现，改为 `import { sameOriginAsset } from './assetUrls.js'` |
+
+验证：`test/ui` 2228/18（与改前一致）、`seat-art` 19/0、`named-imports` 0、`未定义符号` 1/0。
 
 ---
 
