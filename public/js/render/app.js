@@ -300,7 +300,7 @@ export async function createFieldView(host, options = {}) {
         + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
       btn.addEventListener('click', async () => {
         try {
-          const extra = '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
+          const extra = '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
           await navigator.clipboard.writeText(text + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
         } catch {
@@ -320,7 +320,7 @@ export async function createFieldView(host, options = {}) {
   //   而页面一进来就是可见状态（visibilitychange 不触发）、清单若早已加载完
   //   （onChange 也不触发）→ 3D 永远不启动，棋盘一直是 2D 金属风。
   //   清单确认「有图集」之后，主动踢一次 3D。
-  artListed.then((ok) => { if (ok) retryBoard(); }).catch(() => {});
+  artListed.then((ok) => { globalThis.__sp3dListed = ok; if (ok) retryBoard(); }).catch((e) => { globalThis.__sp3dListed = 'err'; });
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
   // the manifest, and the optional local-art manifest in parallel: unit views pick an enemy's local-client model by it
@@ -709,18 +709,25 @@ export async function createFieldView(host, options = {}) {
   const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => (THREE && pack ? enable3d(THREE, pack) : false), () => false);
   let boardRetry = null;
   function retryBoard() {
-    if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) return;
-    boardRetry = Promise.all([loadThree(), loadBoardPack(assets)])
-      // ★ 2026-12-02：记录每一步的结果，供 ?boarddiag=1 的诊断卡读出
-      //   （want3d=true 却看不到贴图时，就靠这三个字段判断断在哪一步）。
+    // ★ 2026-12-02：守卫与每一步都记录到 __sp3d，?boarddiag=1 时可读出断点。
+    if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) {
+      globalThis.__sp3d = { skipped: { want3d: !!want3d, destroyed: !!destroyed, board3d: !!board3d, off: !!recover.off, timer: !!recover.timer, busy: !!boardRetry } };
+      return;
+    }
+    globalThis.__sp3d = { kicked: 1, three: 'pending', pack: 'pending' };
+    const threeP = loadThree().then((t) => { globalThis.__sp3d.three = !!t; return t; },
+      (e) => { globalThis.__sp3d.three = 'err:' + String(e && e.message || e).slice(0, 50); return null; });
+    const packP = loadBoardPack(assets).then((p) => { globalThis.__sp3d.pack = !!p; return p; },
+      (e) => { globalThis.__sp3d.pack = 'err:' + String(e && e.message || e).slice(0, 50); return null; });
+    boardRetry = Promise.all([threeP, packP])
       .then(([THREE, pack]) => {
-        globalThis.__sp3d = { three: !!THREE, pack: !!pack };
+        globalThis.__sp3d.enable3d = 'calling';
         return enable3d(THREE, pack);
       }, (e) => {
-        globalThis.__sp3d = { three: false, pack: false, err: String(e && e.message || e).slice(0, 90) };
+        globalThis.__sp3d.promiseErr = String(e && e.message || e).slice(0, 80);
         return false;
       })
-      .then((r) => { globalThis.__sp3d = { ...(globalThis.__sp3d || {}), enabled: !!r }; return r; })
+      .then((r) => { globalThis.__sp3d.enabled = !!r; return r; })
       .finally(() => { boardRetry = null; });
   }
   // the official soft shadow sprite replaces the procedural one once loaded (may already be cached); asked again whenever
