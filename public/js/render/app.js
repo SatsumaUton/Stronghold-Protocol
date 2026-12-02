@@ -255,6 +255,39 @@ export async function createFieldView(host, options = {}) {
   if (!want3d) {
     try { console.info('[SP] 2D 棋盘回退原因', { boardPref, lowPower, glStrict, glLax, want3d }); } catch { /* ignore */ }
   }
+  // ★ 2026-12-02：?boarddiag=1 → 屏幕上显示诊断卡（截图即可，不需 console）。
+  if (new URLSearchParams(globalThis.location?.search || '').has('boarddiag')) {
+    (async () => {
+      const rows = [
+        ['boardPref', String(boardPref)],
+        ['lowPower', String(lowPower)],
+        ['glStrict', String(glStrict)],
+        ['glLax', String(glLax)],
+        ['want3d', String(want3d)],
+      ];
+      try {
+        const r = await fetch('/data/local-assets.json', { cache: 'no-cache' });
+        rows.push(['manifest', r.status + ' ' + (r.headers.get('content-length') || '?') + 'B']);
+        if (r.ok) {
+          const j = await r.json();
+          const g = j?.groups?.['map/autochess'];
+          rows.push(['map/autochess', g ? Object.keys(g).length + ' 条' : '缺失']);
+          rows.push(['atlas', g?.TX_autochessi_D?.path || '缺失']);
+        }
+      } catch (e) { rows.push(['manifest', 'fetch 失败']); }
+      try {
+        const r2 = await fetch('/assets/local/map/autochess/TX_autochessi_D.webp', { cache: 'no-cache' });
+        rows.push(['atlas 文件', String(r2.status)]);
+      } catch { rows.push(['atlas 文件', 'fetch 失败']); }
+      const box = document.createElement('div');
+      box.setAttribute('data-sp-boarddiag', '1');
+      box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483000;background:rgba(0,0,0,.88);'
+        + 'color:#8ef;font:12px/1.5 ui-monospace,monospace;padding:10px 12px;border:1px solid #4ed8af;'
+        + 'border-radius:6px;white-space:pre;pointer-events:none';
+      box.textContent = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
+      document.body.appendChild(box);
+    })();
+  }
   // three.js (~2 MB) is fetched only when the local-art manifest lists the board atlas (in parallel with the art)
   const artListed = want3d ? boardArtListed(assets).catch(() => false) : Promise.resolve(false);
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
