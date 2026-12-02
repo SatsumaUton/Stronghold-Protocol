@@ -2785,6 +2785,8 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
   justify-content: center;
   gap: .06rem;
   min-width: 1.5rem;
+  /* 与官方 .reg-slab 的 min-height 一致：行高不一致时也不会比旁边矮一截 */
+  min-height: 1.34rem;
   padding: .1rem .12rem;
   font: inherit;
   font-size: calc(.15 * var(--t));
@@ -2801,18 +2803,18 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
 
 /* 深渊回响：紫色（深渊专属色，与盟约的薄荷绿区分） */
 .reg-echo {
-  border: 1px solid rgba(var(--echo-purple-rgb), .7);
-  background: linear-gradient(180deg, rgba(var(--echo-purple-rgb), .22), rgba(var(--echo-purple-rgb), .1));
+  border: 1px solid rgba(166, 120, 240, .7);
+  background: linear-gradient(180deg, rgba(166, 120, 240, .22), rgba(166, 120, 240, .1));
   color: #efe6ff;
 }
 .reg-echo:hover, .reg-echo:focus-visible {
-  border-color: var(--echo-purple);
-  background: linear-gradient(180deg, rgba(var(--echo-purple-rgb), .34), rgba(var(--echo-purple-rgb), .18));
+  border-color: #a678f0;
+  background: linear-gradient(180deg, rgba(166, 120, 240, .34), rgba(166, 120, 240, .18));
   color: #fff;
 }
-.reg-echo__ring { fill: none; stroke: var(--echo-purple); stroke-width: 2; }
-.reg-echo__line { fill: none; stroke: rgba(var(--echo-purple-rgb), .72); stroke-width: 1.4; }
-.reg-echo__ink { fill: var(--echo-purple); }
+.reg-echo__ring { fill: none; stroke: #a678f0; stroke-width: 2; }
+.reg-echo__line { fill: none; stroke: rgba(166, 120, 240, .72); stroke-width: 1.4; }
+.reg-echo__ink { fill: #a678f0; }
 
 /* 多人匹配：薄荷绿描边的放大镜 */
 .reg-match {
