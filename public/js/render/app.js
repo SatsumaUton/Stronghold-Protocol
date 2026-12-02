@@ -290,6 +290,9 @@ export async function createFieldView(host, options = {}) {
         .map((im) => im.src.replace(location.origin, ''))
         .slice(0, 12);
       rows.push(['破图', broken.length ? broken.length + ' 张' : '无']);
+      const cv3 = globalThis.__sp3dCv;
+      rows.push(['3D 画布在 DOM', cv3 ? String(document.contains(cv3)) : '(未创建)']);
+      if (cv3) { const r3 = cv3.getBoundingClientRect(); rows.push(['3D 画布尺寸', cv3.width + 'x' + cv3.height + ' css=' + Math.round(r3.width) + 'x' + Math.round(r3.height)]); }
       rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
       rows.push(['3D 关闭来自', String(globalThis.__sp3dDisableAt || '-')]);
       rows.push(['3D 失败原因', String(globalThis.__sp3dErr || '-')]);
@@ -666,6 +669,7 @@ export async function createFieldView(host, options = {}) {
       Object.assign(c3.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', display: 'block', pointerEvents: 'none', zIndex: '0' });
       host.insertBefore(c3, canvas);
       board3dCanvas = c3;
+    globalThis.__sp3dCv = c3;
       const b = new BoardScene(THREE, pack, {
         canvas: c3, antialias: !lean && settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: !lean && settings.quality !== 'low',
       });
@@ -673,6 +677,10 @@ export async function createFieldView(host, options = {}) {
       b.resize(sz.width, sz.height, boardDpr());
       board3d = b;
       tiles.setExternal(true);
+    // ★ 2026-12-02：3D 建好后把 2D 棋盘画布藏起来。
+    //   enable3d 只靠 tiles.setExternal(true) 停止 2D 绘制；若那一步未生效，
+    //   2D 棋盘会继续画并完全盖住 3D（维护者：3D enabled=true 却仍看到金属风 2D）。
+    try { globalThis.__sp2dOpacity = canvas.style.opacity; canvas.style.opacity = '0'; } catch { /* ignore */ }
       backdrop.visible = false;
       b.setArea(boardArea(viewKind(camKind, camOpts)));
       if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); }
@@ -698,6 +706,7 @@ export async function createFieldView(host, options = {}) {
     board3d = null;
     try { b?.destroy(); } catch { /* ignore */ }
     try { board3dCanvas?.remove(); } catch { /* ignore */ }
+    try { if (typeof globalThis.__sp2dOpacity === 'string') canvas.style.opacity = globalThis.__sp2dOpacity; } catch { /* ignore */ }
     board3dCanvas = null;
     if (!destroyed) {
       tiles.setExternal(false); backdrop.visible = true; tiles.project(cam, true);
