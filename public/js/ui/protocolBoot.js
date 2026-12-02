@@ -54,6 +54,22 @@ export function preloadBootArt() {
   if (!assets) return; // the art list is not in yet: a later call starts it
   bootArt = false;
   const urls = ART.map((k) => uiUrl(assets, k));
+  // ★ 2026-12-03（玩家：规程开局动画后面的加载画面不出现）：这里以前是
+  //   `img.onerror = () => { left = -1; }` —— 任一张图失败，left 就永远到不了 0，
+  //   bootArt 恒 false，bootArtReady() 恒 false，screens/game.js 的 `setBoot(...)` 不执行，
+  //   加载画面**永不出现**（画面只剩条纹）。缺一张图不该让整个开场卡死。
+  //
+  //   现在失败按「这张图没有」处理：照样计数归零、照样放行，只是那张不显示。
+  //   全部加载失败时 bootArt 仍为 true，ProtocolBoot 的 <Art> 会把空 src 渲染成
+  //   一个隐藏占位（见下面 Art 组件的 else 分支），画面退回渐变背景而不是崩掉。
+  //
+  //   判定过程同时记在 globalThis.__spBootArt，便于从控制台确认是哪一张失败
+  //   （而不是靠猜）。
+  globalThis.__spBootArt = {
+    urls: urls.map((u) => (u ? u.slice(u.lastIndexOf('/') + 1) : null)),
+    allResolved: urls.every(Boolean),
+    loaded: [], failed: [], done: false,
+  };
   if (!urls.every(Boolean)) return;
   let left = urls.length;
   // held until every sprite is in: an Image nothing refers to may be collected mid-load, which cancels its request
@@ -61,15 +77,25 @@ export function preloadBootArt() {
   for (const src of urls) {
     const img = new Image();
     imgs.push(img);
-    img.onload = () => {
+    const name = src.slice(src.lastIndexOf('/') + 1);
+    const settle = () => {
       left -= 1;
       if (left !== 0) return;
       imgs.length = 0;
       bootArt = true;
+      if (globalThis.__spBootArt) globalThis.__spBootArt.done = true;
       for (const fn of [...waiting]) fn();
       waiting.clear();
     };
-    img.onerror = () => { left = -1; };
+    img.onload = () => {
+      globalThis.__spBootArt?.loaded.push(name);
+      settle();
+    };
+    img.onerror = () => {
+      // 缺图不是致命错误：计数照样前进，画面缺那一张而已
+      globalThis.__spBootArt?.failed.push(name);
+      settle();
+    };
     img.src = src;
   }
 }
