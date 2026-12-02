@@ -245,8 +245,16 @@ export async function createFieldView(host, options = {}) {
   //   严格模式把「GPU 被判为软件渲染」的设备（远程桌面、显卡被驱动屏蔽、无硬件加速）
   //   一律挡掉 → want3d 为 false → boardArtListed 不被调用 → 清单/图集/贴图全部不加载。
   //   宽松模式能拿到 WebGL2 就仍然给玩家贴图（帧率低一些，但至少看得见地图）。
-  const gl3d = webgl2Available(boardPref === '3d') || (boardPref === 'auto' && webgl2Available(true));
+  const glStrict = webgl2Available(boardPref === '3d');
+  const glLax = glStrict ? true : (boardPref === 'auto' ? webgl2Available(true) : false);
+  const gl3d = glStrict || glLax;
   const want3d = boardPref !== '2d' && !(lowPower && boardPref === 'auto') && gl3d;
+  // ★ 2026-12-02：贴图不加载时，这一行能直接说出是哪一个条件挡住的。
+  //   boardPref = 设置里的「棋盘显示」；lowPower = 低功耗机型判定；
+  //   glStrict / glLax = WebGL2 在「带 failIfMajorPerformanceCaveat」与「宽松」两种模式下能否拿到。
+  if (!want3d) {
+    try { console.info('[SP] 2D 棋盘回退原因', { boardPref, lowPower, glStrict, glLax, want3d }); } catch { /* ignore */ }
+  }
   // three.js (~2 MB) is fetched only when the local-art manifest lists the board atlas (in parallel with the art)
   const artListed = want3d ? boardArtListed(assets).catch(() => false) : Promise.resolve(false);
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
