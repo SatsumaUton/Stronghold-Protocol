@@ -265,7 +265,7 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     actions=${html`
       <${Button} variant="secondary" onClick=${onClose}>${t('取消')}<//>
       ${!solo ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
-      /* ★ 2026-12-02 更正（维护者：「深渊回响里弹窗有离开房间按钮，检查并修复」）：
+      ${/* ★ 2026-12-02 更正（维护者：「深渊回响里弹窗有离开房间按钮，检查并修复」）：
          2026-12-01 曾把「放弃深潜」与「离开房间」拆成两个按钮，想解决「同一按钮按投票状态改含义」
          的困惑。但多出来的「离开房间」会**绕过放弃投票直接退房**（自己和队友都拿不到结算），
          而深潜本来只有一条结束路径：放弃深潜（单人立刻结算 / 多人投票）。
