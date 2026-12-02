@@ -352,16 +352,6 @@ html[data-sp-banner~="gameStart"]:not([data-sp-slice~="gameStart"]) .pboot[data-
   background-image: var(--sp-banner-gameStart), radial-gradient(ellipse at 50% 42%, #0d2621, #040b0a 70%);
   background-size: cover, auto; background-position: center; background-repeat: no-repeat;
 }
-/* ★ 2026-12-02（玩家：规程开局动画的底图不对，整个被主题 banner 盖住）：
-   上面那条 `html[...]...pboot[...]` 的优先级远高于 .pboot--reg（一个类），
-   于是**规程版**（ui/regulationBoot.js 也渲染 .pboot[data-banner="gameStart"]）
-   被它整体覆盖：背景换成它硬编码的 #0d2621，还叠了主题 banner 图。
-   规程的开场是「官方协议系统」的画面，不该跟玩家的界面主题走 —— 官方 0.4.1 的
-   .pboot--reg 就是固定深绿。这条用同优先级把它挡回去。 */
-html[data-sp-banner~="gameStart"]:not([data-sp-slice~="gameStart"]) .pboot.pboot--reg[data-banner="gameStart"] {
-  background-image: radial-gradient(ellipse at 50% 42%, #0a1e1a, #030807 72%);
-  background-size: auto; background-position: 50% 50%; background-repeat: no-repeat;
-}
 html[data-sp-banner~="gameStart"]:not([data-sp-slice~="gameStart"]) .pbanner[data-banner="gameStart"] .pbanner__band,
 html[data-sp-banner~="rest"]:not([data-sp-slice~="rest"]) .pbanner[data-banner="rest"] .pbanner__band,
 html[data-sp-banner~="effectChoose"]:not([data-sp-slice~="effectChoose"]) .pbanner[data-banner="effectChoose"] .pbanner__band {
