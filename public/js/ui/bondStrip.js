@@ -365,6 +365,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
         </div>`}
       </div>
     </header>
+    <div class="bpop__body">
     ${coreAbsent ? html`<p class="bpop__off" role="note">${briefingBondTip(b.name, 'off', 0, true)}</p>` : modeOff ? html`<p class="bpop__off" role="note">${t('本模式下该盟约不会激活（其干员仍可能因所属的其他盟约出现）')}</p>` : null}
     <div class="bpop__tiers">
       ${th.map((n, i) => html`<span key=${i} class=${cx('bpop__tier', i < tier && 'is-on')}><b class="num">${n}</b><small>${b.maxCount != null ? t('名及以下') : tc('bond-threshold', '名')}</small></span>`)}
@@ -404,6 +405,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
       </div>
     </section>
   </div>
+    </div>
   `;
   if (!onPrevious && !onNext) return card;
   return html`<div class="bpop-nav">
