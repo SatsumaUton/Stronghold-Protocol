@@ -23,13 +23,6 @@ let threePromise = null;
 let threeFailures = 0;
 /** Dynamic import of the vendored three.js ESM build (browser only); null when unavailable. */
 export function loadThree(url = THREE_URL) {
-  // ★ 2026-12-02：记录 three.js 动态 import 的结果（3D 不启动时判断是哪一步空）。
-  const __p = __loadThree(url);
-  __p.then((t) => { globalThis.__sp3dL3 = t ? 'ok' : 'null'; },
-    (e) => { globalThis.__sp3dL3 = 'err:' + String(e && e.message || e).slice(0, 70); });
-  return __p;
-}
-function __loadThree(url = THREE_URL) {
   if (!threePromise) {
     // Browsers also cache failed module imports. Two bounded retry URLs permit a transient download failure to
     // recover; clearing only our promise would keep receiving that same cached rejection without another request.
@@ -103,15 +96,8 @@ let cached = null;
 export async function boardArtListed(assets) {
   if (!assets || typeof assets.local !== 'function' || typeof assets.localUrl !== 'function') return false;
   try { await assets.local(); } catch { return false; }
-  // ★ 2026-12-02：这一句原本**没有** try —— 某些环境（iPhone 上的精简清单）会抛，
-  //   异常冒到调用方后整条 3D 启动被跳过，表现就是「want3d=true 却永远 2D」。
-  try {
-    const u = assets.localUrl(...PACK_IMAGES.D);
-    return typeof u === 'string' && u.length > 0;
-  } catch (e) {
-    globalThis.__sp3dListedErr = String(e && e.message || e).slice(0, 90);
-    return false;
-  }
+  const u = assets.localUrl(...PACK_IMAGES.D);
+  return typeof u === 'string' && u.length > 0;
 }
 
 async function fetchText(url) {
@@ -126,13 +112,6 @@ async function fetchJson(url) {
  * @returns {Promise<object|null>}
  */
 export function loadBoardPack(assets) {
-  // ★ 2026-12-02：记录图集包的加载结果。
-  const __p2 = __loadBoardPack(assets);
-  __p2.then((p) => { globalThis.__sp3dLP = p ? 'ok' : 'null'; },
-    (e) => { globalThis.__sp3dLP = 'err:' + String(e && e.message || e).slice(0, 70); });
-  return __p2;
-}
-function __loadBoardPack(assets) {
   if (cached) return cached;
   const pending = (async () => {
     if (!assets || typeof assets.local !== 'function' || typeof assets.localUrl !== 'function' || typeof assets.image !== 'function') return null;

@@ -296,7 +296,10 @@ export async function createFieldView(host, options = {}) {
       rows.push(['setExternal', String(globalThis.__spExt)]);
       rows.push(['3D 时有 stageRec', String(globalThis.__spStageAt3d)]);
       rows.push(['setStage 次数', String(globalThis.__spStageSet || 0)]);
-      rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
+      rows.push(['loadThree', String(globalThis.__sp3dL3)]);
+            rows.push(['loadBoardPack', String(globalThis.__sp3dLP)]);
+            rows.push(['boardReady', String(JSON.stringify(globalThis.__sp3dBR))]);
+            rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
       rows.push(['3D 关闭来自', String(globalThis.__sp3dDisableAt || '-')]);
       rows.push(['3D 失败原因', String(globalThis.__sp3dErr || '-')]);
       // ★ 2026-12-02：3D 已 enabled 但看不到时，靠这几项判断是「没有画布」还是「被盖住」。
@@ -322,7 +325,10 @@ export async function createFieldView(host, options = {}) {
             + cvs2.map((c, i) => '\n  #' + i + ' ' + c.width + 'x' + c.height
               + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height)
               + ' z=' + (getComputedStyle(c).zIndex || 'auto') + ' op=' + getComputedStyle(c).opacity).join('')
-            + '\n3D 画布在 DOM(实时) = ' + (globalThis.__sp3dCv ? String(document.contains(globalThis.__sp3dCv)) : '(未创建)');
+            + '\n3D 画布在 DOM(实时) = ' + (globalThis.__sp3dCv ? String(document.contains(globalThis.__sp3dCv)) : '(未创建)')
+            + '\nloadThree(实时) = ' + String(globalThis.__sp3dL3)
+            + '\nloadBoardPack(实时) = ' + String(globalThis.__sp3dLP)
+            + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR));
           const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
           await navigator.clipboard.writeText(text + live + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
@@ -744,6 +750,13 @@ export async function createFieldView(host, options = {}) {
     }, delay);
   }
   // Attach the board only after synchronous setup completes; enable3d also guards late arrivals.
+  // ★ 2026-12-02：只读探针 —— 记录 loadThree / loadBoardPack 各自的结果，
+  //   不动 board3d/load.js 的函数结构（那边必须和 0.4.1 保持一致）。
+  const __sp3dProbe = true;
+  threePromise.then((t) => { globalThis.__sp3dL3 = t ? 'ok' : 'null'; },
+    (e) => { globalThis.__sp3dL3 = 'err:' + String(e && e.message || e).slice(0, 60); });
+  packPromise.then((p) => { globalThis.__sp3dLP = p ? 'ok' : 'null'; },
+    (e) => { globalThis.__sp3dLP = 'err:' + String(e && e.message || e).slice(0, 60); });
   const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => {
     // ★ 2026-12-02：记录 boardReady 拿到什么（enable3d 不执行时就是这里某个为空）。
     globalThis.__sp3dBR = { three: !!THREE, pack: !!pack };
