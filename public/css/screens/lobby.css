@@ -2762,83 +2762,61 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
    （维护者连续两次反馈被反馈板那类元素压住文字；左栏已留 padding，这里再加一层保险） */
 .hub-side, .tips { pointer-events: auto; }
 
-/* ---- 规程大厅：深渊回响（紫）固定在切换按钮内部左侧 -----------------------------
-   维护者 2026-12-02：0.4.1 在右下角加了「个人模拟 | 联合模拟」这颗切换按钮，
-   要求把深渊回响固定在这颗切换按钮里、两个选项的**左边**，并用紫色；
-   多人匹配放进切换的「联合模拟（多人）」一侧。
-   紫色是深渊的专属色（与盟约的薄荷绿区分），三处入口统一：规程/盟约/经典。 */
-:root { --echo-purple: #a678f0; --echo-purple-dim: #8b5fd0; --echo-purple-rgb: 166, 120, 240; }
+/* ---- 规程大厅：深渊回响（紫）/ 多人匹配 —— 复用官方 .reg-slab，只换配色 -------------
+   两者由 <RegSlab kind="echo" | "match"> 渲染，所以尺寸、机件装饰（.reg-slab__deco）、
+   描边、悬停位移、切角、名称排版都与「极速模拟 / 同盟模拟」完全一致；
+   这里只改颜色，不碰布局。
 
-/* ---- 规程大厅：深渊回响（紫）+ 多人匹配 都在 .reg-slabs 这一行里 -----------------
-   维护者 2026-12-02 最终定：
-     · 深渊回响固定在「极速模拟 / 同盟模拟」这类大按钮**左边**（个人模拟、联合模拟两个页签都有）
-     · 多人匹配放在「同盟模拟」**旁边**（只联合模拟页签）
-   两者与大按钮等高、垂直居中；宽度随内容，窄屏只留图标。 */
-:root { --echo-purple: #a678f0; --echo-purple-dim: #8b5fd0; --echo-purple-rgb: 166, 120, 240; }
-
-.reg-echo, .reg-match {
-  flex: none;
-  align-self: stretch;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: .06rem;
+   位置（维护者 2026-12-02 定）：
+     个人模拟： [深渊回响] [极速模拟] [独立模拟]
+     联合模拟： [深渊回响] [同盟模拟] [多人匹配]
+   三个大按钮并排时按内容定宽（官方 slab 的 3.4rem 是给两两并排算的）。 */
+.reg-slabs .reg-slab--echo,
+.reg-slabs .reg-slab--match {
+  width: auto;
   min-width: 1.5rem;
-  /* 与官方 .reg-slab 的 min-height 一致：行高不一致时也不会比旁边矮一截 */
-  min-height: 1.34rem;
-  padding: .1rem .12rem;
-  font: inherit;
-  font-size: calc(.15 * var(--t));
-  letter-spacing: .04em;
-  line-height: 1.25;
-  white-space: nowrap;
-  cursor: var(--sp-cursor-pointer, pointer);
-  clip-path: polygon(.07rem 0, 100% 0, 100% calc(100% - .07rem), calc(100% - .07rem) 100%, 0 100%, 0 .07rem);
-  transition: border-color var(--t-fast, .12s), background var(--t-fast, .12s), color var(--t-fast, .12s);
+  padding-left: .62rem;
+  padding-right: .2rem;
 }
-.reg-echo__mark, .reg-match__mark { display: block; width: .4rem; height: .4rem; }
-.reg-echo__mark svg, .reg-match__mark svg { width: 100%; height: 100%; }
-.reg-echo__name, .reg-match__name { font-weight: 600; }
 
-/* 深渊回响：紫色（深渊专属色，与盟约的薄荷绿区分） */
-.reg-echo {
-  border: 1px solid rgba(166, 120, 240, .7);
-  background: linear-gradient(180deg, rgba(166, 120, 240, .22), rgba(166, 120, 240, .1));
-  color: #efe6ff;
+/* 深渊回响：紫色（#a678f0，字面色值 —— 换肤改不到） */
+.reg-slab--echo {
+  color: #f2e9ff;
+  border-color: rgba(166, 120, 240, .85);
+  background:
+    radial-gradient(1.1rem 1rem at .74rem 50%, rgba(166, 120, 240, .26), transparent 70%),
+    linear-gradient(160deg, #221a33, #100c18 70%);
 }
-.reg-echo:hover, .reg-echo:focus-visible {
+.reg-slab--echo:hover,
+.reg-slab--echo:focus-visible {
   border-color: #a678f0;
-  background: linear-gradient(180deg, rgba(166, 120, 240, .34), rgba(166, 120, 240, .18));
-  color: #fff;
+  filter: brightness(1.14);
 }
-.reg-echo__ring { fill: none; stroke: #a678f0; stroke-width: 2; }
-.reg-echo__line { fill: none; stroke: rgba(166, 120, 240, .72); stroke-width: 1.4; }
-.reg-echo__ink { fill: #a678f0; }
+.reg-slab--echo .reg-slab__ring { stroke: #a678f0; }
+.reg-slab--echo .reg-slab__line { stroke: rgba(166, 120, 240, .78); }
+.reg-slab--echo .reg-slab__ink { fill: #c9a6ff; }
+.reg-slab--echo .reg-slab__name { color: #f2e9ff; }
+.reg-slab--echo .reg-slab__deco { opacity: .3; }
 
-/* 多人匹配：薄荷绿描边的放大镜 */
-.reg-match {
-  border: 1px solid rgba(78, 216, 175, .5);
-  background: rgba(10, 26, 22, .72);
-  color: var(--mint-300, #9ff0d6);
+/* 多人匹配：官方深色底 + 薄荷绿描边，造型与其它 slab 一致 */
+.reg-slab--match {
+  color: #e9fff8;
+  border-color: rgba(78, 216, 175, .72);
 }
-.reg-match:hover, .reg-match:focus-visible {
-  border-color: var(--mint-400, #4ed8af);
-  background: rgba(18, 44, 38, .9);
-  color: #fff;
-}
-.reg-match__ring { fill: none; stroke: var(--mint-400, #4ed8af); stroke-width: 2; }
-.reg-match__line { fill: none; stroke: var(--mint-400, #4ed8af); stroke-width: 2.4; stroke-linecap: round; }
-.reg-match__ink { fill: var(--mint-300, #9ff0d6); }
+.reg-slab--match:hover,
+.reg-slab--match:focus-visible { border-color: #4ed8af; }
+.reg-slab--match .reg-slab__ring { stroke: #4ed8af; }
+.reg-slab--match .reg-slab__line { stroke: #4ed8af; }
+.reg-slab--match .reg-slab__ink { fill: #9ff0d6; }
+.reg-slab--match .reg-slab__name { color: #e9fff8; }
 
-/* 窄屏：只留图标，别把大按钮挤变形 */
+/* 窄屏：官方 slab 会按 --reg-name 收窄；这两颗只剩图标时再压一点 */
 @media (max-width: 720px) {
-  .reg-echo__name, .reg-match__name { display: none; }
-  .reg-echo, .reg-match { min-width: 1.1rem; padding: .08rem; }
-  .reg-echo__mark, .reg-match__mark { width: .32rem; height: .32rem; }
+  .reg-slabs .reg-slab--echo,
+  .reg-slabs .reg-slab--match { min-width: 1.2rem; padding-left: .5rem; }
 }
 
-/* ---- 经典 / 盟约大厅：深渊回响卡片也用紫色（与规程一致）------------------------
+经典 / 盟约大厅：深渊回响卡片也用紫色（与规程一致）------------------------
    老入口是 MODE_CARDS 里的大卡片（.hub-entry），这里只给它换配色，不改布局。 */
 .hub-entries .hub-entry-wrap:has(.hub-entry--deepecho) .hub-entry,
 .hub-entry--deepecho {

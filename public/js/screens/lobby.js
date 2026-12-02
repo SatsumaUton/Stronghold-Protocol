@@ -2206,14 +2206,8 @@ export function LobbyScreen() {
       </aside>
       ${extras ? html`<${ThemeEntry} />` : null}
       ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg}
-        echoSlot=${html`<button type="button" class="reg-echo" data-testid="reg-echo" title=${t('深渊回响')} onClick=${() => openMode('deepecho')}>
-          <span class="reg-echo__mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><circle class="reg-echo__ring" cx="16" cy="16" r="13" /><circle class="reg-echo__line" cx="16" cy="16" r="8.5" /><circle class="reg-echo__ink" cx="16" cy="16" r="3" /></svg></span>
-          <span class="reg-echo__name">${t('深渊回响')}</span>
-        </button>`}
-        matchSlot=${html`<button type="button" class="reg-match" data-testid="reg-match" title=${t('多人匹配')} onClick=${() => openMode('match')}>
-          <span class="reg-match__mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><circle class="reg-match__ring" cx="14" cy="14" r="9" /><path class="reg-match__line" d="M21 21l7 7" /><circle class="reg-match__ink" cx="14" cy="14" r="2.6" /></svg></span>
-          <span class="reg-match__name">${t('多人匹配')}</span>
-        </button>`} />` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
+        echoSlot=${html`<${RegSlab} key="echo" kind="echo" name=${t('深渊回响')} data-testid="reg-echo" title=${t('深渊回响')} onClick=${() => openMode('deepecho')} />`}
+        matchSlot=${html`<${RegSlab} key="match" kind="match" name=${t('多人匹配')} data-testid="reg-match" title=${t('多人匹配')} onClick=${() => openMode('match')} />`} />` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
         ${MODE_CARDS.map((c) => {
           const timedCard = c.id === 'solo';
           const timePoint = timedCard ? soloTimeMsgid('card', { timed: soloTimed, unlimited: soloFree }) : '';
