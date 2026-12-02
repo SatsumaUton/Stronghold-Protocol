@@ -284,6 +284,13 @@ export async function createFieldView(host, options = {}) {
       box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483000;background:rgba(0,0,0,.88);'
         + 'color:#8ef;font:12px/1.5 ui-monospace,monospace;padding:10px 12px;border:1px solid #4ed8af;'
         + 'border-radius:6px;white-space:pre;pointer-events:none';
+      // ★ 2026-12-02：顺带列出页面上加载失败的 <img>（设置界面的破图就靠这一段）。
+      const broken = [...document.images]
+        .filter((im) => im.complete && im.naturalWidth === 0 && im.src)
+        .map((im) => im.src.replace(location.origin, ''))
+        .slice(0, 12);
+      rows.push(['破图', broken.length ? broken.length + ' 张' : '无']);
+      for (const u of broken) rows.push(['  ✗', u]);
       const text = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
       box.textContent = text;
       const btn = document.createElement('button');
