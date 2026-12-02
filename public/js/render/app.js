@@ -290,6 +290,9 @@ export async function createFieldView(host, options = {}) {
         .map((im) => im.src.replace(location.origin, ''))
         .slice(0, 12);
       rows.push(['破图', broken.length ? broken.length + ' 张' : '无']);
+      rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
+      rows.push(['3D 关闭来自', String(globalThis.__sp3dDisableAt || '-')]);
+      rows.push(['3D 失败原因', String(globalThis.__sp3dErr || '-')]);
       // ★ 2026-12-02：3D 已 enabled 但看不到时，靠这几项判断是「没有画布」还是「被盖住」。
       const cvs = [...document.querySelectorAll('canvas')];
       rows.push(['画布', cvs.length + ' 个']);
@@ -682,12 +685,15 @@ export async function createFieldView(host, options = {}) {
       return true;
     } catch (err) {
       board3dError = String(err?.message || err);
+    globalThis.__sp3dErr = board3dError.slice(0, 120);
       console.warn('[render] 3D board unavailable, using the 2D board:', err);
       disable3d();
       return false;
     }
   }
   function disable3d() {
+    globalThis.__sp3dDisable = (globalThis.__sp3dDisable || 0) + 1;
+    try { globalThis.__sp3dDisableAt = (new Error().stack || '').split('\n')[2] || ''; } catch { /* ignore */ }
     const b = board3d;
     board3d = null;
     try { b?.destroy(); } catch { /* ignore */ }
