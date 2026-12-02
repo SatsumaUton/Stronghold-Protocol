@@ -213,7 +213,8 @@ test('the lobby wires the official entries: 极速模拟 its one row, 独立模�
   assert.match(LOBBY, /: html`<section class="hub-entries"/, '经典分支不变');
   assert.match(LOBBY, /const regLadder = regOpen === 'fast' \? quick : levels;/);
   assert.match(LOBBY, /const levelMode = levels\?\.length \? ladderPick\(levels, ladderMode, shownSolo\) : null;/);
-  assert.match(LOBBY, /onCreate=\$\{\(\) => create\('solo', \{ modeId: regMode \}\)\}/);
+  assert.match(LOBBY, /onCreate=\$\{\(\) => create\('solo', null, \{ modeId: regMode \}\)\}/,
+    'modeId 必须走第三个参数（第二参数是 variant，传对象会被判 bad field variant → 无效的请求');
   assert.match(LOBBY, /onMode=\$\{regOpen === 'solo' \? pickMode : \(\) => \{\}\}/, 'only 独立模拟 remembers its 规程等级; 极速模拟 never overwrites it');
   // the owner dropped 搜寻队友 (2026-11-30, §37.402): no co-op picker from the lobby, no AI fill, no 开始搜寻
   assert.equal(lobbyModule.fillAiSeats, undefined);

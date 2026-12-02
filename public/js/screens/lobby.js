@@ -2044,6 +2044,8 @@ export function LobbyScreen() {
         ? { variant, ...(overrides && overrides.echo ? { echo: overrides.echo } : {}) }
         : (() => { const experimental = experimentalForCreator(); return experimental ? { experimental } : {}; })()),
       ...(discardSaved ? { discardSaved: true } : {}),
+        // ★ 2026-12-02：规程大厅选中的那一档（极速模拟 / 独立模拟）。服务端 create 读它定 room.modeId。
+    ...(overrides && overrides.modeId ? { modeId: overrides.modeId } : {}),
     });
     /** 把玩家送去那间保存中的房间（与大厅「恢复对局」同一个入口，仍然是**玩家亲手点**）。 */
     const goSaved = (room) => {
@@ -2438,7 +2440,7 @@ export function LobbyScreen() {
           ${regOpen && official ? html`<${ProtocolSelect} official=${true} roomMode="solo" difficulty=${shownSolo}
             onDifficulty=${pickDifficulty} onClose=${() => setRegOpen(null)} busy=${busy} online=${online}
             testMode=${testMode} asTest=${asTest} onTest=${setAsTest}
-            onCreate=${() => create('solo', { modeId: regMode })} difficulties=${solo} loading=${versionLoading} failed=${versionFailed}
+            onCreate=${() => create('solo', null, { modeId: regMode })} difficulties=${solo} loading=${versionLoading} failed=${versionFailed}
             soloTime=${soloTimed === true ? { on: soloFree, onToggle: setSoloFreePref } : null}
             ladder=${regLadder} modeId=${regMode} onMode=${regOpen === 'solo' ? pickMode : () => {}} season=${season} />` : null}
     ${/* 多人匹配：参考版同款整屏（「同盟集结」）。大厅的入口和同盟模拟里的胶囊都开这一屏，
