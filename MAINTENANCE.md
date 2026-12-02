@@ -7765,3 +7765,318 @@ test/dashboard    8 通过 / 0 失败
 
 > 这一批的共同点：**光看代码改不动**，需要在浏览器里对着 0.4.1 录屏逐帧比对。
 > 服务器上没有 Chrome（`tools/e2e-*.mjs` 跑不了），所以留给下次有图形环境的会话。
+
+## 十一、上游版本升级：标准流程（照做，不要临场发挥）
+
+> 这一节是 **0.4.0 → 0.4.1 升级的复盘产物**。那次升级在合并、部署、验证三处都踩了坑，
+> 事后修了 9 个真实缺陷（见 §9.56）、补了 3 个检查工具（§9.55）。
+> 这里把所有教训固化成**顺序执行的清单**：下次上游发版，从上到下照着跑，不要凭记忆临时决定。
+
+### 0. 什么时候做（不要等出问题才做）
+
+| 触发 | 动作 |
+|---|---|
+| 上游 `master` 有新版本（`git fetch upstream && git log --oneline HEAD..upstream/master`） | 走本节的阶段 1–5 |
+| 每月 1 号（无新版本也做） | 走「每月例行」一节 |
+| 线上出现「和官方不一样」的反馈 | 先按 §9.55 的「症状 → 根因」表定位，再决定是否属于漏合并 |
+
+**核心原则（维护者 2026-12-02 定）**：参考实现是**上游最新版**。
+凡是上游已经修过的，**直接用上游的**，不要保留我们自己的临时补丁。
+只有「上游明确没有这个功能」的（如深渊回响、跨节点单房、contentReady 重发）
+才保留本服实现，并在 `patcher/features.json` 里登记理由。
+
+### 1. 阶段 0：准备（约 10 分钟）
+
+```powershell
+cd D:\Stronghold-Protocol\repo-sync
+
+# 1.1 必须干净，且与生产分支一致
+git status --short                      # 必须为空
+git rev-list --left-right --count origin/custom/production...HEAD   # 必须 0  0
+
+# 1.2 取上游
+git fetch upstream --tags
+
+# 1.3 记下升级前的基线（升级后要对比）
+#     ui / render / match / persist / net / dashboard 六套的 pass/fail
+#     以及七条闸门的输出
+node patcher/check-coverage.mjs
+node tools/check-named-imports.mjs
+node tools/check-vendor-singleton.mjs --strict
+node tools/audit-css-gaps.mjs --strict
+
+# 1.4 全量备份（代码 + data）
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+robocopy D:\Stronghold-Protocol\shared\data "D:\Stronghold-Protocol\backups\pre-upgrade-$stamp\data" /E /NFL /NDL /NJH /NJS
+New-Item -ItemType Directory -Force "D:\Stronghold-Protocol\backups\pre-upgrade-$stamp\repo" | Out-Null
+git bundle create "D:\Stronghold-Protocol\backups\pre-upgrade-$stamp\repo\repo-sync.bundle" --all
+
+# 1.5 建一个逃生分支
+git branch "backup/pre-upgrade-$stamp"
+```
+
+**不要跳过 1.4**：`data/` 是 30 个节点共用的 junction，一旦覆盖回去，
+玩家的皮肤清单、存档、房间状态全没。
+
+### 2. 阶段 1：合并（最容易出事的一步）
+
+#### 2.1 先确认历史是否对得齐
+
+```powershell
+git merge-base --is-ancestor upstream/master HEAD; if ($?) { '历史对得齐' } else { '需要先做历史对齐' }
+```
+
+**对不齐**时（本服 0.4.0 与上游 0.4.0 树内容相同但父提交不同，会报几百个伪冲突）：
+
+```powershell
+git merge --no-commit --no-ff -X ours <上游当前版本的提交>
+git commit -m "历史对齐：合并上游 <版本>（内容与本服相同，冲突一律取本服）"
+```
+
+#### 2.2 合并上游新版本
+
+```powershell
+git merge upstream/master
+```
+
+#### 2.3 逐个文件三方合并（**不要整文件覆盖**）
+
+对每一个冲突/差异文件，取三份内容：
+
+| 角色 | 取哪份 | 说明 |
+|---|---|---|
+| base | **上一个官方版本的提交**（例如 `a610f6335` = 0.4.0） | 用来判断「谁改了什么」 |
+| ours | 当前工作树 | 本服的改动 |
+| theirs | `upstream/master` | 新官方版本 |
+
+```powershell
+git show <旧版本>:<file>  > tmp\base
+git show upstream/master:<file> > tmp\theirs
+Copy-Item <file> tmp\ours
+git merge-file -p --diff3 tmp\ours tmp\base tmp\theirs > tmp\merged
+```
+
+**按这三种情况处理**：
+
+| 情况 | 处理 |
+|---|---|
+| `ours == base`（本服没动过） | **直接取 theirs**，整份等于新版官方 |
+| 两边都改 | 走 merge-file；**上游重写了这个组件 → 取上游**；本服只加了东西 → 两边都留 |
+| 上游没改 | 保留 ours |
+
+> ⚠ **对 JS 千万不要「冲突两边都留」**：两份同名 `const`、两个 `return`、
+> 两段 `useEffect` 堆在一起必然语法错误（0.4.1 时实测 23 个文件里 20 个语法错）。
+> 「两边都留」只对 CSS 安全。JS 的冲突必须理解语义后手写合并。
+
+#### 2.4 合并后立刻做语法与符号检查
+
+```powershell
+# 每个改动的 js 文件
+git diff --name-only upstream/master | Where-Object { $_ -like '*.js' } | ForEach-Object {
+  node --check $_
+}
+node --test test/ui/client-undefined-symbols.test.js   # 用了没导入/没声明的符号
+node tools/check-named-imports.mjs                     # 导入了不存在的名字
+node tools/check-vendor-singleton.mjs --strict         # vendor 双实例
+```
+
+### 3. 阶段 2：闸门与测试（升级是否成功的唯一判据）
+
+```powershell
+cd D:\Stronghold-Protocol\repo-sync
+
+node patcher/check-coverage.mjs            # 未进补丁: 0
+node patcher/check-repo-split.mjs          # 公开仓库干净
+node tools/check-imports.mjs               # 只允许 server/sim/nodeData.js 那 3 条
+node tools/check-named-imports.mjs         # 0
+node tools/check-vendor-singleton.mjs --strict
+node tools/audit-css-gaps.mjs --strict     # 0 个文件缺上游 class
+node --test test/ui/client-undefined-symbols.test.js
+node tools/i18n.mjs check --all --strict   # 四语 100%
+node --test test/docs-consistency.test.js test/docs-paths.test.js
+```
+
+六套测试**必须与阶段 0 的基线逐条对比**，任何一套变红都要停下：
+
+```powershell
+foreach ($s in @('ui','render','match','persist','net','dashboard')) {
+  $files = @(Get-ChildItem "test/$s" -Filter '*.test.js' | ForEach-Object { $_.FullName })
+  $out = node --test $files 2>&1
+  $p = ($out | Select-String -Pattern '^ℹ pass (\d+)').Matches.Groups[1].Value
+  $f = ($out | Select-String -Pattern '^ℹ fail (\d+)').Matches.Groups[1].Value
+  "{0,-10} pass={1,-5} fail={2}" -f $s, $p, $f
+}
+```
+
+**参考基线（0.4.1 收尾时）**：
+
+```
+test/ui      2189 通过 / 28 失败（含 1 条已知冲突：content-resend 与上游断言相反）
+test/render  1479 通过 / 22 失败
+test/match   2464 通过 / 156 失败（其中 152 条上游本身就红，0.4.0 生产基线是 159）
+test/persist  119 / 0      test/net 5 / 0      test/dashboard 8 / 0
+```
+
+### 4. 阶段 3：部署（顺序不能变）
+
+```powershell
+# 4.1 代码镜像到 node-1
+node tmp\mirror-repo-to-node1.mjs        # 或用 deploy 下的等价脚本
+
+# 4.2 先查漂移（放行项：data/assets.json、data/create-room.json）
+cd repo-sync
+$env:SP_ROOT='D:\Stronghold-Protocol'
+node deploy/check-node1-drift.mjs        # 必须「放行项之外没有差异」
+
+# 4.3 分发到 node-2..30
+node deploy/sync-nodes.cjs --apply
+node deploy/sync-nodes.cjs               # 复检，必须「0 处差异」
+
+# 4.4 CSS / i18n / assets 是 junction：改完只需复制到 shared/，玩家刷新即生效
+#     server/ 不是 junction：必须 4.3 分发 + 重启
+```
+
+**data 切换（本服专有，且不可回滚要小心）**：
+
+- `data/` 是 30 节点共用的 junction → **旧代码会立刻读到新数据**，无法滚动升级
+- 先备份（阶段 0 已做），再按「新增 / 变更」清单逐个切，**排除**：
+  `assets.json`（生产生成的皮肤清单）、`create-room.json`（本机状态）、`*.bak`
+- 切完确认 `data/echo-stages.json` 这类生成物也拷到 `node-1` 与 `shared/data`
+  （`check-node1-drift` 会拦「生成了但没拷」）
+
+**重启纪律**（§9.9，绝不能违反）：
+
+```powershell
+# 只重启空闲节点：rooms=0 && matches=0
+node tmp\restart-idle.mjs
+```
+
+- **禁止** `pm2 start` / `pm2 resurrect` / `pm2 update` / `pm2 delete all`
+- 有对局的节点一律不动，等它自己空闲
+- 服务端改动必须重启才生效；`healthz.app` 只能证明版本号，**不能**证明
+  `server/*.js` 已更新（用进程启动时间对比文件 mtime）
+
+### 5. 阶段 4：上线验证（每一条都要看到证据）
+
+```powershell
+# 5.1 30 个节点全部在线且版本正确
+1..30 | ForEach-Object {
+  try { (Invoke-WebRequest "http://127.0.0.1:$([3000+$_])/healthz" -TimeoutSec 3 -UseBasicParsing).Content | ConvertFrom-Json | Select-Object app }
+  catch { "node-$_ 不通" }
+}
+
+# 5.2 资源与数据可达
+Invoke-WebRequest 'https://<域名>/data/assets.json' -Method Head
+Invoke-WebRequest 'https://<域名>/js/screens/lobby.js' -Method Head
+
+# 5.3 日志里没有新报错（日志路径以 pm2 describe 的 pm_out_log_path 为准，后缀会随重启递增）
+```
+
+**浏览器清单**（能装 Chrome 就一定要做，服务器没 Chrome 时只能人工）：
+
+1. 标题页版本号 = 新版本
+2. 规程大厅：切换按钮、自加按钮位置与配色
+3. 联盟/经典大厅：卡片、按钮可点
+4. 设置界面：分栏布局正常
+5. 房间准备：座位、准备按钮
+6. 对局：盟约栏、商店、队伍面板、盟约弹窗
+7. 结算 → 返回大厅
+8. F12 控制台无红色报错
+
+> 装 Chrome（无系统安装）：
+> ```powershell
+> npx --yes @puppeteer/browsers install chrome@stable
+> $env:CHROME_PATH='<输出的 chrome.exe 路径>'; $env:SP_E2E='1'
+> node --test test/ui/*.e2e.test.js
+> ```
+
+### 6. 回滚
+
+```powershell
+# 代码
+git checkout backup/pre-upgrade-<时间戳> -- .
+# 或
+git reset --hard <升级前的 commit>
+
+# data（只回滚 data，不要动代码）
+robocopy "D:\Stronghold-Protocol\backups\pre-upgrade-<时间戳>\data" D:\Stronghold-Protocol\shared\data /E
+
+# 然后重新分发 + 重启空闲节点
+node deploy\sync-nodes.cjs --apply
+node tmp\restart-idle.mjs
+```
+
+### 7. 每月例行（不依赖出事）
+
+每月 1 号做一遍，目的是**在玩家发现之前**先发现：
+
+| 检查 | 命令 | 期望 |
+|---|---|---|
+| 补丁覆盖 | `node patcher/check-coverage.mjs` | 未进补丁 0 |
+| 分仓规则 | `node patcher/check-repo-split.mjs` | 干净 |
+| 具名导入 | `node tools/check-named-imports.mjs` | 0 |
+| vendor 单实例 | `node tools/check-vendor-singleton.mjs --strict` | 通过 |
+| CSS 缺口 | `node tools/audit-css-gaps.mjs --strict` | 0 |
+| 未定义符号 | `node --test test/ui/client-undefined-symbols.test.js` | 通过 |
+| 四语完整 | `node tools/i18n.mjs check --all --strict` | 100% |
+| 文档一致 | `node --test test/docs-consistency.test.js test/docs-paths.test.js` | 全绿 |
+| 六套测试 | 见阶段 2 | 不低于参考基线 |
+| 上游落后 | `git rev-list --count HEAD..upstream/master` | 记录数字，≥1 就排期升级 |
+| 备份轮转 | `Get-ChildItem backups` | 保留最近 5 次，删更早的 |
+| 磁盘 | `Get-PSDrive D` | 剩余 > 20% |
+| 30 节点健康 | 阶段 5.1 | 30/30 |
+
+### 8. 功能快照的刷新（**每次升级后必做**）
+
+`patcher/features/<id>/files/` 是「功能在该版本下的完整文件快照」，
+`patcher/apply.mjs` 靠它把功能重新装上。**它不会自动更新**：
+
+> ⚠ **本环一旦过期，下次升级的 `restore → merge → apply` 就会把功能回滚到旧版本**。
+> 0.4.1 升级时它就还是 0.4.0 的，这正是当时只能逐文件手改、而没法走标准流程的原因。
+
+```powershell
+# 8.1 先备份（snapshot-features.mjs 有破坏性：曾一次改 1557 个文件、删掉 21 个补丁文件）
+Copy-Item -Recurse -Force patcher\features "D:\Stronghold-Protocol\backups\patcher-features-$(Get-Date -Format yyyyMMdd-HHmmss)"
+
+# 8.2 拍快照
+node patcher\snapshot-features.mjs
+
+# 8.3 逐项核对：文件数不能变少，每个 feature 的 files 列表不能丢项
+git diff --stat patcher/features | Select-Object -Last 5
+node patcher\check-coverage.mjs            # 必须仍是 未进补丁 0
+node patcher\check-features.mjs            # 必须仍是 24/24
+
+# 8.4 验收判据（最重要）：apply 出来的结果必须等于当前工作树
+git stash --include-untracked            # 收起当前状态
+node patcher\restore.mjs                 # 回到上游原版
+git merge upstream/master                # （若已在最新版则跳过）
+node patcher\apply.mjs                   # 重新施加功能
+git diff --stat                          # 应当把刚才 stash 的内容「复原」出来
+git stash pop                            # 确认无误后恢复
+```
+
+**判据**：8.4 之后 `git diff` 的内容与 stash 前的改动**一致**，
+说明快照是对的；出现差异说明某个 feature 的快照或 files 列表有缺，逐个补齐。
+
+### 9. 升级后必须更新的文档
+
+| 文档 | 改什么 |
+|---|---|
+| `MAINTENANCE.md` §9.5x | 新增一节记录本次升级：版本号、冲突文件、修了什么、剩余什么 |
+| `patcher/features.json` | 新功能登记 / 失效功能下线 |
+| `patcher/README.md` 的「本服新增功能登记表」 | 每加一个本服独有功能就加一行（**没有脚本能检查这一条**） |
+| `docs/` | 规则或界面有变就更新 |
+| `public/i18n/*.json` | 新文案四语齐全 |
+
+### 10. 症状速查（升级后发现怪现象先看这里）
+
+| 症状 | 最可能的原因 | 去哪看 |
+|---|---|---|
+| 成片 `ReferenceError: xxx is not defined` | 函数体是上游的、导入/声明是本服的 | §9.55-2 |
+| `Cannot read properties of undefined (reading '__H')` | vendor 有两套实例 | §9.55-3 |
+| `Cannot access 'x' before initialization` | 搬代码块插在 `const` 声明之前（TDZ） | §9.55 附 |
+| `h.push is not a function` / 弹窗一打开就崩 | htm 模板标签不配平（多一个闭合标签） | §9.55 附 |
+| 按钮没样式、布局错乱 | CSS 整块没合并进来 | §9.55-4 |
+| 本服功能消失（如深渊回响按钮） | 上游改版把入口挤掉了 | §9.55-5 |
+| 界面显示和官方不一样 | 组件还是旧版（如 SettingsModal 113 行 vs 205 行） | §9.56 |
+| 同一个账号能开两间房 | `create()` 没查已有房 | §9.56 |
