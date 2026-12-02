@@ -744,7 +744,11 @@ export async function createFieldView(host, options = {}) {
     }, delay);
   }
   // Attach the board only after synchronous setup completes; enable3d also guards late arrivals.
-  const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => (THREE && pack ? enable3d(THREE, pack) : false), () => false);
+  const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => {
+    // ★ 2026-12-02：记录 boardReady 拿到什么（enable3d 不执行时就是这里某个为空）。
+    globalThis.__sp3dBR = { three: !!THREE, pack: !!pack };
+    return THREE && pack ? enable3d(THREE, pack) : false;
+  }, (e) => { globalThis.__sp3dBR = { err: String(e && e.message || e).slice(0, 70) }; return false; });
   let boardRetry = null;
   function retryBoard() {
     // ★ 2026-12-02：守卫与每一步都记录到 __sp3d，?boarddiag=1 时可读出断点。
