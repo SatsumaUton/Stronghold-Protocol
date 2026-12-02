@@ -905,7 +905,9 @@ export function installContentSet({ store = appStore, data = dataStore, net = ap
       // ⚠ 判据用房间 content 的 cs（与 tell 一致）：roomCs() 只认「非官方插件集」
       //   （content.vanilla === false），版本房的 vanilla 是 true，用它会恒为 null、永远不再重发。
       if (!seat || cur?.room?.content?.cs !== cs) { resendCount = 0; return; }
-      if (seat.content === (resendOk ? 'ready' : 'failed')) { resendCount = 0; return; }
+      // 座位已被服务端标定（ready 或 failed）就说明消息到了：不再打扰服务端。
+    // 原来是「只和本次 ok 对应的状态比」，座位先被别的路径标成 ready 时仍会继续重发。
+    if (seat.content === 'ready' || seat.content === 'failed') { resendCount = 0; return; }
       resendCount++;
       tell(cs, resendOk);
     }, RESEND_MS);
