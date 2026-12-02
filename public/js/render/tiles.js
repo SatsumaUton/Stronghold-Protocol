@@ -278,6 +278,7 @@ export class TileField {
 
   /** Let an external (3D) board layer draw the board: only highlights / airflow / grid queries stay here. */
   setExternal(on) {
+    globalThis.__spExt = on;
     const next = !!on;
     if (next === this.external) return;
     this.external = next;

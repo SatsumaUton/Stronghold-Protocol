@@ -293,6 +293,9 @@ export async function createFieldView(host, options = {}) {
       const cv3 = globalThis.__sp3dCv;
       rows.push(['3D 画布在 DOM', cv3 ? String(document.contains(cv3)) : '(未创建)']);
       if (cv3) { const r3 = cv3.getBoundingClientRect(); rows.push(['3D 画布尺寸', cv3.width + 'x' + cv3.height + ' css=' + Math.round(r3.width) + 'x' + Math.round(r3.height)]); }
+      rows.push(['setExternal', String(globalThis.__spExt)]);
+      rows.push(['3D 时有 stageRec', String(globalThis.__spStageAt3d)]);
+      rows.push(['setStage 次数', String(globalThis.__spStageSet || 0)]);
       rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
       rows.push(['3D 关闭来自', String(globalThis.__sp3dDisableAt || '-')]);
       rows.push(['3D 失败原因', String(globalThis.__sp3dErr || '-')]);
@@ -683,7 +686,8 @@ export async function createFieldView(host, options = {}) {
     // ★ 2026-12-02 回滚：隐藏 2D 画布会让「3D 没真正建出来」时画面全空（干员看不见）。
       backdrop.visible = false;
       b.setArea(boardArea(viewKind(camKind, camOpts)));
-      if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); }
+      globalThis.__spStageAt3d = !!stageRec;
+    if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); globalThis.__spStageSet = (globalThis.__spStageSet || 0) + 1; }
       b.setFocus(camRect());
       b.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null);
       tiles.project(cam, true);
