@@ -71,6 +71,7 @@ import { CoveredVersionVote } from './ui/versionVote.js';
 import { installRehearsal } from './battle/rehearsal.js';
 import { recordResult, installStatsRecorder } from './ui/stats.js';
 import { installLoadoutSync, installOwnershipSync, installDiySync, installSkinsSync, installCardSync, installSettingsViews, loadoutStore } from './ui/loadoutSync.js';
+import { installAccountSettingsBridge } from './ui/accountSettingsBridge.js';
 import { startBuildGuard } from './ui/buildGuard.js';
 import { startStickyNode } from './ui/stickyNode.js';
 import { installAccountObserver } from './ui/accountObserver.js';
@@ -744,6 +745,8 @@ async function boot() {
   // the loadout / 干员持有 / 自选 settings by operator, shown for the data on screen (DESIGN §35.23; a v1 store migrates)
   installSettingsViews();
   installLoadoutSync({ net });
+  // 账号云端设置落盘后让 store 重读（换设备 / 多设备即时同步的基础）
+  installAccountSettingsBridge();
   installOwnershipSync({ net });
   installDiySync({ net });
   // 干员皮肤 (docs/SKINS.md): keeps the server's copy of this browser's chosen appearances current (room.skins), from

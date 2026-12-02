@@ -720,6 +720,9 @@
         }
       }
       applyingRemote = false;
+      // ★ 2026-12-02：云端数据已写回 localStorage，通知游戏页面重读。
+      //   不广播的话，各 store 仍是模块加载时那份旧值 —— 换设备后界面看不到云端的设置。
+      try { window.dispatchEvent(new Event('sp-prefs-pulled')); } catch { /* ignore */ }
       if (Object.keys(merge).length) {
         const m = await api('/api/prefs/merge', {
           method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ domains: merge }),
@@ -730,6 +733,39 @@
       syncReady = true;
       for (const domain of recover) schedulePush(domain);
     } catch { /* 离线时保持本地 */ }
+  }
+
+  // ★ 2026-12-02 多设备即时同步：每 20 秒问一次「我的设置版本变了吗」。
+  //   变了就只拉那一个 domain、落盘，再发 sp-prefs-pulled 让游戏的 store 重读。
+  //   自己刚推上去的版本号已经记在 prefVersions 里，所以不会自己拉自己。
+  async function pollPrefVersions() {
+    if (!state.user || applyingRemote) return;
+    try {
+      const r = await api('/api/prefs/versions');
+      if (!r.body || !r.body.ok) return;
+      const remote = r.body.versions || {};
+      const changed = [];
+      for (const [domain, v] of Object.entries(remote)) {
+        if (!PREF_MAP[domain]) continue;
+        if (Number(v) > Number(prefVersions[domain] || 0)) changed.push(domain);
+      }
+      if (!changed.length) return;
+      applyingRemote = true;
+      try {
+        for (const domain of changed) {
+          const g = await api('/api/prefs/' + domain);
+          if (!g.body || !g.body.ok) continue;
+          const key = PREF_MAP[domain];
+          try { localStorage.setItem(key, JSON.stringify(g.body.payload)); } catch { /* ignore */ }
+          prefVersions[domain] = Number(g.body.version || remote[domain] || 0);
+        }
+      } finally { applyingRemote = false; }
+      try { window.dispatchEvent(new Event('sp-prefs-pulled')); } catch { /* ignore */ }
+    } catch { /* 离线 / 未登录时静默 */ }
+  }
+  if (!window.__spPrefsPollStarted) {
+    window.__spPrefsPollStarted = true;
+    setInterval(pollPrefVersions, 20_000);
   }
 
   function schedulePush(domain) {

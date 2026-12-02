@@ -1945,6 +1945,17 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
     const u = await currentUser(req);
     if (!u) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
 
+    // ★ 2026-12-02 多设备即时同步：只回各 domain 的版本号（几十字节），
+    //   客户端每 20 秒问一次，发现变了才去拉全量。
+    if (method === 'GET' && pathname === '/api/prefs/versions') {
+      const u2 = await currentUser(req);
+      if (!u2) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+      const [rows] = await db().query('SELECT domain, version FROM user_prefs WHERE user_id = ?', [u2.id]);
+      const versions = {};
+      for (const r of rows) versions[r.domain] = Number(r.version);
+      return sendJson(res, 200, { ok: true, versions });
+    }
+
     if (method === 'GET' && pathname === '/api/prefs') {
       const [rows] = await db().query('SELECT domain, payload, version, updated_at FROM user_prefs WHERE user_id = ?', [u.id]);
       const domains = {};
