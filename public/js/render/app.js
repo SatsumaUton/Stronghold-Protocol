@@ -284,7 +284,24 @@ export async function createFieldView(host, options = {}) {
       box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483000;background:rgba(0,0,0,.88);'
         + 'color:#8ef;font:12px/1.5 ui-monospace,monospace;padding:10px 12px;border:1px solid #4ed8af;'
         + 'border-radius:6px;white-space:pre;pointer-events:none';
-      box.textContent = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
+      const text = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
+      box.textContent = text;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '复制诊断信息';
+      btn.style.cssText = 'display:block;margin-top:8px;padding:8px 14px;pointer-events:auto;cursor:pointer;'
+        + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
+      btn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(text + '\nUA: ' + navigator.userAgent);
+          btn.textContent = '已复制，粘贴到对话里';
+        } catch {
+          btn.textContent = '复制失败：请长按上面的文字手动选择';
+          box.style.pointerEvents = 'auto';
+          box.style.userSelect = 'text';
+        }
+      });
+      box.appendChild(btn);
       document.body.appendChild(box);
     })();
   }
