@@ -222,11 +222,17 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     await actions.echoGiveUp();
   };
   const quit = async () => {
+    // ★ 2026-12-02：以前没有 try/finally —— quitMatch 抛出非 NOT_IN_ROOM / WRONG_PHASE
+    //   的错误码（观战者离开时会这样）时，setBusy(null) 不执行，按钮永久停在 loading，
+    //   玩家看到的就是「点了没反应、退不出去」。现在无论成败都收尾。
     setBusy('quit');
-    // 深潜房里「离开房间」是退出，不是放弃 —— 只有非深潜对局才走这里
-    await quitMatch();
-    setBusy(null);
-    onClose();
+    try {
+      await quitMatch();
+    } catch { /* 服务端拒绝也要放人走：本地已写 matchExitAt，页面会回大厅 */ }
+    finally {
+      setBusy(null);
+      onClose();
+    }
   };
   const giveUp = async () => {
     setBusy('giveup');
@@ -283,14 +289,26 @@ export function ExitModal({ open, onClose, solo, onAway }) {
            深潜是跑团式玩法：**「放弃深潜」是结束这一局的唯一入口**，
            「直接关掉页面」走 24 小时存档，才是正常的退出方式。
            所以深潜房不再给「离开房间」；非深潜对局保持上游原样（一个「离开/放弃」按钮）。 */ null}
-      ${echo ? null : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
-        onClick=${quit}>${t(w.quit)}<//>`}`}>
+      ${echo
+        ? (solo ? html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+            onClick=${quit}>${t('离开房间（保留存档）')}<//>` : null)
+        : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+            onClick=${quit}>${t(w.quit)}<//>`}`}>
     <div class="exitm">
       ${solo
         ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
         : html`<p>${tParts('{away}：由 AI 托管你的席位（自动部署、准备与选择），随时可以返回。', { away: html`<b class="t-ice">${t('暂离')}</b>` })}</p>
                <p>${quitLine}</p>`}
-      ${(solo || loneHuman) ? html`<div class="exitm__save" role="note">
+      ${echo && solo ? html`<div class="exitm__save" role="note">
+      <b class="exitm__save-t">${t('离开房间不会丢掉这次深潜')}</b>
+      <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：直接离开房间或关掉页面，下次进「深渊回响」可以接着打。')}</span>
+      <span class="exitm__save-hard">${t('只有点「放弃深潜」才会结算并结束这次深潜。')}</span>
+    </div>` : null}
+    ${echo && !solo ? html`<div class="exitm__save" role="note">
+      <b class="exitm__save-t">${t('多人深渊回响只能放弃深潜')}</b>
+      <span class="exitm__save-d">${t('和队友一起的深潜没有单人存档，要结束只能发起「放弃深潜」并由所有存活玩家同意。')}</span>
+    </div>` : null}
+    ${(solo || loneHuman) && !echo ? html`<div class="exitm__save" role="note">
         <b class="exitm__save-t">${t('想留着这局？直接关掉页面就行')}</b>
         <span class="exitm__save-d">${t('24 小时内用同一浏览器打开本站会自动回到这一局；换设备就在大厅右上角点「恢复对局」。')}</span>
         <span class="exitm__save-hard">${t('这 24 小时从你关掉页面那一刻开始算，中途去玩别的对局也照样走，到点就会自动放弃 —— 大厅里会一直显示还剩多久。')}</span>

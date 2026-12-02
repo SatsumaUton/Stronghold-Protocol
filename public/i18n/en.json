@@ -3731,5 +3731,11 @@
   "离开房间": "Leave Room",
   "已保存的自选编队不在本版可选范围内，因此没有生效，请重新选择": "The saved self-select squad is not selectable in this version, so it was not applied. Please choose again.",
   "你已有一间正在进行对局的房间，请先结束或离开它": "You already have a room with a match in progress. Finish or leave it first.",
-  "你已在另一个房间上有一间房（{code}），请先离开或结束它": "You already have a room on another node ({code}). Leave or finish it first."
+  "你已在另一个房间上有一间房（{code}），请先离开或结束它": "You already have a room on another node ({code}). Leave or finish it first.",
+  "离开房间（保留存档）": "Leave room (save kept)",
+  "离开房间不会丢掉这次深潜": "Leaving the room does not lose this dive",
+  "单人深渊回响有 24 小时存档：直接离开房间或关掉页面，下次进「深渊回响」可以接着打。": "A solo Deep Echo keeps a 24-hour save: leave the room or just close the page, and continue from the Deep Echo entry next time.",
+  "只有点「放弃深潜」才会结算并结束这次深潜。": "Only 放弃深潜 settles and ends this dive.",
+  "多人深渊回响只能放弃深潜": "A co-op Deep Echo can only end by giving up",
+  "和队友一起的深潜没有单人存档，要结束只能发起「放弃深潜」并由所有存活玩家同意。": "A co-op dive has no solo save; ending it requires starting 放弃深潜 and every surviving player agreeing."
 }
