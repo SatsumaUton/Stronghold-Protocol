@@ -290,6 +290,13 @@ export async function createFieldView(host, options = {}) {
         .map((im) => im.src.replace(location.origin, ''))
         .slice(0, 12);
       rows.push(['破图', broken.length ? broken.length + ' 张' : '无']);
+      // ★ 2026-12-02：3D 已 enabled 但看不到时，靠这几项判断是「没有画布」还是「被盖住」。
+      const cvs = [...document.querySelectorAll('canvas')];
+      rows.push(['画布', cvs.length + ' 个']);
+      cvs.forEach((c, i) => {
+        const cs = getComputedStyle(c);
+        rows.push(['  #' + i, c.width + 'x' + c.height + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height) + ' z=' + (cs.zIndex || 'auto') + ' op=' + cs.opacity + ' vis=' + cs.visibility]);
+      });
       for (const u of broken) rows.push(['  ✗', u]);
       const text = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
       box.textContent = text;
@@ -300,7 +307,7 @@ export async function createFieldView(host, options = {}) {
         + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
       btn.addEventListener('click', async () => {
         try {
-          const extra = '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
+          const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
           await navigator.clipboard.writeText(text + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
         } catch {
@@ -698,6 +705,7 @@ export async function createFieldView(host, options = {}) {
    * BOARD3D_STABLE_MS counts as a failed try; after BOARD3D_RETRY_MS.length failures the view stays on the 2D board.
    */
   function onBoard3dLost() {
+    globalThis.__sp3dLost = (globalThis.__sp3dLost || 0) + 1;
     console.warn('[render] WebGL context of the 3D board lost: 2D board until it can be rebuilt');
     const quick = performance.now() - recover.since < BOARD3D_STABLE_MS;
     disable3d();
