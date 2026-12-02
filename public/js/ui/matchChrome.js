@@ -320,10 +320,6 @@ export function StepHeader({ step, of, title, micro, pub, total, onExit, extra =
       <div class=${`stephead__mode${extra ? ' has-extra' : ''}`}>
         ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
         ${pub?.test ? html`<${TestMark} />` : null}
-      </div>
-      <div class=${`stephead__mode${extra ? ' has-extra' : ''}`}>
-        ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
-        ${pub?.test ? html`<${TestMark} />` : null}
         ${extra}
       </div>
       <i class="stephead__sep" aria-hidden="true"></i>
@@ -331,7 +327,6 @@ export function StepHeader({ step, of, title, micro, pub, total, onExit, extra =
       <${MicroLabel} tone="mint" class="stephead__micro">${micro}</${MicroLabel}>
     </div>
     <div class="stephead__right">
-      ${extra}
       ${status ? html`<div class="stephead__status">${status}</div><i class="stephead__sep" aria-hidden="true"></i>` : null}
       <${GuideButton} class="stephead__guide" variant="secondary" />
       <${Countdown} deadline=${pub?.deadline} total=${total ?? undefined} size="md" />
