@@ -8088,6 +8088,8 @@ git stash pop                            # 确认无误后恢复
 | 「官方包里没有这个文件」 | 路径不同，功能在别的目录 | §9.59-6 |
 | CSS mask 元素（开局动画装饰）整体消失 | 素材 URL 是跨域外链且资源站不发 CORS | §9.60 |
 | 某个素材请求走了 `assets.luobomiao.love` | 取值没过 `sameOriginAsset()` | §9.60 |
+| 3D 棋盘没有地图贴图 / 画出来不对 | 场景纹理被重压缩（只查了“文件在”没查内容） | §9.61 |
+| 换了素材但画面还是旧的 | `/assets/**` 1 天缓存，URL 没换 | §9.61 |
 
 
 #### 附：`/healthz.build` 是**启动时**的快照，不是实时值（2026-12-02 实测）
@@ -8554,6 +8556,144 @@ console.log(document.querySelector('.pboot__ring')?.getAttribute('style'));
 | `public/js/ui/skins.js` | 删掉私有同名实现，改为 `import { sameOriginAsset } from './assetUrls.js'` |
 
 验证：`test/ui` 2228/18（与改前一致）、`seat-art` 19/0、`named-imports` 0、`未定义符号` 1/0。
+
+---
+
+#### 9.61 素材必须核对**内容**，不能只查存在性（2026-12-02，3D 棋盘贴图不出来的根因）
+
+**一句话**：`public/assets` / `shared/assets` 里“文件都在、返回都是 200”，**不等于能用**。
+本服 `local/scene/` 的 3D 纹理曾被重新压缩成缩水版，文件数一个不缺、每个都 200，
+但 3D 棋盘画不出贴图。**判断素材是否完好必须比内容（大小/哈希），不能只比存在性。**
+
+---
+
+##### 现象与排查过程（可当模板）
+
+| 阶段 | 观察到 | 结论 |
+|---|---|---|
+| 1 | `local-assets.json` 有 `map/autochess` 14 条、`scene/*` 22 组 | 清单正常 |
+| 2 | 所有素材请求 **200**，大小从几十 KB 到 3 MB 都有 | “素材不缺”——**这里是错的判断** |
+| 3 | 官方完整包能出图、我们（含原版代码）不能出 | ★ **同一份代码，换素材就好了** → 差异在素材**内容** |
+| 4 | 逐文件比大小 → 22 个 `scene/tex` + `scene.json` 不同 | **根因找到** |
+
+**决定性线索**是第 3 步：**“原版读我们的共享素材出不来，读完整包自带素材就出来了”**
+—— 这句话把范围从代码直接收到素材，比任何诊断打点都快。
+
+---
+
+##### 实测的缩水比例（务必引以为戒）
+
+| 文件 | 官方 | 本服（压坏的） | 比例 |
+|---|---|---|---|
+| `TX_AutochessSand_A.png`（棋盘反照率） | 3194 KB | 1876 KB | **59%** |
+| `TX_AutochessSand_background_A.png`（背景） | 225 KB | 118 KB | **52%** |
+| `TX_AutochessSand_shuidi_A.png`（水面） | 1270 KB | 810 KB | **64%** |
+| `TX_Syracuse_metro_D.png` | 5024 KB | 3204 KB | **64%** |
+
+`A` = **albedo（反照率/漫反射贴图）**，就是“地图贴图”本身。
+另有 `local/fx/prefabs` 下 365 个 JSON 大小不同（普遍差 17 字节，多半是空白/键序，无影响）。
+
+---
+
+##### 官方的压缩规格（`docs/ASSETS.md`，**不是随便压**）
+
+> Normal, metallic-gloss and emission copies are **lossless WebP** (emission only when the
+> material's `_EMISSION` keyword is on; **lossy 4:2:0 was turning saturated lights grey**);
+> **albedo and lightmaps stay lossy quality 95**; `env` stays PNG.
+
+| 贴图类型 | 规格 | 能不能自己重压 |
+|---|---|---|
+| **albedo（`_A`）/ lightmap（`lm*`）** | lossy **quality 95** | 能压，但**不许压到更低** |
+| **normal（`_N`）/ gloss（`_M`）/ emission（`_E`）** | **lossless** | ❌ **绝对不能有损** |
+| **env** | PNG | ❌ 不许换格式 |
+
+**教训**：用别的工具把整个 `local/scene` 目录“统一压一遍”，会把这三档全压成同一档，
+法线变灰、反照率失真。**正确做法只有一个**：
+
+```bash
+python tools/local-extract/extract.py --only scene
+```
+
+它内部按类型分流，不要手工重压。
+
+---
+
+##### 第二个坑：`/assets/**` 有 1 天缓存，换文件必须换 URL
+
+`server/http/files.js`：
+
+```js
+const LONG_CACHE_DIRS = ['assets', 'fonts', 'vendor'];           // 首个路径段
+if (mountName === 'public' && … LONG_CACHE_DIRS.includes(segments[0])) return LONG_CACHE;  // max-age=86400
+if (/(^|&)v=/.test(query)) return IMMUTABLE_CACHE;               // ?v= → 一年 immutable
+```
+
+而图片是 `assets.image()` → `loadImageElement()` → **`img.src = url`，无任何 cache 控制**。
+所以**改了磁盘文件，浏览器最长 24 小时内还是旧图**（“文件已经修好、画面却没变”就这个原因）。
+
+**修法：给 URL 挂内容指纹**（本服已做在 `render/board3d/load.js`）：
+
+```js
+// 用清单已有的 w/h/webp/kind 算指纹，不额外发请求
+function __spFingerprint(entry, u) {
+  const sig = [e.w, e.h, e.webp, e.kind].filter((v) => v != null).join('-');
+  if (!sig) return u;
+  let h = 0;
+  for (const ch of sig) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return u + (u.includes('?') ? '&' : '?') + 'v=' + h.toString(36);
+}
+// /assets/local/scene/tex/TX_AutochessSand_A.webp?v=1kn1r2u
+```
+
+**什么时候该加指纹**：会被浏览器直接当图片/模型取用、且清单里有元数据可算的素材。
+**不用加**：`assets.json` 的 `ui` 段已经过 `sameOriginAsset()`（§9.60）、代码文件本身是 `no-cache`。
+
+---
+
+##### 核对素材的命令（每次更新素材后跑一次）
+
+```bash
+# 官方完整包 vs 本服：只报「存在但内容不同」的（这才是真问题）
+node -e "
+const fs=require('fs'),crypto=require('crypto');
+const P='_pkg041/Stronghold-Protocol/public/assets', O='shared/assets';
+const h=p=>crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+const walk=(d,b=d,o=new Map())=>{for(const e of fs.readdirSync(d,{withFileTypes:true}))
+  {const p=d+'/'+e.name; e.isDirectory()?walk(p,b,o):o.set(p.slice(b.length+1),p)} return o};
+const pk=walk(P), ou=walk(O); let diff=[];
+for(const [r,p] of pk){const q=ou.get(r); if(!q) continue;
+  if(h(p)!==h(q)) diff.push([r, fs.statSync(p).size, fs.statSync(q).size]);}
+console.log('内容不同:', diff.length);
+for(const d of diff.slice(0,20)) console.log('  ', d[0], d[1], '→', d[2]);
+"
+```
+
+**只看“缺失 0”会漏掉这类问题**——缺失为 0、但内容全错，是最难查的一种。
+
+---
+
+##### 本次处置
+
+| 动作 | 范围 |
+|---|---|
+| 全量用官方版本覆盖 | `local/scene`（229 个）+ `local/map`（77 个） |
+| 核对结果 | **大小相同 229 / 仍不同 0 / 缺失 0** |
+| 加缓存指纹 | `render/board3d/load.js` 两处 `url()` |
+| 备份 | `backups/scene-tex-20261202-215718`、`backups/scene-full-20261202-215833` |
+| 未处理（无影响） | `local/fx/prefabs` 365 个 JSON 的小幅空白差异 |
+
+**结果**：3D 棋盘贴图正常显示。
+
+---
+
+##### 与 §9.60 的分工
+
+| 节 | 管什么 |
+|---|---|
+| §9.60 | **地址**：外链 → 同源（本站优先、资源站兜底） |
+| **§9.61** | **内容**：文件必须与官方**逐字节一致**（或按官方规格重新提取），且换内容要换 URL |
+
+两条都要过：地址对了但内容是缩水的，照样画不出来。
 
 ---
 
