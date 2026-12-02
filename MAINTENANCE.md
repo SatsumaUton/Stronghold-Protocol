@@ -8099,3 +8099,60 @@ git stash pop                            # 确认无误后恢复
 
 **副作用**：build 不一致时，版本守卫会让一部分玩家看到「服务器已更新」、另一部分看不到。
 所以版本类问题排查完，顺手把空闲节点重启一遍让 build 收敛。
+
+#### 9.57 「部分区域无法放置干员」的根因与修复方向（2026-12-02，**未完成**）
+
+**现象**：玩家反馈对局准备阶段有些格子放不下干员，官方原版能放。
+
+**已定位的根因**（有硬证据）：
+
+本服 `data/stages.json` 的 `rows` / `tiles` 与官方关卡文件
+（`.cache/gamedata/levels/activities/<活动>/level_*.json` 的 `mapData.map` + `mapData.tiles`）
+在**可部署区内存在系统性偏差**。以 `act1autochess_m01` 为例，按官方的行序（`map[H-1-r]`）
+逐格比对 board 9–12 × 2–10：
+
+```
+翻转 H-1-r：相同 21 / 不同 15
+  (9,5)  我们=tile_forbidden   官方=tile_road      ← 官方能放，我们判死
+  (9,6)  我们=tile_forbidden   官方=tile_road
+  (9,7)  我们=tile_forbidden   官方=tile_road
+  (10,3) 我们=tile_fence_bound 官方=tile_road
+  (10,5) 我们=tile_fence_bound 官方=tile_road
+  (10,6) 我们=tile_fence_bound 官方=tile_road
+不翻转：相同 11 / 不同 25
+```
+
+`tile_forbidden` 的 `buildable` 是 `NONE` → `deploySets` 不收 → 客户端 `canPlace` 拒绝、
+服务端 `buildDeployMap` 也不收。所以**两边一致地拒绝**，玩家看到的就是「这块放不了」。
+方向搞反了：不是少算格子，是**地形本身认错了**。
+
+**现有的红灯就是判据**：
+
+```
+test/match/playtest5-deploy.test.js
+  ✖ independent check against the raw official level files
+    act1autochess_m01 normal board 9,3 = stage 9,3    'melee' !== null
+```
+
+这条测试（用户 playtest #5 item 7 时写的）逐格比对「服务端 deploy 图 == 官方关卡文件」。
+**它红了就代表地形数据与官方不一致** —— 以后这类问题先跑它。
+
+**为什么上次修好了又出现**：上次修的是 **boss 场地**的行序映射
+（`ConvertChessPositionInfoToBossMap` / `player_map_ud_offset`），
+**normal 场地的地形来源本身就没和官方对齐过**。所以 boss 场对了、normal 场还错。
+
+**修复方向（下一轮执行，不要凭猜）**：
+
+1. 先确认 `data/stages.json` 的 `rows` 到底是怎么从官方 `map` 生成的
+   （`tools/build-data.mjs` 里 `rows` / `glyphTiles` 的构建段，约 2500–2610 行），
+   特别确认**是否漏了某些字符映射**（`tile_forbidden` / `tile_fence_bound` 被错误套用）。
+2. 拿 `level_act1autochess_01.json` 逐格导出一份「官方期望的 tileKey 表」，
+   与 `stages.json` 的逐格 diff，确认偏差是**整行错位**还是**个别字符映射错**。
+   上面 15/30 的偏差率偏高，更像**行序或列偏移**问题，而不是零星字符错。
+3. 修 `tools/build-data.mjs` 并 `node tools/build-data.mjs` 重新生成 `data/stages.json`。
+4. **断言必须变绿**：`node --test test/match/playtest5-deploy.test.js` 与
+   `test/match/board.test.js` 都要 0 失败（后者校验 server 图 == stages.json 静态表，
+   前者校验两者 == 官方关卡文件）。
+5. 部署时注意 `data/` 是 junction，换数据要**全节点同时切**并备份。
+
+> ⚠ 不要用「客户端按 tiles 兜底补齐」的方式绕过：地形认错了，补出来的也是错的格子。
