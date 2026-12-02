@@ -59,6 +59,10 @@ import {
   applyUiTheme, bindThemeSettings, bootUiThemes, composeLocalManifest, importedThemeGroups, onImportedThemeGroups, syncThemeVoiceVolume,
 } from '../uiTheme.js';
 import { data } from '../data.js';
+// ★ 2026-12-02（维护者：设置了「骷髅手指光标」却看不到）：0.4.1 的 settings.js 在这里
+//   import 了 applyCursor 并在设置变更/启动时各调一次；本服合并时把这条接线丢了，
+//   ui/cursor.js 变成死代码，所以开关打开了也没有任何效果。按上游补回。
+import { applyCursor } from './cursor.js';
 import { askPersistStorage, importSupport, storagePersisted } from '../assetCache.js';
 import { assetImport, pruneImportedAssets } from '../assetPack.js';
 import { cosmetics } from '../cosmetics.js';
@@ -91,6 +95,7 @@ settingsStore.subscribe((s) => {
   audio.setVoiceLang(s.voiceLang, s.voiceOverrides);
   audio.setVoiceNative(s.voiceNative);
   applyTextSize(s.textSize);
+  applyCursor(s.arknightsCursor);
   applyUiTheme(s.uiTheme);
   syncThemeVoiceVolume();
 });
@@ -99,7 +104,7 @@ audio.setVoiceLang(settingsStore.get().voiceLang, settingsStore.get().voiceOverr
 audio.setVoiceNative(settingsStore.get().voiceNative);
 // before the first render (main.js boot renders after its imports ran): the stored step is on screen without a flash
 applyTextSize(settingsStore.get().textSize);
-
+applyCursor(settingsStore.get().arknightsCursor);
 /** @param {Partial<ReturnType<typeof sanitizeSettings>>} patch */
 export function updateSettings(patch) {
   settingsStore.set(sanitizeSettings({ ...settingsStore.get(), ...patch }));
@@ -230,7 +235,7 @@ function HotkeySection({ keys, touchUi }) {
   </ul>
   <p class=${cx('set-keys__note', note?.warn && 'is-warn')} role="status" aria-live="polite">${status}</p>`;
   return html`<section class="set-keys" aria-labelledby="set-keys-title">
-    <${SetHead} id="set-keys-title" icon="key" title=${t('快捷键')} micro="HOTKEYS">
+    <${SetHead} id="set-keys-title" title=${t('快捷键')} micro="HOTKEYS">
       <${Button} variant="ghost" size="sm" icon="refresh" class="set-keys__reset" disabled=${isDefaultHotkeys(keys)}
         onClick=${() => { setWaiting(null); updateSettings({ keys: DEFAULT_HOTKEYS }); setNote({ text: t('已恢复默认快捷键') }); }}>${t('恢复默认')}<//>
     <//>
@@ -271,8 +276,8 @@ function DiagSection() {
     setNote(ok ? 'copied' : 'refused');
   };
   return html`<section class="set-diag" aria-labelledby="set-diag-title">
-    <${SetHead} id="set-diag-title" icon="warn" title=${t('问题反馈')} micro="DIAGNOSTICS">
-      <${Button} variant="ghost" size="sm" icon="copy" class="set-diag__copy" data-testid="diag-copy" onClick=${copy}>${t('复制诊断信息')}<//>
+    <${SetHead} id="set-diag-title" title=${t('问题反馈')} micro="DIAGNOSTICS">
+      <${Button} variant="ghost" size="sm" class="set-diag__copy" data-testid="diag-copy" onClick=${copy}>${t('复制诊断信息')}<//>
     <//>
     <p class="set-hint">${t('遇到问题时，复制诊断信息并粘贴到 GitHub issue 中，开发者就能看到出错时的情况。诊断信息只在本机生成，不会自动上传；玩家名和房间号会被替换。')}</p>
     <div class="set-diag__meta">
@@ -310,7 +315,7 @@ function CosmeticSection() {
   if (!list.length) {
     if (!hasAnySkinChoices()) return null;
     return html`<section class="set-plugins" aria-labelledby="set-skins-title" data-testid="personal-plugins">
-      <${SetHead} id="set-skins-title" icon="image" title=${t('外观插件')} micro="COSMETIC PLUGINS" />
+      <${SetHead} id="set-skins-title" title=${t('外观插件')} micro="COSMETIC PLUGINS" />
       <${OtherSkinsRow} value=${s.otherSkins !== false} onSet=${(v) => updateSettings({ otherSkins: v })} />
     </section>`;
   }
@@ -323,7 +328,7 @@ function CosmeticSection() {
   }));
   const flip = (id, on) => { const r = setPersonalPlugin(id, on); if ('error' in r) toast(describeError(r.error), 'warn'); };
   return html`<section class="set-plugins" aria-labelledby="set-plugins-title" data-testid="personal-plugins">
-    <${SetHead} id="set-plugins-title" icon="image" title=${t('外观插件')} micro="COSMETIC PLUGINS" />
+    <${SetHead} id="set-plugins-title" title=${t('外观插件')} micro="COSMETIC PLUGINS" />
     <p class="set-hint">${t('只改变你自己看到的画面和声音，不影响其他博士，也不影响战斗；插件为非官方制作。')}</p>
     <${OtherSkinsRow} value=${s.otherSkins !== false} onSet=${(v) => updateSettings({ otherSkins: v })} />
     ${winners.map((w) => html`<p key=${w.name} class="set-hint set-theme-win">${t('{token} 由「{name}」生效', { token: w.name, name: pluginName(list.find((p) => p.id === w.pluginId) || { id: w.pluginId }) })}</p>`)}
@@ -376,7 +381,7 @@ function UiPluginSection() {
     toast(r.error === 'PLUGIN_LIMIT' ? t('最多同时开启 {n} 个界面插件', { n: UI_LIMITS.maxPlugins }) : describeError(r.error), 'warn');
   };
   return html`<section class="set-plugins" aria-labelledby="set-ui-plugins-title" data-testid="ui-plugins">
-    <${SetHead} id="set-ui-plugins-title" icon="dots" title=${t('界面插件')} micro="UI PLUGINS" />
+    <${SetHead} id="set-ui-plugins-title" title=${t('界面插件')} micro="UI PLUGINS" />
     <p class="set-hint">${t('只改变这个浏览器里的界面，不能替你操作对局，也不影响其他博士；插件为非官方制作。')}</p>
     ${!list.length ? html`<p class="set-hint">${t('本服务器没有可开启的界面插件')}</p>` : list.map((p) => {
       const on = onIds.has(p.id);
@@ -447,7 +452,7 @@ function StorageSection() {
     } finally { setPruning(false); }
   };
   return html`<section class="set-storage" aria-labelledby="set-storage-title" data-testid="storage-section">
-    <${SetHead} id="set-storage-title" icon="copy" title=${t('素材存储')} micro="STORAGE">
+    <${SetHead} id="set-storage-title" title=${t('素材存储')} micro="STORAGE">
       <span class="set-storage__actions">
         ${importSupport().ok ? html`<${Button} variant="ghost" size="sm" icon="refresh" data-testid="storage-prune" disabled=${pruning || importing}
           loading=${pruning} onClick=${prune}>${t('清理旧版本素材')}<//>` : null}
@@ -465,10 +470,14 @@ function StorageSection() {
 
 /** The result screen's button plate. A missing sprite falls back to the same CSS wash. */
 /** A settings block title in the S.W.E.E.P. section-caption shape. `children` are the row's actions. */
-function SetHead({ id, title, micro, icon = null, children }) {
-  return html`<div class="set-keys__head sw-sec__head">
-    ${icon ? html`<span class="sw-sec__glyph" aria-hidden="true"><${Icon} name=${icon} /></span>` : null}
-    <span class="set-row__label sw-sec__name" id=${id || undefined}><i>[</i> ${title} <i>]</i>${micro ? html`<${MicroLabel}>${micro}<//>` : null}</span>
+// ★ 2026-12-02（维护者：设置界面要和 0.4.1 一致）：本服曾给每个分区加一个
+//   `sw-sec__glyph` 图标（key / warn / image / copy）。那套 `.sw-sec__*` 是 sweep
+//   扫荡页的样式，被借过来后靠 `transform: translate(-50%, -62%)` 把图标顶到分隔线
+//   上方，且 Icon 组件没有这几个名字 → 显示成灰底破图方块。现已按上游还原：
+//   不加图标、不加 sw-sec__* 类、标题恢复成 0.4.1 的 `[ 标题 ]` 形式。
+function SetHead({ id, title, micro, children }) {
+  return html`<div class="set-keys__head">
+    <span class="set-row__label" id=${id || undefined}>${title}${micro ? html`<${MicroLabel}>${micro}<//>` : null}</span>
     ${children || null}
   </div>`;
 }
