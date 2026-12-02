@@ -9050,3 +9050,160 @@ node tools/check-scene-refs.mjs        # SP_ROOT 或仓库自身
 
 ---
 
+
+---
+
+### 9.65 关停对外服务与测试实例（2026-12-03）
+
+维护者要求「测试版可以关闭了，然后关闭对外公开」。本次做了两件事，**都是可逆的**。
+
+#### 1. 关闭官方 0.4.1 测试实例（3102）
+
+那是 `_pkg041\Stronghold-Protocol` 用**裸 node** 起的对比实例（`node server/index.js`），
+**不在 pm2 里**，关掉不影响 30 个节点：
+
+```powershell
+# 先确认 PID 归属，别误杀节点
+Get-NetTCPConnection -State Listen -LocalPort 3102 | ForEach-Object {
+  Get-CimInstance Win32_Process -Filter "ProcessId=$($_.OwningProcess)" | Select-Object ProcessId, CommandLine
+}
+Stop-Process -Id <PID> -Force
+```
+
+#### 2. 关闭对外公开（停 nginx）
+
+**只杀 nginx 进程是不够的**：`SP-Stack-Watchdog` 每 **2 分钟**跑一次，
+发现 nginx 不在就 `schtasks /Run /TN "SP-Nginx-Start"` 把它拉回来
+（`deploy\_stack-watchdog.ps1` 第 44–65 行）。`SP-Nginx-Start` 本身又是**开机自启**（SYSTEM）。
+所以必须按顺序做三步：
+
+```powershell
+# ① 禁用开机自启
+schtasks /change /tn "SP-Nginx-Start" /disable
+# ② 停掉并禁用看门狗（否则 2 分钟内 nginx 复活）
+schtasks /end    /tn "SP-Stack-Watchdog"
+schtasks /change /tn "SP-Stack-Watchdog" /disable
+# ③ 停 nginx（SESSION 0 的进程用 -s quit 会 Access denied，直接强杀）
+Get-Process nginx -ErrorAction SilentlyContinue | Stop-Process -Force
+```
+
+验证（**必须等过 2 分钟**，否则看不出看门狗是否还在拉）：
+
+```powershell
+Start-Sleep -Seconds 150
+Get-Process nginx -ErrorAction SilentlyContinue          # 应为空
+Get-NetTCPConnection -State Listen -LocalPort 80,443     # 应无输出
+```
+
+实测：等 150 秒后 nginx 仍为 0 个、80/443 未监听、`SP-Stack-Watchdog` 状态 `Disabled`。
+
+#### 影响范围
+
+| 项目 | 状态 |
+|---|---|
+| 公网 `stronghold.luobomiao.love`（80/443） | **不可访问** |
+| 30 个节点（3001–3030）的 `healthz` | 正常，`30/30` |
+| matchmaker（3090） | 正常 |
+| 官方 0.4.1 测试实例（3102） | 已关闭 |
+
+本机与内网仍可直接访问节点端口；只是没有公网入口。
+
+#### 恢复对外
+
+```powershell
+schtasks /change /tn "SP-Nginx-Start" /enable
+schtasks /change /tn "SP-Stack-Watchdog" /enable
+schtasks /run    /tn "SP-Nginx-Start"
+```
+
+`SP-Stack-Watchdog` 恢复后会在 2 分钟内自愈；也可以手动 `/Run` 立即拉起。
+
+#### 注意
+
+- 看门狗注释里提到的 `data\watchdog-disabled` 标记**脚本里并没有真的读**（只写在注释第 51 行），
+  不要以为放那个文件就能停掉看门狗 —— 本次是用**禁用计划任务**做到的。
+- `nginx-autoban.ps1`、`nginx-reload.ps1`、`restart-watch.ps1` **都不会启动 nginx**
+  （只读日志 / 只 reload / 只管节点），所以不需要动它们。
+- 关站期间 `SP-LetsEncrypt-Renew` 会失败（证书续期要过 80 端口校验），
+  长期关站前需要留意证书到期时间；短期关停无影响。
+
+---
+
+### 9.66 只允许域名访问，禁止 IP 直连（2026-12-03）
+
+维护者要求「https://103.40.13.71/ 不能访问，只开放域名访问」。
+
+#### 为什么会漏
+
+用 IP 直连时 `Host` 是 IP，不匹配任何 `server_name`，nginx 会把该端口的
+**default_server** 拿去服务它。改造前 443 没有 default_server，于是
+「唯一那个配了域名的 server 块」被当成了默认 —— 用 IP 也能拿到 200 和整个站点。
+80 端口同理（它的 default_server 就是域名块）。
+
+#### 改法
+
+给 80 / 443 **各补一个 `server_name _` 的 default_server**，非本站域名一律 `return 421`；
+原来的域名块去掉 `default_server` 变成普通监听。
+
+```nginx
+server {
+  listen 80 default_server;
+  server_name _;
+  # root 指向部署根的 acme 目录（本机即 D:/Stronghold-Protocol/acme，见 tools/acme/renew.cjs）
+  location /.well-known/acme-challenge/ { root <部署根>/acme; try_files $uri =404; }
+  location / { return 421; }
+}
+server {
+  listen 443 ssl default_server;
+  http2 on;
+  server_name _;
+  ssl_certificate     ...fullchain.pem;
+  ssl_certificate_key ...privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  location / { return 421; }
+}
+
+# 原来的块只去掉 default_server：
+server { listen 80;  server_name stronghold.luobomiao.love; ... }
+server { listen 443 ssl; server_name stronghold.luobomiao.love; ... }
+```
+
+为什么用 **421** 而不是 444 / 403：421 `Misdirected Request` 的语义正是
+「这个请求被送到了不该处理它的服务器」，排查时最清楚；它也是正常 HTTP 响应，
+不会被客户端当成网络故障反复重试。
+
+#### ⚠ 证书续期没有被误伤
+
+`tools/acme/renew.cjs` 走 **http-01**，token 写到部署根的 `acme/` 目录。
+校验请求的 `Host` 是**域名**，仍落到域名块，`/.well-known/acme-challenge/` 照常可用。
+IP 的 default_server 里也保留了这个 location，作为将来 (Host 被改写成 IP) 的兜底。
+
+#### 生效方式：必须走计划任务，不能直接 `-s reload`
+
+nginx 由 **SYSTEM（Session 0）** 持有，当前登录用户发信号会失败：
+
+```
+nginx: [error] OpenEvent("Global\ngx_reload_xxxx") failed (5: Access denied)
+```
+
+正确做法（走 SYSTEM 的计划任务）：
+
+```powershell
+# 在部署根执行（%SP_ROOT% 即 D:\Stronghold-Protocol）
+nginx\nginx.exe -p nginx -c conf/nginx.conf -t      # 先验语法
+schtasks /run /tn "SP-Nginx-Reload"                 # SYSTEM 权限 reload
+```
+
+`tools/nginx-reload.ps1` 会顺便输出「nginx 进程数」和「HTTPS 首页」两行校验。
+
+#### 验证
+
+| 请求 | 结果 |
+|---|---|
+| `https://103.40.13.71/`（IP） | **421** ✓ |
+| `https://stronghold.luobomiao.love/`（域名） | **200** ✓ |
+| `/mm/api/auth/captcha`、`/mm/api/announcements` | 200 ✓ |
+| `/.well-known/acme-challenge/` | 404（location 命中，续期可用） ✓ |
+| 30 个节点 `healthz` | 30/30 ✓ |
+
+改动前的配置备份在 `nginx/conf/nginx.conf.bak-nodirectip-20261203-012200`。
