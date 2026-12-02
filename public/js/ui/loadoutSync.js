@@ -600,7 +600,49 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
     }
   }
 
-  const offWelcome = net.on('welcome', () => { revision++; lastSent = null; pendingJson = null; seq++; schedule(50); });
+  /**
+   * ★ 2026-12-02（玩家：换到另一台已登录的设备，打开物资调配处看到的还是本机配置）：
+   *   服务端把本账号已保存的设置随 welcome 下发（server/net.js）。
+   *   这里把它采用到本地 store —— 这是跨设备同步此前缺的「拉取」那一半
+   *   （installPrefSync 过去只做「编辑 → 推送」）。
+   *   只采用服务端确实带了值的那几项；采用后**不立刻反推回服务端**，
+   *   避免「刚拉下来又推上去」的无谓流量。
+   * @param {any} msg @returns {boolean} 是否采用了任何一项
+   */
+  function __spAdoptFromWelcome(msg) {
+    if (!msg || typeof msg !== 'object') return false;
+    // msgType → [welcome 上的字段名, store 键, 规整函数]（字段名以 shared/protocol.js 为准）
+    const MAP = {
+      'room.loadout': [['loadout', 'entries', (v) => (v && typeof v === 'object' ? v : {})], ['ops', 'ops', (v) => (v && typeof v === 'object' ? v : {})]],
+      'room.ownership': [['notOwned', 'notOwned', (v) => (Array.isArray(v) ? v : [])]],
+      'room.diy': [['picks', 'diy', (v) => (v && typeof v === 'object' ? v : {})]],
+      'room.card': [['card', null, (v) => v]],
+      'room.skins': [['skins', 'skins', (v) => (v && typeof v === 'object' ? v : {})]],
+    };
+    const specs = MAP[msgType] || [];
+    let adopted = false;
+    for (const [field2, storeKey, clean] of specs) {
+      const v = msg[field2];
+      if (v === undefined || v === null) continue;
+      const patch = {};
+      // card 的 welcome 字段叫 card、store 键是 CARD_KEY（= 'card'）
+      const k = storeKey || field2;
+      patch[k] = clean(v);
+      if (k === 'entries') patch.byChar = null;          // v1 视图作废，强制按干员重建
+      if (k === 'notOwned') patch.notOwnedChars = null;
+      target.set(patch);
+      adopted = true;
+    }
+    return adopted;
+  }
+
+  const offWelcome = net.on('welcome', (msg) => {
+    const adopted = __spAdoptFromWelcome(msg);
+    revision++; lastSent = null; pendingJson = null; seq++;
+    // 刚采用了服务端的值：本地已等于云端，这一轮不推送
+    if (adopted) { edited = false; setState('synced'); return; }
+    schedule(50);
+  });
   const keys = Array.isArray(key) ? key : [key];
   const offStore = target.subscribe((s, prev) => {
     if (keys.some((k) => s[k] !== prev[k])) { revision++; edited = true; schedule(); }

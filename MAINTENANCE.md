@@ -8092,6 +8092,8 @@ git stash pop                            # 确认无误后恢复
 | 换了素材但画面还是旧的 | `/assets/**` 1 天缓存，URL 没换 | §9.61 |
 | 盟约栏被 3D 贴图/主题装饰压住 | 层级链是 `.gm__field(0)` / `.gm__hud(3)` 两层容器，别给元素加 z-index | §9.62 |
 | 对局内某个组件位置和官方不同 | 多半是维护者要求的合法偏离（注释里有日期） | §9.62 |
+| 换到另一台已登录的设备，物资调配处还是本机配置 | `welcome` 不下发玩家设置（只存 session/seat） | §9.63 |
+| 换设备后皮肤/自选编队/技能模组变空 | 同上；同局换设备走座位接管，大厅换设备没走 | §9.63 |
 
 
 #### 附：`/healthz.build` 是**启动时**的快照，不是实时值（2026-12-02 实测）
@@ -8802,6 +8804,126 @@ z-index：①数值不同 1 处（.hub-side，合法）
 | §9.59-1/2 | **组件装饰**与**色值**的偏离 |
 | §9.59-3 | `z-index` 的「主题专用抬高」陷阱 |
 | **§9.62** | **对局内**组件的**合法偏离清单** + 盟约栏层级链 + 全量核查工具 |
+
+---
+
+#### 9.63 玩家设置的跨设备同步（2026-12-02，已修）
+
+**一句话**：玩家的 干员调配 / 潜能·练度 / 干员持有 / 自选编队 / 名片干员 / 皮肤，
+在服务端**只存在 session 和 seat 上，`welcome` 从不带回客户端**。换到另一台已登录的
+设备 = 新 session（这些字段全空）→ 客户端只能显示本机 `localStorage`，
+玩家看到的「没同步」就是这个。
+
+---
+
+##### 数据结构（别搞错三件事）
+
+| 设置 | session 字段 | store 键 | 上报消息字段 | 备注 |
+|---|---|---|---|---|
+| 干员调配 | `session.loadout` | `entries` | `room.loadout { entries }` | 扁平 `{ chessId: { skill, module } }` |
+| 潜能·练度 | `session.ops` | `ops` | 同上 `{ ops }` | |
+| 干员持有 | `session.notOwned` | `notOwned` | `room.ownership { notOwned }` | **数组** |
+| 自选编队 | `session.diy` | `diy` | `room.diy { picks }` | ⚠ session 上是**按版本分键**的 `{ <slug>: {…} }`，客户端是扁平的 |
+| 名片干员 | `session.card` | `card` | `room.card { charId }` | |
+| 皮肤 | `session.skins` | `skins` | `room.skins { skins }` | |
+
+**⚠ 最容易踩的坑**：`session.diy` 是版本映射（`storeDiyFor`），直接下发会错。
+必须用 `pickDiyFor(map, slug)` 取出当前房间那一版（`diySlugOf(session)` 给出 slug）。
+
+---
+
+##### 修复的两个半边
+
+**服务端 `server/net.js`（welcome 组装处）** —— 有值时携带：
+
+```js
+if (session.loadout && typeof session.loadout === 'object') welcome.loadout = session.loadout;
+if (session.ops && typeof session.ops === 'object') welcome.ops = session.ops;
+if (Array.isArray(session.notOwned) && session.notOwned.length) welcome.notOwned = session.notOwned;
+if (session.diy && typeof session.diy === 'object') {
+  const slug = this.handler?.diySlugOf?.(session) || null;
+  const pick = slug && this.handler?.pickDiyFor?.(session.diy, slug);
+  if (pick && typeof pick === 'object') welcome.diy = pick;      // ← 取出当前版本那一份
+}
+if (typeof session.card === 'string' && session.card) welcome.card = session.card;
+if (session.skins && typeof session.skins === 'object' && Object.keys(session.skins).length) welcome.skins = session.skins;
+```
+
+**只在有值时才带** —— 从未改过设置的玩家，welcome 与上游逐字相同。
+
+**`server/lobby.js`** 新增两个方法（`welcomeInfo` 之后）：
+
+```js
+diySlugOf(session) { /* 房间版本 → slug，无房间用 DEFAULT_VERSION */ }
+pickDiyFor(map, slug) { return pickDiyFor(map, slug); }   // 转出 shared/diy.js 的实现
+```
+
+**客户端 `public/js/ui/loadoutSync.js`（`installPrefSync`）** —— 补上「拉取」：
+
+```js
+// msgType → [welcome 字段, store 键, 规整]
+const MAP = {
+  'room.loadout':   [['loadout','entries',…], ['ops','ops',…]],
+  'room.ownership': [['notOwned','notOwned',…]],
+  'room.diy':       [['picks','diy',…]],          // ← 字段名是 picks，store 键是 diy
+  'room.card':      [['card',null,…]],
+  'room.skins':     [['skins','skins',…]],
+};
+const offWelcome = net.on('welcome', (msg) => {
+  const adopted = __spAdoptFromWelcome(msg);
+  revision++; lastSent = null; pendingJson = null; seq++;
+  if (adopted) { edited = false; setState('synced'); return; }   // ← 采用后不反推
+  schedule(50);
+});
+```
+
+**`adopted` 时不留 `pendingJson`、直接 `synced`**：否则刚拉下来的值会被
+「编辑 → 推送」逻辑立刻推回去，白白多一次往返。
+
+---
+
+##### 为什么换设备在同一局里是好的、在大厅里是坏的
+
+`lobby.js` 的**座位接管**流程（§「更换设备后保存的甄选干员…」）已经把
+`SEAT_SETTING_FIELDS`（`loadout/ops/notOwned/diy/card` + `skins`）从旧座位灌进新 session，
+所以**同一局换设备**是对的。
+
+但那个流程只在「接管同一个座位」时跑。**新设备登录进大厅、还没坐进座位**时，
+`session` 是全新的空对象 → welcome 什么都不带 → 客户端显示本机配置。
+这才是玩家报的「物资调配处还是本设备的配置」。
+
+---
+
+##### 检查这套东西有没有坏
+
+```bash
+# 服务端是否真的下发（G 门）
+grep -n 'welcome.loadout' server/net.js
+grep -n 'diySlugOf' server/net.js server/lobby.js
+# 客户端是否真的采用
+grep -n '__spAdoptFromWelcome' public/js/ui/loadoutSync.js
+```
+
+线上验证（浏览器 Console，登录后看一次 welcome）：
+
+```js
+// 在 net.on('welcome') 收到的那一帧上，这些键应出现在服务端确有设置时
+// loadout / ops / notOwned / diy / card / skins
+```
+
+**这次改动 `server/**` 必须重启节点**（2026-12-02 已重启全部 30 个，
+`app=0.4.1`，`net.js` / `lobby.js` 的新代码在 node-1/5/15/30 均已确认。
+
+---
+
+##### 与 §9.61 / §9.62 的区别
+
+| 节 | 内容 |
+|---|---|
+| §9.60 | 素材**地址**同源化 |
+| §9.61 | 素材**内容**必须与官方一致（+ 缓存指纹） |
+| §9.62 | 对局内**层级**的合法偏离清单 |
+| **§9.63** | 玩家**设置**的跨设备同步（welcome 缺「拉取」半边） |
 
 ---
 

@@ -974,6 +974,31 @@ export class Network {
       if (session.adminTool === true) welcome.adminCode = true;
     if (session.gameTool === true) welcome.gameTool = true;
     if (session.aiTakeoverFrom) { welcome.takeoverFrom = session.aiTakeoverFrom; session.aiTakeoverFrom = null; }
+    // ★ 2026-12-02（玩家：换到已登录的设备打开物资调配处，看到的是这台设备的本地配置）：
+    //   玩家的 干员调配 / 潜能·练度 / 干员持有 / 自选编队 / 名片干员 / 皮肤 都存在 session 上，
+    //   换设备 = 新 session（这些字段全空）→ 客户端只能拿本机 localStorage 显示，看起来「没同步」。
+    //   座位上的同一批字段（SEAT_SETTING_FIELDS + skins）是持久化的（server/persist/persister.js），
+    //   接管座位的流程（lobby.js §「更换设备后保存的甄选干员…」）也把它们的值灌进新 session，
+    //   但 welcome 从来不带回来。这里把它们下发：客户端据此覆盖本地存储，
+    //   从而实现「云端为准、本地兜底」的跨设备一致。
+    //   只在**有值**时携带，所以从未改过设置的玩家的 welcome 与上游逐字相同。
+    if (session.loadout && typeof session.loadout === 'object') welcome.loadout = session.loadout;
+    if (session.ops && typeof session.ops === 'object') welcome.ops = session.ops;
+    if (Array.isArray(session.notOwned) && session.notOwned.length) welcome.notOwned = session.notOwned;
+    if (session.diy && typeof session.diy === 'object') {
+      // session.diy 是**按版本分键**的（{ <slug>: { slotId: pick } }），客户端的 diy 是扁平的，
+      // 所以这里取出当前房间那一版（没有就退回默认版），而不是整张映射。
+      try {
+        const slug = this.handler?.diySlugOf?.(session) || null;
+        const pick = slug && this.handler?.pickDiyFor?.(session.diy, slug);
+        if (pick && typeof pick === 'object') welcome.diy = pick;
+      } catch (e) { this.log.warn('[net] diy for welcome failed', e); }
+    }
+    if (typeof session.card === 'string' && session.card) welcome.card = session.card;
+    if (session.skins && typeof session.skins === 'object' && Object.keys(session.skins).length) welcome.skins = session.skins;
+    if (typeof session.loadoutCs === 'string') welcome.loadoutCs = session.loadoutCs;
+    if (typeof session.notOwnedCs === 'string') welcome.notOwnedCs = session.notOwnedCs;
+    if (typeof session.diyCs === 'string') welcome.diyCs = session.diyCs;
     if (validRid(rid)) welcome.rid = rid;
     this.reply(conn, welcome);
     try {

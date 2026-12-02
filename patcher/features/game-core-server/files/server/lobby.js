@@ -4077,6 +4077,28 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     return info;
   }
 
+  /**
+   * ★ 2026-12-02（玩家：换到另一台已登录的设备，物资调配处显示的还是本机配置）：
+   * `session.diy` 是**按版本分键**的（`{ <slug>: { slotId: pick } }`，见 `diy()` 里的 `storeDiyFor`），
+   * 而客户端的 `diy` 是扁平的一版。`welcome` 要发的是**这台设备当前这一版**的那份，
+   * 所以这里给出该会话所在房间（没有房间时用默认版）对应的 slug。
+   * @param {any} session @returns {string}
+   */
+  diySlugOf(session) {
+    try {
+      const room = this.roomOf(session);
+      const id = room?.version || DEFAULT_VERSION;
+      return versionSlug(versionById(id) || { id, dir: '' });
+    } catch {
+      return versionSlug(versionById(DEFAULT_VERSION) || { id: DEFAULT_VERSION, dir: '' });
+    }
+  }
+
+  /** 该会话在 `slug` 这一版的自选编队 picks（扁平），供 welcome 下发。 @param {any} map @param {string} slug */
+  pickDiyFor(map, slug) {
+    return pickDiyFor(map, slug);
+  }
+
   // ---------------------------------------------------------------------------------------------------
   // Match wiring
   // ---------------------------------------------------------------------------------------------------
