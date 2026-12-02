@@ -51,9 +51,7 @@ export function addFocus(material, uniforms) {
         '{',
         '  vec2 fq = vFocusWorld.xy;',
         '  vec2 fd = max(vec2(0.0), max(uFocus.xy - fq, fq - uFocus.zw));',
-        // 同 FOCUS_GLSL 的注释：用反转边界的 smoothstep 取代 `1.0 - smoothstep(...)`，
-        // 免得算出 -1e-17 那种极小负数、触发 DX11 的 X4122 精度警告。
-        '  float fm = smoothstep(uFocusSoft, 0.0, length(fd));',
+        '  float fm = 1.0 - smoothstep(0.0, uFocusSoft, length(fd));',
         '  outgoingLight *= mix(uFocusDim, 1.0, fm);',
         '}',
         '#include <opaque_fragment>',
@@ -117,8 +115,7 @@ export function glassMaterial(THREE, tex, focus, opts = {}) {
         '{',
         // the pane: the inner square of the hatch (tile-local, any rotation), inside the hazard frame
         '  vec2 gq = abs(fract(vFocusWorld.xy + 0.5) - 0.5);',
-        // 同上：反转边界，避免 `1.0 - smoothstep(...)` 算出极小负数（X4122 精度警告）
-        '  float glassK = smoothstep(0.375, 0.355, max(gq.x, gq.y));',
+        '  float glassK = 1.0 - smoothstep(0.355, 0.375, max(gq.x, gq.y));',
         '    float cl = texture2D(uCloud, vFocusWorld.xy * 0.06 + vec2(0.13, 0.41), 3.0).r * 0.7 + texture2D(uCloud, vFocusWorld.xy * 0.17, 2.0).r * 0.3;',
         '    vec3 sky = mix(uSkyLow, uSkyHigh, smoothstep(0.2, 0.8, cl));',
         '    vec3 under = diffuseColor.rgb;',
@@ -223,15 +220,7 @@ const TERRAIN_VERT = [
 
 const FOCUS_GLSL = [
   'uniform vec4 uFocus; uniform float uFocusDim; uniform float uFocusSoft;',
-  // ★ 2026-11-30（维护者：控制台有 THREE.WebGLProgram 的 X4122 精度警告）：
-  //   以前写的是 `1.0 - smoothstep(0.0, uFocusSoft, length(d))`。当 smoothstep 的结果非常接近 1
-  //   （格子离聚焦框很远时就是），`1.0 - x` 会算出**极小负数**（约 -1.5e-17），
-  //   HLSL 在 `mix` 里做 `a + (b-a)*x` 时把一个很小的数与 1.0 相加，DX11 编译器就报
-  //   「sum of 1 and -1.49e-017 cannot be represented accurately in double precision」（X4122）。
-  //   这只是精度提示、不影响画面，但会灌满控制台、盖住真正的错误。
-  //   改成**反转 smoothstep 的边界**直接得到「远 = 变暗」，全程只有一次 smoothstep、没有减法，
-  //   数值上等价（1 - smoothstep(a,b,x) === smoothstep(b,a,x) 在 [a,b] 内成立），但不再产生负零附近的差值。
-  'float focusMask(vec2 q) { vec2 d = max(vec2(0.0), max(uFocus.xy - q, q - uFocus.zw)); return mix(uFocusDim, 1.0, smoothstep(uFocusSoft, 0.0, length(d))); }',
+  'float focusMask(vec2 q) { vec2 d = max(vec2(0.0), max(uFocus.xy - q, q - uFocus.zw)); return mix(uFocusDim, 1.0, 1.0 - smoothstep(0.0, uFocusSoft, length(d))); }',
 ].join('\n');
 
 // Board water and StylizedWater surfaces share waterMaterial below (GitHub #549).
@@ -315,7 +304,7 @@ export function duelGrassMaterial(THREE, focus) {
       'uniform float uTime;', FOCUS_GLSL, 'varying vec2 vUv; varying vec3 vWorld;',
       'void main() {',
       'float edge = min(min(vUv.x,1.0-vUv.x),min(vUv.y,1.0-vUv.y));',
-      'float rim = smoothstep(0.065,0.02,edge)*smoothstep(0.0,0.012,edge);',
+      'float rim = (1.0-smoothstep(0.02,0.065,edge))*smoothstep(0.0,0.012,edge);',
       'float pulse = 0.8 + 0.2 * sin(uTime * 2.0);',
       'gl_FragColor=vec4(vec3(1.0,0.07,0.12)*focusMask(vWorld.xy),rim*pulse);',
       '#include <colorspace_fragment>', '}',
@@ -336,8 +325,7 @@ export function smogMaterial(THREE, tex, focus) {
       'void main() {',
       '  vec2 p = vec2(vUv.x * 0.8 + vWorld.x * 0.13, vUv.y * 0.7 - uTime * 0.12);',
       '  float n = texture2D(uNoise, p).r * 0.7 + texture2D(uNoise, p * 2.1 + vec2(uTime * 0.03, 0.0)).r * 0.5;',
-      // 同上：反转边界取代 `1.0 - smoothstep(...)`（避免 X4122 精度警告）
-      '  float fade = smoothstep(0.0, 0.25, vUv.y) * smoothstep(1.0, 0.55, vUv.y) * smoothstep(0.0, 0.2, vUv.x) * smoothstep(1.0, 0.8, vUv.x);',
+      '  float fade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y)) * smoothstep(0.0, 0.2, vUv.x) * (1.0 - smoothstep(0.8, 1.0, vUv.x));',
       '  float a = smoothstep(0.3, 0.9, n) * fade * 0.8;',
       '  vec3 c = vec3(0.74, 0.79, 0.78) * focusMask(vWorld.xy);',
       '  gl_FragColor = vec4(c, a);',
