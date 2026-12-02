@@ -210,7 +210,6 @@
   .gtop__band { grid-template-columns: minmax(.9rem, auto) auto minmax(.9rem, auto); }
   .gtop__half { padding: 0 .08rem; }
   .gtop__left { gap: .08rem; }
-}
   .gtop__decotxt { display: none; }}
 /* the two official 🔍 buttons (ui/hud.js CheckBtn): btn_check_player (mint, left) and btn_check_enemy (amber, right);
    sprites are 35×29 (plain) / 61×29 (with chevrons) → .555rem / .967rem × .46rem */
@@ -504,7 +503,6 @@
      我加的 5 覆盖掉它，主题装饰重新盖住盟约栏，于是整行盟约看不见。
      两栏本来就靠纵向位置分开（buff 栏在 2.3rem），不需要用层级去抢；
      buff 栏与盟约栏的重叠风险由 `ui/echoStatus.js` 运行时测量下沿来保证（见那边的注释）。 */
-.gm__bonds { position: absolute; left: 1.56rem; top: 1rem; right: 5.2rem; pointer-events: none;
   display: flex; align-items: flex-start; gap: max(.1rem, calc(8px * var(--sp-ui, 1))); }
 /* Only the bond discs (and the +N chip) take the pointer: the strip's box spans the width under the top bar, where the
    top board row's units stand (row 12 at 16:9 / 21:9 / 720p / phones, the boss field's row 5 in a boss prep) — it used
@@ -858,8 +856,6 @@
      ③ 触屏（pointer: coarse）上把按钮放大到至少 40px 并拉开间距（见下面的媒体查询），保证点得中。 */
 .gm__corner { position: absolute; left: .24rem; bottom: .24rem; display: flex; align-items: flex-end; gap: .1rem;
   z-index: 8; max-width: calc(100% - .48rem); flex-wrap: wrap-reverse; }
-  z-index: 8; max-width: calc(100% - .48rem); flex-wrap: wrap-reverse;
-}
 .gm__gear {
   width: .56rem; height: .56rem; display: grid; place-items: center; background: rgba(8, 11, 10, .85);
   border: 1px solid var(--line-2); color: var(--text-lo); transition: color var(--t-fast), border-color var(--t-fast);
