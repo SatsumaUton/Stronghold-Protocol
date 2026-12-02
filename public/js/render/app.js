@@ -300,7 +300,7 @@ export async function createFieldView(host, options = {}) {
         + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
       btn.addEventListener('click', async () => {
         try {
-          const extra = '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
+          const extra = '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
           await navigator.clipboard.writeText(text + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
         } catch {
@@ -320,7 +320,12 @@ export async function createFieldView(host, options = {}) {
   //   而页面一进来就是可见状态（visibilitychange 不触发）、清单若早已加载完
   //   （onChange 也不触发）→ 3D 永远不启动，棋盘一直是 2D 金属风。
   //   清单确认「有图集」之后，主动踢一次 3D。
-  artListed.then((ok) => { globalThis.__sp3dListed = ok; if (ok) retryBoard(); }).catch((e) => { globalThis.__sp3dListed = 'err'; });
+  // ★ 2026-12-02：不再「只有成功才启动」——失败也踢一次，让 loadBoardPack 自己判断。
+  //   （诊断显示 `图集清单: err` 时，3D 就是这样被整条跳过的。）
+  artListed.then(
+    (ok) => { globalThis.__sp3dListed = ok; retryBoard(); },
+    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); retryBoard(); },
+  );
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
   // the manifest, and the optional local-art manifest in parallel: unit views pick an enemy's local-client model by it

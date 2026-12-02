@@ -96,8 +96,15 @@ let cached = null;
 export async function boardArtListed(assets) {
   if (!assets || typeof assets.local !== 'function' || typeof assets.localUrl !== 'function') return false;
   try { await assets.local(); } catch { return false; }
-  const u = assets.localUrl(...PACK_IMAGES.D);
-  return typeof u === 'string' && u.length > 0;
+  // ★ 2026-12-02：这一句原本**没有** try —— 某些环境（iPhone 上的精简清单）会抛，
+  //   异常冒到调用方后整条 3D 启动被跳过，表现就是「want3d=true 却永远 2D」。
+  try {
+    const u = assets.localUrl(...PACK_IMAGES.D);
+    return typeof u === 'string' && u.length > 0;
+  } catch (e) {
+    globalThis.__sp3dListedErr = String(e && e.message || e).slice(0, 90);
+    return false;
+  }
 }
 
 async function fetchText(url) {
