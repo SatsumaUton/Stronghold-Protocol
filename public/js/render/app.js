@@ -300,7 +300,8 @@ export async function createFieldView(host, options = {}) {
         + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
       btn.addEventListener('click', async () => {
         try {
-          await navigator.clipboard.writeText(text + '\nUA: ' + navigator.userAgent);
+          const extra = '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
+          await navigator.clipboard.writeText(text + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
         } catch {
           btn.textContent = '复制失败：请长按上面的文字手动选择';
@@ -704,7 +705,16 @@ export async function createFieldView(host, options = {}) {
   function retryBoard() {
     if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) return;
     boardRetry = Promise.all([loadThree(), loadBoardPack(assets)])
-      .then(([THREE, pack]) => enable3d(THREE, pack), () => false)
+      // ★ 2026-12-02：记录每一步的结果，供 ?boarddiag=1 的诊断卡读出
+      //   （want3d=true 却看不到贴图时，就靠这三个字段判断断在哪一步）。
+      .then(([THREE, pack]) => {
+        globalThis.__sp3d = { three: !!THREE, pack: !!pack };
+        return enable3d(THREE, pack);
+      }, (e) => {
+        globalThis.__sp3d = { three: false, pack: false, err: String(e && e.message || e).slice(0, 90) };
+        return false;
+      })
+      .then((r) => { globalThis.__sp3d = { ...(globalThis.__sp3d || {}), enabled: !!r }; return r; })
       .finally(() => { boardRetry = null; });
   }
   // the official soft shadow sprite replaces the procedural one once loaded (may already be cached); asked again whenever
