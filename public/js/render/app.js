@@ -323,9 +323,15 @@ export async function createFieldView(host, options = {}) {
   //   清单确认「有图集」之后，主动踢一次 3D。
   // ★ 2026-12-02：不再「只有成功才启动」——失败也踢一次，让 loadBoardPack 自己判断。
   //   （诊断显示 `图集清单: err` 时，3D 就是这样被整条跳过的。）
+  // ★ 2026-12-02：钩子（kickBoard3d）在更后面才赋值，而这里可能在它之前就回调
+  //   （createApp 中途有 await 会让出微任务）→ 轮询等它就绪，最多 ~4 秒。
+  const kickWhenReady = (n = 0) => {
+    if (typeof kickBoard3d === 'function') { kickBoard3d(); return; }
+    if (n < 40) setTimeout(() => kickWhenReady(n + 1), 100);
+  };
   artListed.then(
-    (ok) => { globalThis.__sp3dListed = ok; kickBoard3d?.(); },
-    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); kickBoard3d?.(); },
+    (ok) => { globalThis.__sp3dListed = ok; kickWhenReady(); },
+    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); kickWhenReady(); },
   );
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
