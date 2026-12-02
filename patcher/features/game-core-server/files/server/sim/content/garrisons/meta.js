@@ -71,7 +71,7 @@ const bondOrder = (ctx) => (Array.isArray(ctx.gd && ctx.gd.bondIds) ? ctx.gd.bon
 export function topActiveBondMeta(ctx) {
   let best = null, bl = -1;
   for (const id of bondOrder(ctx)) {
-    if (!ctx.bondActive(id)) continue;
+    if (!ctx.bondActive(id) || (ctx.gd.regulationLayers && ctx.gd.bond(id)?.noStack)) continue;
     const l = ctx.layers(id);
     if (l > bl) { bl = l; best = id; }
   }
@@ -279,7 +279,10 @@ H.SERVER_GAIN_BOND_LAYER_BY_REFRESH_CNT = {
     if (ev && ev.trigger) return;
     const { bb, bbStr, garrison, piece } = ctx.source;
     if (!piece || !Number.isInteger(piece.uid) || piece.uid <= 0) return;
-    if (ctx.incPieceCounter(piece.uid, REFRESH_CNT_KEY) !== num(bb.refresh_cnt, 1)) return;
+    // ★ 2026-11-20（维护者：取消特质的每回合叠层限制）：实验开关打开时不过滤「本回合第 N 次」，
+    //   每次主动刷新都加层（计数器照常自增，保持其它依赖它的逻辑不变）。
+    const nth = ctx.incPieceCounter(piece.uid, REFRESH_CNT_KEY);
+    if (!ctx.traitStackUnlimited && nth !== num(bb.refresh_cnt, 1)) return;
     addAll(ctx, ids(bbStr.bond), num(bb.layer), requireActiveOf(garrison));
   },
 };
@@ -390,10 +393,24 @@ H.SERVER_MOST_BOND = {
     const selfId = selfView(ctx)?.id ?? ctx.source.piece?.id;
     const self = noSelf && selfId ? baseOf(ctx, selfId) : null;
     const maxTier = capped ? Math.max(1, Math.min(6, Math.floor(num(ctx.shopLevel(), 6)))) : 6;
-    for (const bond of order) {
+    const tryBond = (bond) => {
       const id = ctx.rollChess({ bond, maxTier, ...(self ? { filter: (cid) => baseOf(ctx, cid) !== self } : {}) });
-      if (id && ctx.grantChess(id)) return;
-    }
+      return id && ctx.grantChess(id) ? id : null;
+    };
+    for (const bond of order) if (tryBond(bond)) return;
+    // ★ 2026-11-21（玩家反馈：伊桑受盟约投影影响，卖出后什么都没给）：
+    //   上面只试「人数最多」那一档；那条盟约在本级一个可买的干员都没有时（`rollChess` → `pool.roll` 返回 null），
+    //   效果就静默失效。盟约投影会让「投影那条」凭空成为人数最多（场上每名干员都算它的成员），更容易踩到。
+    //   兜底：按人数从多到少把**剩下的**盟约再试一遍（同人数按 bondOrder，不再额外抽随机数，
+    //   所以正常路径的 rng 消耗与改动前逐字节一致、golden 不变），保证效果至少兑现一次。
+    const rest = bondOrder(ctx)
+      .filter((id) => !order.includes(id))
+      .filter((id) => !(sold && ctx.gd.bond(id)?.countMode === 'BOARD_ALL_CHESS'))
+      .map((id) => ({ id, count: ctx.bondCount(id) }))
+      .filter((e) => e.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .map((e) => e.id);
+    for (const bond of rest) if (tryBond(bond)) return;
   },
 };
 
@@ -539,14 +556,6 @@ function nextUpgrade(ctx) {
   return give;
 }
 
-/** Piece count when the blackboard has no `count`: 两 / 二 → 2, otherwise 1 (一件). */
-function equipCount(g, bb) {
-  if (bb && 'count' in bb) return num(bb.count, 1);
-  const d = (g && g.desc) || '';
-  if (/两|二/.test(d)) return 2;
-  return 1;
-}
-
 function livingOperators(ctx, ev) {
   const units = ev && ev.result && Array.isArray(ev.result.unitsEnd) ? ev.result.unitsEnd : [];
   let n = 0;
@@ -589,10 +598,14 @@ H.SERVER_SELF_SELL_PRICE_FIXED = {
   },
 };
 
-// 进入休整期. No count on the blackboard: the text's 一件 / 两件. Not above the current shop level.
+// 进入休整期, not above the current shop level. One item per garrison row unless the blackboard has a `count` (it has
+// none here): 酒神's normal form has one row (158_a 「获得一件」), the elite two (158_b + 159_b) that share the text 「获得两件」
+// — the way 规程 splits one effect over two rows under one text (薇薇安娜 152 / 156, Mon3tr 153 / 157, 凛御银灰 226 / 227) —
+// so the elite gets two a prep, not two per row (round 84; it was four before).
 H.SERVER_GAIN_RANDOM_EQUIP = {
   run(ctx) {
-    const n = Math.min(10, Math.max(0, equipCount(ctx.source.garrison, ctx.source.bb)));
+    const bb = ctx.source.bb;
+    const n = Math.min(10, Math.max(0, bb && 'count' in bb ? num(bb.count, 1) : 1));
     for (let i = 0; i < n; i++) {
       const id = ctx.rollItem({ maxTier: ctx.shopLevel() });
       if (id) ctx.grantItem(id);
@@ -664,10 +677,10 @@ H.SERVER_ADD_ACTIVATED_BOND_BY_ALIVE_CHAR = {
   },
 };
 
-// [ASSUMED] SERVER_BATTLE_FIN is the 进入休整期 conversion. Temp layers need not be on an active bond.
-// Several converters in one settle share the pool; each consumes what it takes.
+// Maintainer confirmed: convert on entering the next prep, after any unite. Each converter consumes the shared pool.
 H.SERVER_CONVERT_TEMP_BOND = {
-  onBattleResult(ctx) {
+  garrisonHooks: () => ['onPrepStart'],
+  onPrepStart(ctx) {
     const bond = ctx.source.bbStr.bond;
     const n = num(ctx.source.bb.count, 0);
     if (!bond || !(n > 0)) return;
@@ -678,7 +691,8 @@ H.SERVER_CONVERT_TEMP_BOND = {
 
 // bond is the temp pool. bond2 filters on-board operators (a member of that bond). count per such operator.
 H.SERVER_CONVERT_TEMP_BOND_BY_BOND_CHAR = {
-  onBattleResult(ctx) {
+  garrisonHooks: () => ['onPrepStart'],
+  onPrepStart(ctx) {
     const { bb, bbStr } = ctx.source;
     const pool = bbStr.bond;
     const filter = bbStr.bond2 || pool;

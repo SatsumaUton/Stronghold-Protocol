@@ -5,6 +5,7 @@
 // Installed on Match.prototype by server/match/Match.js (a method container: never instantiated; `this` is the match).
 
 import { itemProgress, equippedItemProgress } from '../itemProgress.js';
+import { garrisonShowTags, itemShowTags } from '../showTags.js';
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { TEST_PUBLIC_LOG } from '../../../shared/testMode.js';
 import { boardOrder, pieceDir } from '../board.js';
@@ -189,7 +190,12 @@ export class MatchViews {
         return v;
       }),
     };
-    if (this.offers.length) v.offers = this.offerViews();
+    // ★ 2026-11-29：以前只在「有插件声明 offers」时才下发。深潜 16 层引导用的是同一个窗口机制
+    //   （`openConfirmWindow`，没有插件），于是它的窗口永远到不了客户端 —— 玩家看得到阻挡、
+    //   看不到界面。改成「只要有开着的窗口就下发」，两边的窗口都能被客户端看到。
+    if (this.offers.length || (Array.isArray(this.offerWin) && this.offerWin.some((w) => w && !w.closed))) {
+      v.offers = this.offerViews();
+    }
     if (this.teamLp != null) v.teamLp = Math.max(0, Math.round(this.teamLp));
     // 最终攻势 / 隐秘核心: when the overtime drain starts (ms epoch; `deadline` is the level's 120 s countdown)
     if ((this.phase === PHASE.FINAL_ASSAULT || this.phase === PHASE.HIDDEN_CORE) && this.overtimeAt) v.overtimeAt = this.overtimeAt;
@@ -253,6 +259,32 @@ export class MatchViews {
       }));
     }
     return v;
+  }
+
+  /**
+   * 「同盟盟约速查」浮窗：玩家棋盘上的棋子，精简——只含缩略图要画的棋子 id（座位场上记录的 char id，
+   * 使 补位 / 自选 槽位显示它实际出战的干员）、精英位，和它身上装备的种类标记 `eq`（按装备顺序，0 = 普通装备，
+   * 1 = 二合一的进阶装备；官方在头像上方画白条 / 黄条，owner 2026-11-30）——只有这两种标记，不发装备 id。
+   * 召唤物不是干员，排除；手牌、暂存、召唤物与坐标同样排除。这份名单发给两处：自己的座位在 m.private 的 boardOps 里，其余座位经 peek 通道
+   * （MatchPeek._peekOps → m.peek）发给除本人外的每个座位（观战席除外）。完整的棋盘仍只在 m.private
+   * 与侦察 / 战场视图里。
+   */
+  _boardOps(ps) {
+    const ops = [];
+    if (!ps || ps.alive === false) return ops;
+    const gd = ps.gd || this.gd;
+    const fused = typeof gd.fusedItemIds === 'function' ? gd.fusedItemIds() : null;
+    for (const { piece } of boardOrder(ps.board)) {
+      if (piece.kind !== 'chess') continue;
+      const rec = ps.fieldRecord(gd.chess(piece.id));
+      const eq = (Array.isArray(piece.items) ? piece.items : []).map((it) => (fused && it && fused.has(it.id) ? 1 : 0));
+      ops.push({
+        id: (rec && rec.charId) || piece.id,
+        ...(rec && rec.isGolden ? { golden: 1 } : {}),
+        ...(eq.length ? { eq } : {}),
+      });
+    }
+    return ops;
   }
 
   /**
@@ -464,6 +496,8 @@ export class MatchViews {
         // the equipped items (like the sim's UnitInfo): a 变形同构体 wearer shows as a member of the bond it grants
         items: piece.kind === 'chess' && Array.isArray(piece.items) && piece.items.length ? piece.items.map((it) => it.id) : undefined,
         itemProgress: equippedItemProgress(ps, piece),
+        garrisonTags: garrisonShowTags(ps, piece),
+        showTag: piece.kind === 'item' ? itemShowTags(ps, piece) : undefined,
         progress: piece.kind === 'item' ? itemProgress(ps, piece) : undefined,
         standInFor: rec && rec.standInFor ? rec.standInFor : undefined,
         diy,
@@ -535,6 +569,8 @@ export class MatchViews {
         moduleId: lo && typeof lo.moduleId === 'string' ? lo.moduleId : undefined,
         items: piece.kind === 'chess' && Array.isArray(piece.items) && piece.items.length ? piece.items.map((it) => it.id) : undefined,
         itemProgress: equippedItemProgress(ps, piece),
+        garrisonTags: garrisonShowTags(ps, piece),
+        showTag: piece.kind === 'item' ? itemShowTags(ps, piece) : undefined,
         progress: piece.kind === 'item' ? itemProgress(ps, piece) : undefined,
         standInFor: standIn && standIn.standInFor ? standIn.standInFor : undefined,
         diy,

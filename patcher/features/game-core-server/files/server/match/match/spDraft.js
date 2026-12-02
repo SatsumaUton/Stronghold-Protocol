@@ -28,7 +28,9 @@ export class MatchSpDraft {
     order = this.humansFirst(order);
     // untimed: solo and any single-human match (soloUntimed); the co-op order / 6 cards stay
     const untimed = this.soloUntimed;
-    // 5–20 人大厅：所有人同时各选一张，整段共用一个倒计时（原来的实现，升级上游时被丢掉了）
+    // ★ 2026-11-16 维护者：「悬赏决策回退成 0.4.0」—— 不再走 5–20 人的并发草稿（所有人同时各选一张、
+    //   整段共用一个倒计时），恢复 0.4.0 的**轮流决策**（order + idx + 每位自己的 turnDeadline）。
+    //   并发那套实现（_concurrentSpStep / spPending / concurrentDraft）保留在文件里，以后想启用把这里改回去即可。
     const concurrent = this.concurrentDraft();
     this.sp = { ...draft, order, idx: 0, picks: {}, taken: {}, untimed, turnDeadline: 0, ...(concurrent ? { concurrent: true } : {}) };
     this.setDeadline(0);
@@ -238,6 +240,10 @@ export class MatchSpDraft {
     if (!candidates.length) return fail(ERR.BAD_TARGET, '当前没有可用的战术特训'); // i18n-ignore: developer error detail
     const cards = this.rngMeta.shuffle(candidates.slice()).slice(0, PERSONAL_OFFER_SIZE);
     ps.personalChoice = { id: `${this.battlePrefix}.choice.${this.nextUid()}`, round: this.round, sourceItemId, cards };
+    // ★ 2026-11-30（维护者：悬赏目标这类选择界面出现时也不该计时）：
+    //   这个面板铺满屏幕、要玩家当场选，以前开着的时候准备倒计时照跑 —— 玩家还在看选项就被扣时间，
+    //   超时还会替他随机选一个。现在和祝福 / 补给一样把准备时钟按住（深潜专属，普通房没有这些面板）。
+    try { this._echoPausePrepClock?.(); } catch { /* 按住失败不影响选择本身 */ }
     ps.dirty();
     return OK;
   }
@@ -252,6 +258,9 @@ export class MatchSpDraft {
     if (!Number.isInteger(idx) || idx < 0 || idx >= pending.cards.length) return fail(ERR.BAD_TARGET);
     if (!this.addBounty(ps, pending.cards[idx])) return fail(ERR.BAD_TARGET);
     ps.personalChoice = null;
+    // ★ 2026-11-30：选完了就把准备时钟接回来（配合 offerBountyChoice 里的 `_echoPausePrepClock`）。
+    //   没有别的面板还开着时它才真的恢复 —— 判据在 `_echoMaybeResumePrepClock` 里。
+    try { this._echoMaybeResumePrepClock?.(); } catch { /* 恢复失败不影响选择本身 */ }
     ps.dirty();
     return OK;
   }

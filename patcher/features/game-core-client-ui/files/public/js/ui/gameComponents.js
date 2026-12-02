@@ -12,15 +12,15 @@ function __spRemoteAssetRe() {
   return new RegExp('^https?:\\/\\/' + host + '\\/assets\\/');
 }
 
-import { useState, useMemo } from '../../vendor/hooks.module.v2.js';
-import { html, Icon, TierChip, Tooltip } from './components.js';
-import { data, useData, localAsset } from '../data.js';
+import { useMemo, useState } from '../../vendor/hooks.module.v2.js';
+import { Icon, TierChip, Tooltip, html } from './components.js';
+import { data, localAsset, useData } from '../data.js';
 import { echoStageRec } from './echoStages.js';
 import { parseRichText, rtClassName } from './richText.js';
 import { fillShowTags } from './showTags.js';
 import { t as tr } from '../../../shared/i18n.js';
-import { useStore, store } from '../store.js';
-import { skinsStore, ownerSkin, tokenSkinShown } from './skins.js';
+import { store, useStore } from '../store.js';
+import { ownerSkin, skinsStore, tokenSkinShown } from './skins.js';
 import { settingsStore } from './settingsStore.js';
 import {
   uiUrl, chessAvatarUrl, chessPortraitUrl, itemIconUrl, tokenAvatarUrl, enemyIconUrl, bondIconUrl, bandIconUrl,
@@ -129,6 +129,11 @@ export function OperatorImage({ m, chess, ownerId, skin = null, portrait = false
   return html`<${Img} ...${props} src=${src} class=${art ? portraitClass ?? props.class : avatarClass ?? props.class} />`;
 }
 
+/** Owner-aware operator pictures, with live selection / settings updates even on an already open card.
+ * `ownerId` omitted = local picker; null = unowned catalogue art. Callers resolve stand-ins / DIY first.
+ * B6, maintainer option A (2026-10-18); docs/SKINS.md and §35.4. Model outfits retain their models.
+ */
+
 /** Official UI sprite by 'group/key' with a fallback. */
 /** 「深渊回响」：官方精灵图里的绿色转紫（白色像素无彩色，hue-rotate 对其是恒等变换）。 */
 export const DIVE_ICON_FILTER = 'hue-rotate(120deg) saturate(1.6) brightness(1.05)';
@@ -143,6 +148,8 @@ export function PromotionIcon({ m, phase, class: cls }) {
   return html`<${Img} src=${uiUrl(m, `elite/elite_${phase}`)} class=${cls}
     fallback=${html`<small class=${cls}>E${phase}</small>`} />`;
 }
+
+/** Official promotion phase from the resolved record's status (not its shop tier or normal / golden form). */
 
 /**
  * Official sprite from the local-client extraction (data/local-assets.json, DESIGN §13) with a fallback node when the
@@ -232,6 +239,25 @@ export function UnitThumb({ kind = 'chess', id, golden, size = 'md', tier, showT
     ${kind === 'token' ? html`<span class="uthumb__tag">${tr('召唤')}</span>` : null}
     ${si ? html`<span class="uthumb__si" data-standin=${si.charId} aria-hidden="true">${tr('替补')}</span>` : null}
     ${badge}
+  </span>`;
+}
+
+/** Square operator portrait with a bottom-left rarity badge; no cut corners. */
+export function SquareOperatorThumb({ id, rec = null, ownerId, dim = false, title }) {
+  const chess = rec || data.lookup('chess', id);
+  const name = title ?? chess?.name ?? '';
+  const tier = Math.max(1, Math.min(6, Number(chess?.tier) || 1));
+  const tierKey = `bondChar/img_chess_level_${tier}`;
+  const manifest = data.get('assets');
+  const standIn = rec && typeof rec.standInFor === 'string' && rec.standInFor;
+  return html`<span class=${['square-op-thumb', dim && 'is-dim', chess?.isGolden && 'is-golden'].filter(Boolean).join(' ')}
+    style=${`--square-op-tier-color: var(--tier-${tier})`} title=${name}>
+    <span class="square-op-thumb__art">
+      <${OperatorImage} m=${manifest} chess=${chess} ownerId=${ownerId}
+        fallback=${html`<span class="square-op-thumb__glyph">${[...(name || '?')][0]}</span>`} />
+    </span>
+    <${Img} class="square-op-thumb__tier" src=${uiUrl(manifest, tierKey)} fallback=${html`<span class="square-op-thumb__tier square-op-thumb__tier--text">${['Ⅰ', 'Ⅱ', 'Ⅲ', 'Ⅳ', 'Ⅴ', 'Ⅵ'][tier - 1]}</span>`} />
+    ${standIn ? html`<span class="square-op-thumb__standin" aria-hidden="true">${tr('替补')}</span>` : null}
   </span>`;
 }
 

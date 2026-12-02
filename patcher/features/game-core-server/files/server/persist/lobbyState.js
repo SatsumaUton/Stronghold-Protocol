@@ -24,7 +24,7 @@ import { Session } from '../net.js';
 // SOLO_RECONNECT_FALLBACK_SEC：单人房「24 小时保存」的兜底时长（官方 singleReconnectTime 缺失时用它）。
 // 这里已经 import 了 Room，同一个模块再多取一个常量不会新增依赖边。
 import { Room } from '../lobby.js';
-import { soloHoldOf } from '../soloHold.js';
+import { savedRunHoldOf, soloHoldOf } from '../soloHold.js';
 import { experimentalOptions, isExperimental } from '../../shared/experimental.js';
 import { DIFFICULTIES, ROOM_CODE_LEN } from '../../shared/constants.js';
 
@@ -87,7 +87,10 @@ export function persistableRoom(room) {
  * @returns {{ since: number, until: number, windowMs: number, name: string, playerId: string } | null}
  */
 export function soloHoldDoc(room, sessionOf) {
-  const hold = soloHoldOf(room, sessionOf);
+  // ★ 2026-11-30：`soloHoldOf` 要求 `room.match` 活着，而**一局打完**之后 match 就被置空了 ——
+  //   于是房间文档里的 soloHold 会凭空消失，控制台和 /api/account/room 都以为「没有存档」。
+  //   现在退回 `savedRunHoldOf`（同一条窗口判据，但不要求 match），两种阶段都能算出窗口。
+  const hold = soloHoldOf(room, sessionOf) || savedRunHoldOf(room);
   if (!hold) return null;
   // leftMs 是**给页面用的**（room.state.soloHold），文档里只存不随时间变化的那几个字段
   return { since: hold.since, until: hold.until, windowMs: hold.windowMs, name: hold.name, playerId: hold.playerId };
@@ -220,8 +223,14 @@ export function snapshotLobby({ registry, lobby, matchRef, now = Date.now(), kin
  */
 export function soloLikeRoomDoc(r) {
   if (!plain(r) || !['solo', 'coop'].includes(String(r.mode))) return false;
-  // 没开局的房间不在此列：那时没人拿过 24 小时窗口
-  if (!r.match && r.matchLive !== true) return false;
+  // 没开局的房间不在此列：那时没人拿过 24 小时窗口。
+  // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+  //   「开过局」的判据不能只看 `match` / `matchLive` —— **一局打完**之后 `onMatchEnd` 会把
+  //   `room.match` 置空、`matchLive` 置 false，可存档明明还在 24 小时窗口里。
+  //   以前这里返回 false，于是读档时这个会话的窗口被砍到 30 分钟
+  //   （`Math.min(ownRaw, RESTORED_WINDOW_CAP_MS)`）→ 会话当场过期 → 房间没人持有窗口 → 被回收。
+  //   这正是「更新重启后保存的单人房间没了」的直接原因。房间文档带 `soloHold` 就是权威证据。
+  if (!r.match && r.matchLive !== true && !r.soloHold) return false;
   if (r.mode === 'solo') return true;
   // 只有深潜房才享受 24 小时（普通同盟房无论几个真人都走 15 分钟）
   if (String(r.variant) !== 'deepecho') return false;
@@ -350,8 +359,18 @@ function roomFrom(r, sessions, lobby, now) {
   // ★ 2026-11-25：恢复房间的官方模式 id（规程的 mode_single_15/16 等）。没有就留空，
   //   startMatch 会按房间版本重新解析（ladderMode），不会再拼出规程没有的 mode_single_<难度>。
   room.modeId = typeof r.modeId === 'string' && r.modeId ? r.modeId : undefined;
-  room.liveRound = Number.isSafeInteger(r.liveRound) && r.liveRound >= 0 ? r.liveRound : 0;
-  room.livePhase = typeof r.livePhase === 'string' ? r.livePhase : null;
+  // ★ 2026-12-01（维护者：房间 MMKN 所在节点重启后，「控制台显示准备中、回合数没有了」）：
+  //   `matchLive` 在房间文档里是 `!!room.match`（**写档那一刻**的真相），可它一旦被读回来就
+  //   **再也没人清**：`roomFrom` / `fallbackRoom` 都只重建 Room，不会重建对局本体
+  //   （对局由 persister 的 restoreMatch 另起一步接回来，失败就永远接不回来）。
+  //   于是崩溃时对局还活着 → 存下 `matchLive: true` → 重启后对局没回来、`match` 是 null，
+  //   而控制台的 `started` 仍按 `matchLive` 判成 true → 显示「准备中」，回合数却是 0/空。
+  //   这里在读档重建的这一刻就把它归零：对局真的恢复了，`startMatch` 会重新写这些字段。
+  //   （`liveRound` / `livePhase` 同理 —— 它们描述的是「活着的对局进度」，重建时还没有。）
+  room.liveRound = 0;
+  room.livePhase = null;
+  room.matchKey = null;
+  room.matchKeys = null;
   if (inMatch) {
     room.matchKey = typeof r.matchKey === 'string' ? r.matchKey : null;
     room.matchKeys = Array.isArray(r.matchKeys) ? new Set(r.matchKeys.filter((k) => typeof k === 'string')) : null;
@@ -407,6 +426,12 @@ function fallbackRoom(r, lobby, now) {
     room.adminCreated = r.adminCreated === true;
     room.noExpire = room.adminCreated;
     room.matchCount = Number.isSafeInteger(r.matchCount) ? r.matchCount : 0;
+    // ★ 2026-12-01（同 roomFrom：控制台「准备中但回合数没了」）：兜底重建也把对局进度归零 ——
+    //   文档里的 `matchLive` / `liveRound` 是**写档那一刻**的旧值，重建出来的房间此刻还没有对局。
+    room.liveRound = 0;
+    room.livePhase = null;
+    room.matchKey = null;
+    room.matchKeys = null;
     room.aiPicksLast = r.mode === 'coop' && r.aiPicksLast === true;
     // 同 roomFrom：恢复「最后一个人离开的时刻」
     if (Number.isFinite(r.lastHumanLeftAt) && r.lastHumanLeftAt > 0) room.lastHumanLeftAt = Number(r.lastHumanLeftAt);

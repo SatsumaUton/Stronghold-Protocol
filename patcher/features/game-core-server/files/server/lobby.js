@@ -99,8 +99,10 @@
 //     exactly what the server accepts.
 //   * 干员皮肤 (docs/SKINS.md): room.skins { skins } — `{ [charId]: skinId }`, the appearance each operator wears — is
 //     a plain map of charIds to skinIds, at most SKIN_LIMITS.entries (256 [ASSUMED]); a bad shape is BAD_MSG and does
-//     not clear the stored choice. A charId the room's content does not have is dropped (shared/protocol.js
-//     checkSkinSelection). An unknown skinId can do nothing worse than fail to resolve in the client's spineEntry.
+//     not clear the stored choice. A charId neither the room's content nor the cross-period 名片干员 roster has is
+//     dropped (shared/protocol.js checkSkinSelection; the roster since DESIGN §37.325, so a seat card of another period
+//     wears its outfit — a match start keeps only the room's operators, seatSettings). An unknown skinId can do nothing
+//     worse than fail to resolve in the client's spineEntry.
 //     Stored on the session and the seat. Unlike
 //     the settings above there is NO phase gate: a match receives seats[].skins when it starts AND takes a later change
 //     at once (match.setSkins, any phase), because the choice is public — a teammate sees your model — and cosmetic.
@@ -111,16 +113,21 @@
 //     the room waits; during a match its m.public carries it, and the room.state at the match's end. [ASSUMED] The whole
 //     map rides in room.state, not one skinId per card: a seat without a pick shows an operator its clients choose by
 //     player id (ui/seatArt.js seatOperator), which the server does not compute.
-//   * 名片干员 (PR #643 split 6): room.card { charId } — the operator whose portrait fills the player's seat card in the
-//     waiting room, '' for none — is kept only when it is a visible charId of the room's chess.json (another id, a hidden
-//     preset, a stand-in body or a 自选-only operator: BAD_MSG, the stored one stays). Stored on the session (it follows the player into
-//     the next room) and the seat; the room's members see it as room.state seats[].card (human seats with a card only,
-//     so a room without one sends what it sent before). Checked again when the player takes a seat (humanSeat): a card
-//     the room's content does not have (a plugin operator picked in a room with gameplay plugins) is left off that seat
-//     — the session keeps it, and the player's page sends the card it can show for the room (ui/loadoutSync.js
-//     installCardSync). Cosmetic: no phase gate, never handed to a match. [ASSUMED] A card picked in this browser stands
-//     in for the event's account assistant (名片形象, display_meta_table avatarTypeData ASSISTANT); the client's default
-//     for a seat without one is ui/seatArt.js'.
+//   * 名片干员 (PR #643 split 6; other periods #877, DESIGN §37.325): room.card { charId } — the operator whose portrait
+//     fills the player's seat card in the waiting room, '' for none — is kept only when cardAllowed: an operator of the
+//     cross-period roster (data/card-roster.json, shared/cardRoster.js: every official period's visible, non-自选 chess
+//     operators and 自选编队 pool), or a card candidate of the room's own content (cardCharIds: its visible chess records
+//     and its 自选 pool — a plugin operator in a room with gameplay plugins). The roster is asked first, so a card of
+//     another period never loads a version's data. Another id (a hidden preset, a stand-in body, an unknown id: BAD_MSG)
+//     leaves the stored one. Stored on the session (it follows the player into the next room) and the seat; the room's
+//     members see it as room.state seats[].card (human seats with a card only, so a room without one sends what it sent
+//     before). Checked again when the player takes a seat (humanSeat), when the room switches version (applyVersion)
+//     and when its plugins change (setPlugins, DESIGN §37.326): an official operator's card stays, one the room's content
+//     no longer has (a plugin operator) is left off or taken off that seat — the session keeps it, and the player's page
+//     sends the card it can show for the room (ui/loadoutSync.js installCardSync). Without a roster in the server's data
+//     (a test data directory) only the room's content counts. Cosmetic: no phase gate, never handed to a match.
+//     [ASSUMED] A card picked in this browser stands in for the event's account assistant (名片形象, display_meta_table
+//     avatarTypeData ASSISTANT); the client's default for a seat without one is ui/seatArt.js'.
 //   * Content identity (DESIGN §32, the plugin system's first step): the lobby is given the server's vanilla content
 //     (server/plugins/identity.js; none in unit tests that build a Lobby without it). Every `welcome` carries
 //     `content: { vanilla: <cs> }` — and `plugins: <n>` when this server has n > 0 unofficial plugins (every class but a
@@ -178,7 +185,8 @@
 //     checked against the room's own data (and its 自选 list). When the worker stops (a crash, the watchdog), the match
 //     ends with summary.reason 'plugin-crash' | 'plugin-hang' | 'plugin-start' and the room is back in its lobby.
 //   * Spectator seats (community report #26, owner's decision 2026-10-04 — a remake feature, the official room has none):
-//     room.spectate { code } takes one of a co-op room's MAX_SPECTATORS (2) spectator seats, in its lobby or while its
+//     room.spectate { code } takes one of a co-op room's spectator seats (default MAX_SPECTATORS = 2; SP_MAX_SPECTATORS
+//     sets 1–8, option maxSpectators — 0 does not turn spectating off), in its lobby or while its
 //     match runs (▸ solo rooms: ROOM_FULL). A spectator is not a player: never in `seats`, never counted for the 1–4 players
 //     or the start gate, never host, never keeps a room alive (a room whose last human leaves closes with room.closed
 //     {empty} for its spectators). It receives room.state (`spectators: [{ playerId, name, connected }]`) and every match
@@ -226,8 +234,9 @@
 //     The switch (applyVersion): room.version, the difficulty lowered as at create, the content the version's base with
 //     the room's cosmetic plugins applied again (none when they do not resolve there), every member's page loading it
 //     again, the other humans un-readied, the WHOLE result replay dropped (its frames name the old version's chess ids),
-//     every human seat's loadout / 潜能 / 干员持有 / 自选 cleared (the pages send them again) and a seat card the version
-//     lacks dropped. ▸ A setting sent in such a room before its page reported the room's content ready is kept unverified
+//     every human seat's loadout / 潜能 / 干员持有 / 自选 cleared (the pages send them again) and a seat card neither the
+//     cross-period roster nor the version has dropped (header 名片干员). ▸ A setting sent in such a room before its page
+//     reported the room's content ready is kept unverified
 //     (the version's chess ids are reused with other operators: chess_char_1_02 is 角峰 in 第二期, 讯使 in 第一期) — a
 //     version room's match then drops that loadout's skill / module choices and that 干员持有 list whole, while 潜能 /
 //     练度 and 自选 (keyed by charId) are checked again against the version's data (seatSettings); a setting checked for
@@ -235,7 +244,7 @@
 
 import { aiTakeover, resetAiTakeover, reconcileAiTakeover, afterReconcile } from './aiTakeover.js';
 import { randomBytes, randomInt, createHmac, timingSafeEqual } from 'node:crypto';
-import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, ROOM_LIST_MAX, ROOM_LIST_MIN_CAPACITY, modeIdFor } from '../shared/constants.js';
+import { DIFFICULTIES, ERR, MAX_SEATS, MAX_SPECTATORS, ROOM_CODE_LEN, ROOM_LIST_MAX, ROOM_LIST_MIN_CAPACITY, acceptedSpectatorSeats, modeIdFor } from '../shared/constants.js';
 /** 匹配队友最长搜索时间（默认 2 分钟；测试可用 SP_MATCHMAKING_TIMEOUT_MS 缩短）。 */
 const MATCHMAKING_TIMEOUT_MS = Math.max(1000, Number(process.env.SP_MATCHMAKING_TIMEOUT_MS) || 2 * 60 * 1000);
 
@@ -278,8 +287,9 @@ import { isContentHash } from '../shared/plugins/identity.js';
 import { ruleOption } from '../shared/plugins/rules.js';
 import { msg, wireMessage } from '../shared/i18n.js';
 import { DEFAULT_VERSION, echoVersionSupported, versionById, versionSlug } from '../shared/versions.js';
+import { CARD_ROSTER, cardEntries, parseCardRoster } from '../shared/cardRoster.js';
 import { parseTestModeEnv, testModeGate, unrecognizedTestMode } from './testMode.js';
-import { soloHoldConflictDetail, soloHoldOf } from './soloHold.js';
+import { holdLeftText, SOLO_HOLD_FALLBACK_SEC, savedRunHoldOf, soloHoldConflictDetail, soloHoldOf } from './soloHold.js';
 
 /** Room code alphabet: uppercase letters without I and O (and no digits, so no 0/1). */
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -295,8 +305,17 @@ export const MULTI_SEAT_DEFAULT = PLAYER_CAPACITIES.find((n) => n > MAX_SEATS) ?
 export const LOBBY_DEFAULTS = Object.freeze({
   lobbyGraceMs: 60_000,   // disconnected humans keep their lobby seat this long
   maxRooms: 1000,
-  maxRoomsPerAddr: 16,    // rooms created from one client network that may exist at once (0 = unlimited)
-  maxMatchesPerAddr: 8,   // matches started from one client network that may run at once (0 = unlimited)
+  /**
+   * 一个网络键最多几间房 / 几局同时进行（0 = 不限）。
+   *
+   * ★ 2026-12-01：和 `net.js` 的 `maxConnectionsPerAddr` 同一个原因 —— IPv4 的网络键就是那个
+   *   **公网 IP**，而手机运营商普遍在 CGNAT 后面（成千上万人共用一个出口 IP）。
+   *   原来 16 间房 / 8 局的上限，在晚高峰会让同一运营商出口的玩家「开不了房 / 开不了局」，
+   *   表现和「对局被结束」几乎一样。放宽到 48 / 24：正常滥用仍有闸门，
+   *   CGNAT 出口不再轻易撞顶。
+   */
+  maxRoomsPerAddr: 48,    // rooms created from one client network that may exist at once (0 = unlimited)
+  maxMatchesPerAddr: 24,  // matches started from one client network that may run at once (0 = unlimited)
   maxBotsPerAddr: 0,      // 同一 IP 跨房间累计的 AI 队友上限（0 = 不限）
   // ★★ 2026-10-31 维护者最终决定：**关闭按时间判定的挂机踢人**（默认 0）。
   //
@@ -389,6 +408,12 @@ const noopLog = { info() {}, warn() {}, error() {}, debug() {} };
  */
 
 /** Deep-frozen copy of a checked loadout (shared by the session, the seat and the match's PlayerState). */
+/** 「玩家自己的设置」字段：座位和会话共用同一套名字（换设备接管时整份搬迁）。 */
+export const SEAT_SETTING_FIELDS = Object.freeze([
+  'loadout', 'ops', 'notOwned', 'diy', 'card',
+  'loadoutCs', 'notOwnedCs', 'diyCs',
+]);
+
 function freezeLoadout(loadout) {
   const out = {};
   for (const [id, e] of Object.entries(loadout || {})) out[id] = Object.freeze({ skill: e.skill, module: e.module ?? null });
@@ -411,23 +436,22 @@ function opsCharIds(data) {
   return ids;
 }
 
-/** The operator charIds a seat card may show (room.card's whitelist, the client's picker list): the visible, non-自选
- * chess records (no hidden preset) plus the 自选编队 pool (`backups.diy.ownedPool` — operators outside the chess pool with
- * no chess record of their own; a seat card shows their portrait like any other, the roster rules of the room unchanged). */
+/** The card candidates of one data set (shared/cardRoster.js cardEntries, per data object): the visible, non-自选 chess
+ * records (no hidden preset) plus the 自选编队 pool (`backups.diy.ownedPool` — operators outside the chess pool with no
+ * chess record of their own; a seat card shows their portrait like any other, the roster rules of the room unchanged).
+ * room.card's whitelist is these of the room's content and the cross-period roster (Lobby#cardAllowed, DESIGN §37.325). */
 const CARD_IDS = new WeakMap();
 function cardCharIds(data) {
   if (!data || typeof data !== 'object') return new Set();
   let ids = CARD_IDS.get(data);
   if (ids) return ids;
-  ids = new Set();
-  const chess = data.chess && typeof data.chess === 'object' ? data.chess : null;
-  if (chess) for (const c of Object.values(chess)) if (c && !c.isDiy && c.visible !== false && typeof c.charId === 'string') ids.add(c.charId);
-  const pool = data.backups && typeof data.backups === 'object' && data.backups.diy && typeof data.backups.diy === 'object'
-    ? data.backups.diy.ownedPool : null;
-  if (Array.isArray(pool)) for (const id of pool) if (typeof id === 'string' && id) ids.add(id);
+  ids = new Set(cardEntries(data.chess, data.backups).keys());
   CARD_IDS.set(data, ids);
   return ids;
 }
+
+/** The roster of a server without data/card-roster.json: nothing (read only, never added to). */
+const NO_CARD_IDS = new Set();
 
 /** Deep-frozen copy of checked 自选 picks (shared by the session, the seat and the match's PlayerState). */
 function freezeDiy(picks) {
@@ -601,6 +625,7 @@ export class Room {
     /** @type {(Seat | null)[]} */
     this.seats = new Array(this.capacity).fill(null);
     /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator seats, ≤ MAX_SPECTATORS (header) */
+    /** @type {{ playerId: string, name: string, connected: boolean, content?: 'ready' | 'failed' | null, contentGen?: number }[]} spectator seats, ≤ maxSpectators (header) */
     this.spectators = [];
     /** @type {{ playerId: string, name: string, connected: boolean }[]} hidden admin watchers */
     this.hiddenSpectators = [];
@@ -767,6 +792,9 @@ export class Room {
         : null)),
       spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(s.title && typeof s.title === 'object' && s.title.name ? { title: s.title } : {}), ...(this.needsContent ? { content: /** @type {any} */ (s).content || 'loading' } : {}) })),
       maxSpectators: this.spectatorLimit(),
+      spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(this.needsContent ? { content: /** @type {any} */ (s).content || 'loading' } : {}) })),
+      // omitted at the default, so a default room's room.state stays identical (the client falls back to MAX_SPECTATORS)
+      ...(this.maxSpectators !== MAX_SPECTATORS ? { maxSpectators: this.maxSpectators } : {}),
       ...(this.content ? { content: this.content.trusted ? {...this.content, trusted:{...this.content.trusted, consent:Object.fromEntries(this.seats.filter(x => x && !x.isBot).map(x => [x.seat,x.consentCs === this.content.cs]))}} : this.content } : {}),
       // another official version than 第二期下半, and its open vote (header "Official versions"): omitted otherwise, so a
       // default room's room.state stays identical
@@ -841,10 +869,34 @@ export class Lobby {
    * @param {import('./lobby.js').Room} room
    * @returns {boolean}
    */
+  /**
+   * 这间房还在**单人深潜的 24 小时保存窗口**里吗（2026-11-30）。
+   *
+   * 单独一个方法（而不是内联在 `sweepOldRooms` 里）有两个好处：
+   *   * `sweepOldRooms` 的普通房间分支、以及 `hasLiveHuman`，问的是同一个问题；
+   *   * 测试可以直接覆盖它，不必去改 `shared/data/room-ttl.json` 那个线上配置。
+   * @param {Room} room @param {number} now
+   */
+  savedRunHold(room, now) {
+    try { return savedRunHoldOf(room, undefined, now); } catch { return null; }
+  }
+
   hasLiveHuman(room) {
     if (!room || room.disposed) return false;
     if (this.roomHoldsRestore(room)) return true;
-    if (room.activeHumans().some((s) => s && s.guest !== true)) return true;
+    /**
+     * ★ 2026-12-01（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
+     *   下面这行以前是 `activeHumans().some((s) => s && s.guest !== true)` —— 只要**座位还在**
+     *   就算「有人」，**不管他是不是在线**。对普通房间这是对的（离线玩家还在重连窗口里，
+     *   座位替他留着）；但对「保存中的单人深潜房」就是错的：那个座位**本来就该是离线的**，
+     *   于是这一行永远返回 true，下面判断 24 小时窗口的 `savedRunHold` 永远走不到 ——
+     *   窗口过了也不会被判成「没人」，房间既收不回、界面上还一直显示「保存中」。
+     *
+     *   现在把「保存中的单人深潜」单独摘出来：它的存活**只由 `savedRunHold`（24 小时窗口）说话**，
+     *   不看座位是否在线。其余房间保持原来的判据不变（离线玩家仍然保住房间）。
+     */
+    const saving = this.savingSoloRoom(room);
+    if (!saving && room.activeHumans().some((s) => s && s.guest !== true)) return true;
     // 深潜「保存中」：座位都离场/离线，但 24 小时窗口还没到 —— 它仍然属于玩家。
     // 注意 soloHoldOf 在「座位全部离场」（activeHumans 为空）时自己会回 null（它只认
     // 「1 个真人且不在线」），所以这里**不能**只靠它：窗口按 lastHumanLeftAt + 24h 自己算。
@@ -853,23 +905,61 @@ export class Lobby {
       const hold = soloHoldOf(room, (id) => this.registry?.byId?.(id), undefined, now);
       if (hold && hold.until > now) return true;
     } catch { /* 判据出错时继续用下面的兜底 */ }
+    // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+    //   这里原来自己拼了一套「真人座位 + lastHumanLeftAt + 24h」的判据，但它**只在有真人座位时成立**，
+    //   而 `onMatchEnd` 会把已离场的座位清成 null → 刚打完一局的单人深潜房立刻变成「没人」。
+    //   现在统一走 `savedRunHoldOf`（server/soloHold.js）：**不要求 room.match、也要求座位还在**，
+    //   对局进行中 / 刚结束 / 重启后读档 三种情况用同一条判据，不再各写一套。
     try {
-      if (room.mode === 'coop' && room.variant === 'deepecho') {
-        // 窗口的起点：座位全离场时用 lastHumanLeftAt（roomDoc 有存），否则用 restoredAt/createdAt。
-        // 注意这里**不要求 room.match** —— 对局由 persister 在读档收尾之后才接回来，
-        // 读档期间判空时 match 还是 null，但「这局还在窗口里」这件事已经成立了。
-        //
-        // ★ 2026-11-29：但**必须有真人座位**（哪怕已离场）。一间只剩 AI 座位的房不是「谁的单人局」，
-        //   没有窗口可言 —— 以前这里只看时间，于是「打完一局、换房后只剩 AI 的空壳深潜房」
-        //   被当成保存房留了一整天（控制台上就是一间没有回合数、没有真人的空房）。
-        const hasHumanSeat = Array.isArray(room.seats) && room.seats.some((s) => s && !s.isBot);
-        if (hasHumanSeat) {
-          const since = Number(room.lastHumanLeftAt) || Number(room.restoredAt) || Number(room.createdAt) || 0;
-          if (since > 0 && since + SOLO_RECONNECT_FALLBACK_SEC * 1000 > now) return true;
-        }
-      }
+      const hold = this.savedRunHold(room, now);
+      if (hold && hold.until > now) return true;
     } catch { /* ignore */ }
     return false;
+  }
+
+  /**
+   * 这间「保存中的单人深潜房」的 24 小时窗口是不是**已经过了**（用于窗口到期就回收）。
+   *
+   * ★ 2026-12-01：与 `savedRunHoldOf` 用**同一个起点算法**（座位断线时刻 → lastHumanLeftAt →
+   *   lastMatchEndAt → restoredAt → createdAt 取第一个有值的），区别只有：
+   *   这里不要求 `until > now`，而是判断 `until <= now`。
+   *   两套算法各写一遍是过去踩过的坑（`Math.max` 那一版把窗口无限往后推），所以起点这里直接复用。
+   *
+   * 只在 `savingSoloRoom(room)` 为真时才有意义 —— 正在玩的、多人局的房间不会被判「过期」。
+   * @param {Room} room @param {number} now
+   */
+  savedWindowExpired(room, now) {
+    if (!this.savingSoloRoom(room)) return false;
+    const seat = (Array.isArray(room.seats) ? room.seats : []).find((s) => s && !s.isBot);
+    if (!seat) return false;
+    // 起点：与 savedRunHoldOf 逐条对齐（第一个有值的那个，不是最大值）
+    const since = [
+      Number(seat.disconnectedAt) || 0,
+      Number(room.lastHumanLeftAt) || 0,
+      Number(room.lastMatchEndAt) || 0,
+      Number(room.restoredAt) || 0,
+      Number(room.createdAt) || 0,
+    ].find((t) => t > 0) || 0;
+    if (!(since > 0)) return false;             // 连起点都不知道：不回收（宁可不收，也不误删）
+    const windowMs = SOLO_HOLD_FALLBACK_SEC * 1000;
+    return now > since + windowMs;
+  }
+
+  /**
+   * 这间房是不是「正在保存中的单人深潜」—— 即「单人 + 深潜房 + 那个真人**此刻不在玩**」。
+   *
+   * ★ 2026-12-01：`hasLiveHuman` 用它把「保存中的单人深潜」从「普通房间」判据里摘出来。
+   *   判据刻意写得很窄：多人局、普通房、有人在线在玩的深潜房，一律返回 false（走原来的判据）。
+   * @param {Room} room
+   */
+  savingSoloRoom(room) {
+    if (!room || room.disposed) return false;
+    if (room.mode !== 'coop' || room.variant !== 'deepecho') return false;
+    const humans = Array.isArray(room.seats) ? room.seats.filter((s) => s && !s.isBot) : [];
+    if (humans.length !== 1) return false;      // 多人局没有「保存单人房」这回事
+    const seat = humans[0];
+    if (!seat) return false;
+    return !(seat.connected && !seat.left);     // 有人在玩 → 不是「保存中」
   }
 
   /** 房间是否还在读档期（persister.restore 尚未跑完 / 尚未解除冻结）。 @param {Room} room */
@@ -961,6 +1051,10 @@ export class Lobby {
       delete options.testHost;
     }
     this.opts = { ...LOBBY_DEFAULTS, ...options };
+    // An unusable spectator cap (0, junk, above 8) is dropped, so rooms keep MAX_SPECTATORS (config.js already warned).
+    if (Object.hasOwn(this.opts, 'maxSpectators') && acceptedSpectatorSeats(this.opts.maxSpectators) == null) {
+      delete this.opts.maxSpectators;
+    }
     // A fixed alliance key (--room-code / roomCode): every room this process creates uses it. server/index.js parses
     // the argument once at startup; a test passes it directly. Nothing is read from the environment or persisted.
     if (this.opts.roomCode) {
@@ -982,6 +1076,8 @@ export class Lobby {
     if (testHostOpt != null) this.setTestHost(testHostOpt);
     /** @type {Map<string, Room>} */
     this.rooms = new Map();
+    /** 其他节点上「账号 → 房号」（跨节点单账号单房；由房间上报顺带刷新） */
+    this.remoteOwners = new Map();
     // 房间目录：每 10 秒把本节点房间码报给匹配服务（跨节点邀请链接找房、控制台房间列表）。
     // 升级 0.3.3 时这段丢了，导致 matchmaker 的 content/rooms.json 一直是空的，
     // 节点控制台和后台都看不到任何房间。匹配服务侧 POST /api/rooms/report 仍在。
@@ -1000,7 +1096,17 @@ export class Lobby {
                 node: nodeNo,
                 codes: [...this.rooms.values()].filter((r) => r.variant !== 'deepecho').map((r) => r.code),
                 echoCodes: [...this.rooms.values()].filter((r) => r.variant === 'deepecho').map((r) => r.code),
+                // ★ 2026-12-02：房号 → 房主的 accountId。匹配器据此做**跨节点**的「同账号单房」
+                //   （A 在 node-3 有房、换到 node-7 再建一间时，本节点的 oneRoomPerAccount 看不见）。
+                owners: Object.fromEntries([...this.rooms.values()]
+                  .map((r) => [r.code, (r.seats || []).map((x) => x && x.accountId).find(Boolean) || null])
+                  .filter(([, acc]) => acc)),
               }),
+            }).then((r) => r.json()).then((d) => {
+              // 匹配器在响应里回「其他节点上各账号占用的房号」（见 matchmaker/server.js）
+              if (d && d.elsewhere && typeof d.elsewhere === 'object') {
+                this.remoteOwners = new Map(Object.entries(d.elsewhere));
+              }
             }).catch(() => {});
           } catch { /* ignore */ }
         }, 10_000);
@@ -1335,6 +1441,49 @@ export class Lobby {
         }
         continue;
       }
+      // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」
+      //   +「我是说深渊回响模式的单人房间24小时的保存」）：
+      //   **保存中的单人深潜房不走这条 15 分钟 TTL。**
+      //   对局一结束（放弃 / 团灭 / 结算）`onMatchEnd` 就把 `room.match` 置空，于是房间落到这个分支，
+      //   而这里只认 `lastMatchEndAt + 15 分钟` —— 24 小时窗口根本没参与判定。
+      //   现场：房间 WKMN（玩家「12」，深度 44）对局结束后 78 秒被判空删除，存档一起没了；
+      //   Node 重启后更糟（会话全丢，读回来的房 15 分钟内必被扫掉）。
+      //
+      //   ⚠ 必须放在 `if (forever || ttlOff) continue;` **之前**：
+      //     `ttlOff`（data/room-ttl.json 的 enabled:false）关掉的是「普通房间的超时解散」，
+      //     而保存中的单人深潜房本来就该活在它自己的 24 小时窗口里 —— 这条判据与开关无关，
+      //     否则开关一关这块代码永远不执行，等于没修（第一版就是这么写错的）。
+      //     窗口到点（until）之后照旧交给下面的常规判定回收。
+      try {
+        const hold = this.savedRunHold(room, now);
+        if (hold && hold.until > now) {
+          // 窗口还没到：保留房间（等玩家回来读档）。只记一次，避免每 20 秒刷屏。
+          if (room.heldRunLogged !== true) {
+            room.heldRunLogged = true;
+            this.log?.info?.(`[lobby] ${room.code} 单人深潜保存在窗口内（${holdLeftText(hold.leftMs)}），保留房间`);
+          }
+          continue;
+        }
+        /**
+         * ★ 2026-12-01（维护者：「窗口到期就自动收掉保存房」而**不影响其他房间**）：
+         *   这是一条只对「保存中的单人深潜房」生效的独立回收规则。
+         *
+         *   以前窗口一过期，`hold` 变 null 就往下走常规判定 —— 而常规判定受
+         *   `data/room-ttl.json` 的 `enabled` 开关管（本服是 `false` = 不自动解散），
+         *   于是过期的保存房**永远不会被收**，一直占着座位、界面也一直显示「保存中」。
+         *
+         *   现在：只要这间房是「单人深潜 + 曾经在保存窗口里」（`hold` 为 null 但
+         *   屋主已经很久没回来过），就地回收，**与 ttl 开关无关**，也**不碰任何其他房间**。
+         *   判据用 `savingSoloRoom` + 「真的过了 24 小时」，不会误伤正在玩的深潜房
+         *   （那种 `savingSoloRoom` 为 false，根本进不到这里）。
+         */
+        if (!hold && this.savingSoloRoom(room) && this.savedWindowExpired(room, now)) {
+          this.log?.info?.(`[lobby] ${room.code} 单人深潜的保存窗口已到期，回收保存房`);
+          try { this.disposeRoom(room, 'expired'); } catch { /* ignore */ }
+          continue;
+        }
+        if (hold) room.heldRunLogged = false;
+      } catch { /* 判据出错时按原来的 TTL 走 */ }
       if (forever || ttlOff) continue;
       // 普通房间：从建房 / 上一局结束算起。
       // 管理员房（noExpire 但人已离线）：从「管理员离线」算起 —— 他人在的时候房间一直保留，
@@ -1369,6 +1518,25 @@ export class Lobby {
    * 调用时机：运行中的对局里有人掉线 / 回来 / 永久离开。
    * @param {Room} room
    */
+  /**
+   * 该会话账号在本节点已经拥有的房间（不含正在被创建的那间）。
+   * 「一个账号同时只能有一间房」的判据（维护者 2026-12-02）。座位上的 accountId 由落座时写入；
+   * 会话自身的 accountId 也要算 —— 换设备接管后座位上的 accountId 可能还没刷新。
+   * @param {{ accountId?: string|null }} session
+   * @returns {import('./lobby.js').Room | null}
+   */
+  oneRoomPerAccount(session) {
+    const acc = session && session.accountId;
+    if (!acc) return null;
+    const mine = (seat) => seat && !seat.isBot && seat.accountId && String(seat.accountId) === String(acc);
+    for (const room of this.rooms.values()) {
+      if (!room || room.disposed) continue;
+      if (room.code === session.roomCode) continue;          // 就是他要重开的那间，交给调用方
+      if (room.activeHumans().some(mine)) return room;
+    }
+    return null;
+  }
+
   refreshMatchWindows(room) {
     if (!room?.match || room.disposed || this.soloLikeRun(room)) return;
     const humans = room.activeHumans();
@@ -1531,6 +1699,7 @@ case 'room.list': return this.roomList(msg);
       case 'room.spectate': return this.spectate(session, msg);
       case 'room.removeSpectator': return this.removeSpectator(session, msg);
       case 'room.setPlugins': return this.setPlugins(session, msg);
+      case 'plugins.preview': return this.previewPlugins(session, msg);
       case 'room.setMode': return this.setMode(session, msg);
       case 'room.contentReady': return this.contentReady(session, msg, ctx);
       case 'room.consent': return this.consent(session,msg);
@@ -1736,7 +1905,7 @@ case 'room.list': return this.roomList(msg);
   // room.* handlers
   // ---------------------------------------------------------------------------------------------------
 
-  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, variant: askedVariant, echo: askedEcho, experimental = null, modeId: askedMode } = {}) {
+  create(session, { mode, difficulty: asked, test, version: askedVersion, soloUnlimited, variant: askedVariant, echo: askedEcho, experimental = null, modeId: askedMode, discardSaved = false, plugins } = {}) {
     // 5–20 人实验房：只接受合法选项；独立模拟始终只有 1 个座位。
     if (experimental != null && !isExperimental(experimental)) return fail(ERR.BAD_MSG, 'invalid experimental options');
     if (mode === 'solo') experimental = null;
@@ -1749,6 +1918,21 @@ case 'room.list': return this.roomList(msg);
       return fail(ERR.BAD_MSG, mode === 'solo'
         ? msg('游客不能开始独立模拟，请先登录')
         : msg('游客不能创建同盟模拟房间，请先登录'));
+    }
+    // ★ 2026-12-02（玩家实测「同一账号同时开两间房」）：一个账号同一时间只能有一间房。
+    //   本节点强制：已有房 → 没有对局就直接收掉（disposeRoom），有对局则拒绝（不能把别人正在打的局拆了）。
+    //   跨节点的兜底在匹配器侧，下一步补。
+    const prior = this.oneRoomPerAccount(session);
+    if (prior) {
+      if (prior.match) return fail(ERR.BAD_MSG, msg('你已有一间正在进行对局的房间，请先结束或离开它'));
+      try { this.disposeRoom(prior, 'replaced'); } catch { /* ignore */ }
+    }
+    // 跨节点（2026-12-02）：本节点没有，但该账号在**别的节点**上可能还有一间。
+    // remoteOwners 由每 10 秒的上报顺带刷新（匹配器在响应里回「其他节点上各账号占用的房号」），
+    // 所以这里是同步查表、零延迟，不会拖慢建房。
+    const elsewhere = this.remoteOwners && this.remoteOwners.get(session.accountId);
+    if (elsewhere) {
+      return fail(ERR.BAD_MSG, msg('你已在另一个房间上有一间房（{code}），请先离开或结束它', { code: elsewhere }));
     }
     // 「深渊回响」（DESIGN-ABYSS.md）：**对所有玩家开放**（维护者 2026-11-07 取消测试名单 / 管理员限制）。
     // 以前这里有一道 `session.adminId / echoTester` 的门禁，连同管理后台的「深渊回响测试权限」一起删掉了。
@@ -1802,6 +1986,29 @@ case 'room.list': return this.roomList(msg);
     }
     if (conflict && conflict.room !== this.roomOf(session)) {
       return inUseFail(conflict);
+    }
+    // ★ 2026-11-30（维护者：要有窗口提示玩家「是否返回房间」，并告知建房会删掉旧存档）：
+    //   这个账号名下有一局**正在 24 小时保存中的单人深潜**。以前这里什么都不说就让他建新房 ——
+    //   新房一建，旧存档所在的那间房没了人、过了窗口就被回收（WKMN 就是这么丢的）。
+    //   现在除非玩家**明确同意放弃**（`discardSaved: true`），否则拒绝并回一个可识别的 detail，
+    //   客户端据此弹窗：「返回存档」还是「放弃并新建」。
+    if (!discardSaved) {
+      const saved = this.savedSoloRoomOf(session);
+      if (saved) {
+        const minutes = Math.max(0, Math.ceil(Number(saved.hold.leftMs) / 60000) || 0);
+        return fail(ERR.ROOM_STARTED, `saved-run:${saved.room.code}:${minutes}`);
+      }
+    } else {
+      // 玩家选择「放弃存档，直接新建」：把那间保存房当场按 abandoned 收掉，
+      // 不能让它在后台又留 24 小时（否则同一账号会同时挂着两间房）。
+      const saved = this.savedSoloRoomOf(session);
+      if (saved) {
+        try {
+          if (saved.room.match) this.callMatch(saved.room, 'finish', { victory: false, reason: 'abandoned' });
+        } catch { /* 结算失败不阻塞建房 */ }
+        try { this.disposeRoom(saved.room, 'expired'); } catch { /* ignore */ }
+        this.log?.info?.(`[lobby] ${saved.room.code} 玩家在建房时明确放弃了保存中的单人深潜`);
+      }
     }
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
@@ -1908,6 +2115,9 @@ case 'room.list': return this.roomList(msg);
     session.notice = null;
     session.pendingResult = null;
     this.log.info(`[lobby] ${code} created (${mode}/${difficulty}${version !== DEFAULT_VERSION ? `, ${version}` : ''}${room.test ? ', test' : ''}) by ${session.name}`);
+    if (plugins !== undefined && initial?.plugins?.length) {
+      this.log.info(`[lobby] ${code} plugins: ${initial.plugins.map((p) => `${p.id}@${p.version}`).join(', ')}${room.modded ? ` (content ${initial.cs.slice(0, 8)})` : ''}`);
+    }
     this.broadcastState(room);
     // 建房立刻持久化，避免重启前 10 秒窗口丢房间
     try { this.persistFlush?.('room-create'); } catch { /* ignore */ }
@@ -1982,9 +2192,30 @@ case 'room.list': return this.roomList(msg);
       }
       // 把座位交给当前会话
       const seat = conflict.seat;
+      /**
+       * ★ 2026-12-01（维护者：「更换设备后保存的甄选干员还有干员设置的皮肤和技能模组都变成空了」）：
+       *   换设备 = 新会话 + 同账号接管同一个座位。座位本身一直带着这些设置
+       *   （`SEAT_FIELDS` 里有 `loadout` / `ops` / `notOwned` / `diy` / `card` / `skins` 以及
+       *   各自的 `*Cs` 内容集标记），可**新会话是空的**：`session.loadout / diy / skins` 全是 null。
+       *   以前接管只换了 `playerId / name / connected`，一个设置字段都没搬 ——
+       *   于是新设备上「甄选干员（自选编队）」、干员皮肤、技能模组全部显示为空。
+       *   客户端只在**用户主动修改**时才会上报这些设置，所以不搬就等于丢了。
+       *
+       *   现在接管时把座位上的设置原样灌进新会话。顺序放在改 `playerId` **之前** ——
+       *   旧座位的设置属于「这个座位」，不属于旧的那条会话。
+       */
+      for (const k of SEAT_SETTING_FIELDS) {
+        if (seat[k] !== undefined) session[k] = seat[k];
+      }
+      // 皮肤是座位上的单独字段（其余设置走 SEAT_SETTING_FIELDS），一起搬
+      if (seat.skins && typeof seat.skins === 'object') session.skins = seat.skins;
       seat.playerId = session.playerId;
       seat.name = session.name;
       seat.connected = true;
+      // 新会话此刻是「在线、就在这间房」：把这几个与断线窗口有关的状态重置，
+      // 否则它会带着旧会话的 disconnectedAt / matchHeld 参与 hasLiveHuman 之类的判断。
+      session.disconnectedAt = null;
+      session.matchHeld = false;
       if (room.hostId === oldSeatPid) room.hostId = session.playerId;
       session.roomCode = room.code;
       session.notice = null;
@@ -2050,7 +2281,7 @@ case 'room.list': return this.roomList(msg);
   }
 
   /**
-   * room.spectate: one of a co-op room's MAX_SPECTATORS spectator seats, in its lobby or during its match (header). In a
+   * room.spectate: one of a co-op room's spectator seats (room.maxSpectators: SP_MAX_SPECTATORS, default MAX_SPECTATORS), in its lobby or during its match (header). In a
    * running match the match registers the spectator and resends what it may see (Match.addSpectator).
    */
   spectate(session, { code, testAck, hidden, adminToken }) {
@@ -2150,6 +2381,10 @@ case 'room.list': return this.roomList(msg);
       ...(session.accountId ? { accountId: String(session.accountId) } : {}),
       ...(session.token ? { token: String(session.token) } : {}),
     });
+    if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
+    if (room.spectators.length >= (room.maxSpectators ?? MAX_SPECTATORS)) return fail(ERR.ROOM_FULL, 'no free spectator seat');
+    if (cur) this.removeMember(cur, session.playerId);
+    room.spectators.push({ playerId: session.playerId, name: session.name, connected: session.connected });
     session.roomCode = room.code;
     session.notice = null;
     session.pendingResult = null;
@@ -2162,7 +2397,7 @@ case 'room.list': return this.roomList(msg);
   becomeSpectator(room, session) {
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
-    if (room.spectators.length >= MAX_SPECTATORS) return fail(ERR.ROOM_FULL, 'no free spectator seat');
+    if (room.spectators.length >= (room.maxSpectators ?? MAX_SPECTATORS)) return fail(ERR.ROOM_FULL, 'no free spectator seat');
     const seat = room.seatOf(session.playerId);
     if (!seat || seat.left || seat.isBot) return fail(ERR.NOT_IN_ROOM);
     // A disconnected seat is not a successor: the room would have nobody online who can start or vote.
@@ -2601,6 +2836,64 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     return OK;
   }
 
+  /** Extract deduplicated plugin ids and per-plugin scalar settings from a C2S selection array. */
+  parsePluginSelection(plugins) {
+    const ids = [...new Set(plugins.map((p) => p.id))];
+    /** @type {Record<string, Record<string, unknown>>} */
+    const settings = {};
+    for (const p of plugins) if (p.settings) settings[p.id] = p.settings;
+    return { ids, settings };
+  }
+
+  /** Summary of plugins/config.json policy for lobby preview clients. */
+  pluginPolicySummary() {
+    try {
+      const p = this.plugins?.policy?.();
+      if (p) return p;
+    } catch { /* fallback below */ }
+    return { rooms: this.plugins ? 'host' : 'off', default: [] };
+  }
+
+  /**
+   * Resolve initial room/preview content for `version`: explicit client `plugins` selection or server policy defaults.
+   * @param {Array<{ id: string, settings?: Record<string, unknown> }> | undefined} plugins
+   * @param {string} version
+   * @param {Room['content'] | null} [replacing]
+   * @param {{ warn?: boolean }} [opts]
+   */
+  resolveInitialContent(plugins, version, replacing = null, { warn = true } = {}) {
+    if (plugins !== undefined) {
+      const { ids, settings } = this.parsePluginSelection(plugins);
+      return this.resolveContent(null, ids, settings, version, replacing);
+    }
+    let initial = this.baseContent(version);
+    const selected = this.plugins?.defaultsFor?.(version);
+    const defaults = selected?.ids || this.plugins?.defaults?.() || [];
+    if (warn && selected?.skipped.length) this.warnOnce(`[lobby] default plugins (${selected.skipped.join(', ')}) do not support ${version}: skipped`);
+    if (defaults.length) {
+      const r = this.resolveContent(null, defaults, {}, version, replacing);
+      if ('error' in r) {
+        const fixed = (() => { try { return this.plugins?.fixed?.() || null; } catch { return null; } })();
+        if (fixed && fixed.length && r.error === ERR.VERSION_UNSUPPORTED) return r;
+        if (warn) this.warnOnce(`[lobby] the default plugins (${defaults.join(', ')}) cannot be applied${version !== DEFAULT_VERSION ? ` to ${version}` : ''}: ${r.error}${r.detail ? ` (${r.detail})` : ''}`);
+      } else initial = r.content;
+    }
+    return { content: initial };
+  }
+
+  /**
+   * plugins.preview: resolve (without holding) a plugin set for the client lobby so DIY pickers and cosmetics match
+   * what the player's next created room will play.
+   */
+  previewPlugins(session, { version: askedVersion, plugins } = {}) {
+    const version = askedVersion ?? this.defaultVersion();
+    if (!this.versionEnabled(version)) return fail(ERR.VERSION_UNKNOWN);
+    if (!this.versionAvailable(version)) return fail(ERR.VERSION_UNSUPPORTED, 'the data of this version is not available');
+    const r = this.resolveInitialContent(plugins, version, null, { warn: false });
+    if ('error' in r) return r;
+    return { ok: true, reply: { content: r.content, policy: this.pluginPolicySummary() } };
+  }
+
   /**
    * room.setPlugins (header "The room's plugins", "Gameplay plugins"): host-only, before the match; the set of the plugins
    * asked for becomes the room's content and the other humans are un-readied — nothing changes (and nobody is un-readied)
@@ -2613,10 +2906,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.versionVote) return fail(ERR.VERSION_VOTE);
-    const ids = [...new Set(plugins.map((p) => p.id))];
-    /** @type {Record<string, Record<string, unknown>>} */
-    const settings = {};
-    for (const p of plugins) if (p.settings) settings[p.id] = p.settings;
+    const { ids, settings } = this.parsePluginSelection(plugins);
     const r = this.resolveContent(room, ids, settings);
     if ('error' in r) return r;
     let content = r.content;
@@ -2636,6 +2926,9 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       for (const s of room.seats) if (s && !s.isBot && s.playerId !== room.hostId) s.ready = false;
       // another content set: every page loads and checks it again (room.contentReady)
       if ((before?.cs ?? null) !== (content?.cs ?? null)) for (const s of [...room.seats, ...room.spectators]) if (s && !s.isBot)  { s.content = null; s.consentCs = null; }
+      // 名片干员 (header, DESIGN §37.326): a card the room's new content lacks (a plugin operator of the set it left) is
+      // taken off the seat; the session keeps it, as humanSeat leaves it off a room without that operator
+      for (const s of room.seats) if (s && !s.isBot && s.card && !this.cardAllowed(room, s.card)) s.card = null;
       this.log.info(`[lobby] ${room.code} plugins: ${content?.plugins?.length ? content.plugins.map((p) => `${p.id}@${p.version}`).join(', ') : 'none'}${room.modded ? ` (content ${content.cs.slice(0, 8)})` : ''}`);
     }
     this.broadcastState(room);
@@ -3031,8 +3324,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
   /**
    * Switch the room to `version` (header "Official versions"): its difficulty, its content (the version's base with the
    * room's plugins composed again — a gameplay failure preserves the original room), every member's page loading it, the other humans
-   * un-readied, the whole result replay and every human seat's stored settings dropped, a seat card the version lacks
-   * dropped. Broadcast.
+   * un-readied, the whole result replay and every human seat's stored settings dropped, a seat card neither the
+   * cross-period roster nor the new content has dropped (cardAllowed: an official operator's card stays). Broadcast.
    * @param {Room} room @param {string} version @param {'vote' | 'alone'} how
    */
   applyVersion(room, version, how) {
@@ -3061,8 +3354,6 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     room.pluginsChanged = null;
     room.pluginNoticeKeys = {};
     room.replay = null;
-    const data = this.dataFor(room);
-    const operators = cardCharIds(data);
     for (const s of [...room.seats, ...room.spectators]) {
       if (!s || /** @type {any} */ (s).isBot) continue;
       const seat = /** @type {Seat} */ (s);
@@ -3074,7 +3365,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       if (s.playerId !== room.hostId) s.ready = false;
       s.loadout = null; s.ops = null; s.notOwned = null; s.diy = null;
       s.loadoutCs = null; s.notOwnedCs = null; s.diyCs = null;
-      if (s.card && !operators.has(s.card)) s.card = null;
+      if (s.card && !this.cardAllowed(room, s.card)) s.card = null;
     }
     this.log.info(`[lobby] ${room.code} version → ${version} (${how})`);
     this.broadcastState(room);
@@ -3563,8 +3854,12 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
    */
   skins(session, { skins }) {
     const room = this.roomOf(session);
-    const ids = operatorCharIds(this.dataFor(room));
-    const kept = freezeSkins(skins, (id) => ids.has(id));
+    // the operators of the room's content, and every 名片干员 of the cross-period roster (DESIGN §37.325: a seat card of
+    // another period wears its outfit; a match start still keeps only the room's, seatSettings) — the room's data is read
+    // only for an id the roster lacks
+    const official = this.officialCardIds();
+    let ids = null;
+    const kept = freezeSkins(skins, (id) => official.has(id) || (ids ??= operatorCharIds(this.dataFor(room))).has(id));
     if (!kept) return fail(ERR.BAD_MSG, 'bad skin selection');
     session.skins = kept;
     if (!room) return OK;
@@ -3581,13 +3876,14 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
   }
 
   /**
-   * 名片干员 (room.card): the operator whose portrait fills the player's seat card — a visible charId of the room's
-   * chess.json (the server's outside a room), '' for none. Kept on the session and the seat; a change is broadcast to the room.
-   * Cosmetic: accepted in any phase, never touches a match.
+   * 名片干员 (room.card): the operator whose portrait fills the player's seat card — cardAllowed (an operator of the
+   * cross-period roster, or a card candidate of the room's content; outside a room, of the server's default version's),
+   * '' for none. Kept on the session and the seat; a change is broadcast to the room. Cosmetic: accepted in any phase,
+   * never touches a match.
    */
   card(session, { charId }) {
     const room = this.roomOf(session);
-    if (charId && !cardCharIds(this.dataFor(room)).has(charId)) return fail(ERR.BAD_MSG, 'unknown operator');
+    if (charId && !this.cardAllowed(room, charId)) return fail(ERR.BAD_MSG, 'unknown operator');
     session.card = charId || null;
     const seat = room ? room.seatOf(session.playerId) : null;
     if (seat && seat.card !== session.card) {
@@ -3595,6 +3891,25 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       this.broadcastState(room);
     }
     return OK;
+  }
+
+  /**
+   * The cross-period 名片干员 roster's charIds (DESIGN §37.325): data/card-roster.json of the server's data
+   * (shared/cardRoster.js parseCardRoster, parsed once per data object) — an empty set when the data has none.
+   * @returns {Set<string>}
+   */
+  officialCardIds() {
+    return parseCardRoster(this.safeData()[CARD_ROSTER])?.ids ?? NO_CARD_IDS;
+  }
+
+  /**
+   * May a seat card show `charId` in `room` (header 名片干员)? An operator of the cross-period roster — asked first, so
+   * an official operator never loads a version's data — or a card candidate of the room's content (outside a room, of
+   * the server's default version).
+   * @param {Room | null} room @param {string} charId
+   */
+  cardAllowed(room, charId) {
+    return this.officialCardIds().has(charId) || cardCharIds(this.dataFor(room)).has(charId);
   }
 
   /**
@@ -3755,6 +4070,10 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     if (versions) info.versions = versions;
     // Omitted when the switch is off, so a welcome from a normal server stays identical.
     if (this.testEnabled === true) info.testMode = true;
+    // Omitted at the default (2), so a welcome from a normal server stays identical; the client falls back to
+    // MAX_SPECTATORS. A welcomeInfo() call with no lobby options (a catalogue probe) has none.
+    const seats = this.opts?.maxSpectators;
+    if (seats != null && seats !== MAX_SPECTATORS) info.maxSpectators = seats;
     return info;
   }
 
@@ -4029,6 +4348,34 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       } catch { return null; }
     })();
     const gd = (local && m.gd) || versionGd || null;
+    /**
+     * 一行盟约数据（来自 `m.public` 的 players[]、结算行、或房间缓存的 `liveSquads`）→ 榜上那一条。
+     * ★ 2026-12-01：从下面原位置**提到这里**，因为「异常结束」分支也要用它 —— 见维护者的
+     * 「要对应排行榜需要的内容提交：回合数、核心盟约、最高层数、玩家名字」。
+     */
+    const squadFromRow = (row) => {
+      const bonds = Array.isArray(row && row.bonds) ? row.bonds : [];
+      const live = bonds.filter((b) => b && Number(b.count) > 0);
+      // 只显示**最高的一个已激活核心盟约**（口径与维护者 2026-11-07 晚一致）：
+      // 层数优先、同层比人数、再同按 bondOrder 靠前。跨进程没有 gd 的 isCore，
+      // 那就退一步在所有已激活盟约里挑层数最高的（榜上不会因此空着）。
+      let best = null;
+      for (const b of live) {
+        if (b.active !== true) continue;
+        const core = gd ? !!gd.bond(b.bondId)?.isCore : false;
+        if (gd && !core) continue;
+        const n = Math.max(0, Math.floor(Number(b.layers) || 0));
+        const count = Math.max(0, Math.floor(Number(b.count) || 0));
+        const order = gd ? Number(gd.bond(b.bondId)?.bondOrder) || 0 : 0;
+        if (!best || n > best.n || (best && n === best.n && count > best.count)
+          || (best && n === best.n && count === best.count && order < best.order)) {
+          best = { id: b.bondId, n, count, order };
+        }
+      }
+      const name = best && best.id ? (gd ? (gd.bond(best.id) || {}).name || best.id : best.id) : null;
+      const maxLayers = Math.max(0, ...live.map((b) => Math.max(0, Math.floor(Number(b.layers) || 0))));
+      return { name: row && row.name, cores: name ? [name] : [], bonds: live.length, maxLayers };
+    };
     // ★ 2026-11-25：异常结束（宿主卡死 / 崩溃）单独走一条路 —— 用房间记得的最后回合当深度，
     //   玩家名单取房间座位（真人），盟约明细拿不到就留空。至少「打到第几层」留得下来。
     if (abnormal) {
@@ -4037,12 +4384,23 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       const seats = (Array.isArray(room.seats) ? room.seats : [])
         .filter((s) => s && s.isBot !== true && typeof s.name === 'string' && s.name);
       if (!seats.length) return;
+      /**
+       * ★ 2026-12-01（维护者：「要对应排行榜需要的内容提交，回合数、核心盟约、最高层数、玩家名字」）：
+       *   这一支以前是 `squads: []` —— 榜上「核心盟约」「最高层数」两列全空，只剩深度和名字。
+       *   现在用 `room.liveSquads`（`matchBroadcast` 每帧 `m.public` 顺手缓存的真人盟约行）。
+       *   它只在内存里、不写进房间文档：广播每秒都在变，进文档会让 `roomKey` 每帧都变、
+       *   每帧重写一次 Redis。重启后由恢复的对局重新广播、自然补齐。
+       *   缓存没有时（例如刚恢复还没广播就回收）退回按座位名记 —— 与以前一致，不会更差。
+       */
+      const stash = Array.isArray(room.liveSquads) ? room.liveSquads : [];
+      const squads = stash.length ? stash.map(squadFromRow) : [];
       const entry = echoBoardEntry({
         depth: lastRound,
         round: lastRound,
         victory: false,
-        players: seats.map((s) => s.name),
-        squads: [],
+        // 名字优先用缓存的（真人、且与 squads 一一对应），没有才退回座位
+        players: squads.length ? squads.map((s) => s.name) : seats.map((s) => s.name),
+        squads,
         clearMs: 0,
         at: this.now(),
         roomCode: room.code,
@@ -4067,30 +4425,6 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     // 同上：玩家名一栏也不能出现 AI（第二期下半榜一直是纯真人）
     const namesOfRowsHuman = (rowsOf || []).filter((r) => r && r.isBot !== true && typeof r.name === 'string').map((r) => r.name);
     const names = namesOfLocal.length ? namesOfLocal : namesOfRowsHuman;
-    /** summary 的 bond 行 → 核心盟约 / 最高层数（没有 gd 时名字用 bondId 兜底）。 */
-    const squadFromRow = (row) => {
-      const bonds = Array.isArray(row && row.bonds) ? row.bonds : [];
-      const live = bonds.filter((b) => b && Number(b.count) > 0);
-      // 只显示**最高的一个已激活核心盟约**（口径与维护者 2026-11-07 晚一致）：
-      // 层数优先、同层比人数、再同按 bondOrder 靠前。跨进程没有 gd 的 isCore，
-      // 那就退一步在所有已激活盟约里挑层数最高的（榜上不会因此空着）。
-      let best = null;
-      for (const b of live) {
-        if (b.active !== true) continue;
-        const core = gd ? !!gd.bond(b.bondId)?.isCore : false;
-        if (gd && !core) continue;
-        const n = Math.max(0, Math.floor(Number(b.layers) || 0));
-        const count = Math.max(0, Math.floor(Number(b.count) || 0));
-        const order = gd ? Number(gd.bond(b.bondId)?.bondOrder) || 0 : 0;
-        if (!best || n > best.n || (n === best.n && count > best.count)
-          || (n === best.n && count === best.count && order < best.order)) {
-          best = { id: b.bondId, n, count, order };
-        }
-      }
-      const name = best && best.id ? (gd ? (gd.bond(best.id) || {}).name || best.id : best.id) : null;
-      const maxLayers = Math.max(0, ...live.map((b) => Math.max(0, Math.floor(Number(b.layers) || 0))));
-      return { name: row && row.name, cores: name ? [name] : [], bonds: live.length, maxLayers };
-    };
     // 本进程：沿用原来的峰值口径（`bondPeak` 优先，团灭后现算全是 0）
     const squadFromPlayer = (ps) => {
       const peak = ps.bondPeak && typeof ps.bondPeak === 'object' ? ps.bondPeak : null;
@@ -4217,10 +4551,21 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     // "Official versions"; its members were told: proxy.js)
     const why = summary && typeof summary.reason === 'string' && /^(?:plugin|version)-/.test(summary.reason) ? ` (${summary.reason}${summary.detail ? `: ${summary.detail}` : ''})` : '';
     this.log.info(`[lobby] ${room.code} match #${room.matchCount} ended${why}`);
+    // ★ 2026-11-30（维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」）：
+    //   以前这里无条件把已离场的座位清成 null。对**保存中的单人深潜房**是致命的 ——
+    //   座位是「这局属于谁、还剩多久」的唯一线索，清掉之后：
+    //     · `savedRunHoldOf` 找不到真人座位 → 不算保存；
+    //     · `hasLiveHuman` 判空 → 房间被 dispose；
+    //     · 墓碑里 `seats:[null,null,null,null]`，重启后也没法把它认回来。
+    //   现场就是 WKMN（玩家「12」，深度 44）。现在：还在 24 小时窗口里的单人深潜房**保留座位**
+    //   （它本来就要靠这个座位读档），其余情况照旧清空。
+    const keepSavedSeat = (() => {
+      try { return !!this.savedRunHold(room, this.now()); } catch { return false; }
+    })();
     for (let i = 0; i < room.seats.length; i++) {
       const s = room.seats[i];
       if (!s || s.isBot) continue;
-      if (s.left) { room.seats[i] = null; continue; }
+      if (s.left) { if (!keepSavedSeat) room.seats[i] = null; continue; }
       s.ready = false;
       if (!s.connected) this.startGrace(room, s);
     }
@@ -4279,6 +4624,23 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       const r = Number(msg.round);
       if (Number.isSafeInteger(r) && r >= 0) room.liveRound = r;
       if (typeof msg.phase === 'string') room.livePhase = msg.phase;
+      /**
+       * ★ 2026-12-01（维护者：「房间被清理了记录依然要提交到排行榜，而且要有排行榜需要的内容」）：
+       *   顺手把真人的盟约行缓存到房间上，供**房间被回收时**补记成绩用。
+       *
+       *   为什么需要：回收那一刻宿主对局（规程房）的 `room.match` 是 MatchProxy，拿不到
+       *   `m.order` / 玩家盟约，榜上「核心盟约」「最高层数」只能是空的。
+       *   `m.public` 的 players[] 里本来就有 `bonds`（views.js bondList），这是唯一能拿到的来源。
+       *
+       *   为什么**只放内存、不写进房间文档**：`m.public` 每帧都变，进了文档就会进 `roomKey`，
+       *   于是每一帧都重写一次 Redis（`docWrites` 会从「每 10 秒 1 次」变成「每秒好几次」）。
+       *   重启后缓存自然消失，但那时对局恢复完会重新广播、很快又补齐。
+       */
+      if (Array.isArray(msg.players)) {
+        room.liveSquads = msg.players
+          .filter((p) => p && p.isBot !== true && typeof p.name === 'string' && Array.isArray(p.bonds))
+          .map((p) => ({ name: p.name, bonds: p.bonds }));
+      }
     }
     const data = this.broadcastRoom(room, msg, encoded);
     if (data == null) return;
@@ -4576,8 +4938,8 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
   }
 
   /**
-   * A human seat for `session` in `room`. The card is checked against the room's operators (header 名片干员): one the
-   * room's content lacks is left off the seat, never cleared from the session.
+   * A human seat for `session` in `room`. The card is checked with cardAllowed (header 名片干员): one neither the
+   * cross-period roster nor the room's content has is left off the seat, never cleared from the session.
    * @param {number} idx @param {any} session @param {Room} room
    * @returns {Seat}
    */
@@ -4594,6 +4956,34 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
    * 就当作遗留座位，交给调用方清理掉再继续，不再拦截。
    * `stale` 在返回值里标明，方便调用方决定怎么处理。
    */
+  /**
+   * 这个账号名下**正在 24 小时保存中的单人深潜房**（没有就 null）。
+   *
+   * 与 `accountRoomConflict` 分开：那一个回答「有没有挡路的座位」（同一账号只能占一处），
+   * 这一个回答「有没有一局存档在等他」—— 两者在**重启之后**正好分工相反：
+   * 重启后座位被标成 `left`，`accountRoomConflict` 会跳过它，可存档明明还在。
+   * @param {any} session
+   * @returns {{ room: any, hold: any } | null}
+   */
+  savedSoloRoomOf(session) {
+    const accountId = session && session.accountId != null ? String(session.accountId) : null;
+    if (!accountId) return null;
+    const now = this.now();
+    for (const room of this.rooms.values()) {
+      if (!room || room.disposed || room.match) continue;
+      const hold = this.savedRunHold(room, now);
+      if (!hold) continue;
+      const seats = Array.isArray(room.seats) ? room.seats.filter((s) => s && !s.isBot) : [];
+      if (seats.length !== 1) continue;
+      const seat = seats[0];
+      const seatAccount = seat.accountId != null ? String(seat.accountId)
+        : (this.registry?.byId?.(seat.playerId)?.accountId != null ? String(this.registry.byId(seat.playerId).accountId) : null);
+      if (seatAccount !== accountId) continue;
+      return { room, hold };
+    }
+    return null;
+  }
+
   accountRoomConflict(session) {
     const accountId = session.accountId;
     // 座位上的 accountId 可能是 null：建房/落座时 hello 里还没带账号令牌（令牌是异步补发的），
@@ -4821,7 +5211,7 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
   }
 
   humanSeat(idx, session, room) {
-    const card = session.card && cardCharIds(this.dataFor(room)).has(session.card) ? session.card : null;
+    const card = session.card && this.cardAllowed(room, session.card) ? session.card : null;
     return {
       seat: idx, playerId: session.playerId, name: session.name, tag: session.tag || null, title: session.title || null, accountId: session.accountId || null, isBot: false, ready: false, connected: session.connected, left: false,
       // 游客标记：游客只能游玩/旁观，不能当选房主（migrateHost 用它排除游客）。
@@ -5070,6 +5460,20 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     }
     // 记下回收原因：persister 的墓碑（tomb:<房号>）要把它一起存，运维复盘时才知道是谁删的（维护者 2026-11-09）
     room.disposeReason = reason;
+    /**
+     * ★ 2026-12-01（维护者：「增加之后如果房间被清理了记录依然会被提交到排行榜信息中」）：
+     *   房间被回收 = 这一局再也没有「结算」的机会了。以前只有两条路会写深渊回响排行榜：
+     *     · `onMatchEnd`（正常打完 / 被打断，结算里带 summary）
+     *     · `abortRestoredMatch`（重启后恢复失败）
+     *   其余回收路径 —— TTL 到期、空房解散、24 小时保存窗口过期、管理员关房、进程退出 ——
+     *   都把房间连同玩家打到的深度**一起删掉**，排行榜上一条记录都没有。
+     *   现在统一在回收之前补一次。`_recordEchoBoard` 自己会：
+     *     · 跳过普通房（非 deepecho）、调过参的房（`echoCfg` 不进榜）、作弊控制台房；
+     *     · 在对局**已经结束**时因为 `liveRound` 已被 `onMatchEnd` 清零而直接 return
+     *       —— 所以正常结算过的那一局不会被记两次。
+     *   回收原因一并传进去（`empty` / `expired` / …），便于事后区分「打完没打」。
+     */
+    try { this.recordAbortedEchoRun(room, reason); } catch (e) { this.log?.warn?.(`[lobby] ${room.code} echo board record failed (${e.message})`); }
     // 房间被删前的最后一次机会（persister 的墓碑钩子）：这一刻 match / seats / 检查点都还完整。
     // 钩子自己吞掉异常 —— 写不了墓碑也不能挡住回收（持久化是尽力而为）。
     if (typeof this.onRoomDisposing === 'function') {

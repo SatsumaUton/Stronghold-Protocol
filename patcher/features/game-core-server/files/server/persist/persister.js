@@ -476,6 +476,17 @@ export class LobbyPersister {
       return false;
     }
     const doc = cp.match;
+    // ★ 2026-12-01（维护者：「确保之后不会发生这样的错误」）：
+    //   回填必须放在**恢复尝试之前**，而不是恢复成功之后。
+    //   理由：`abortRestoredMatch` 会先调 `recordAbortedEchoRun`（排行榜那条「到此为止」的记录），
+    //   而 `_recordEchoBoard` 在「对局已经没了」的时候正是退回用 `room.liveRound` 当深度。
+    //   以前回填写在成功分支里，恢复一失败 liveRound 还是 0 → 玩家打到的层数**一条记录都留不下**。
+    //   现在先按检查点填上：恢复成功它是正确回合，恢复失败它就是「最后一层」的凭证。
+    {
+      const cpRound = Number(doc.round);
+      if (Number.isSafeInteger(cpRound) && cpRound >= 0) room.liveRound = cpRound;
+      if (typeof doc.phase === 'string' && doc.phase) room.livePhase = doc.phase;
+    }
     let refused = false;
     // 版本宿主（规程 / 一期 / 二期 / 内容集）：Match 在 worker 里，主进程拿不到本体 ——
     // 存档随 create 一起送过去，由宿主 restoreMatch；这里等它回 'restored'。
@@ -496,8 +507,37 @@ export class LobbyPersister {
       if (!ok) { this.log.warn?.(`[persist] ${room.code}: the match host refused the checkpoint`); return false; }
     }
     const rec = this.record(room, room.match);
-    rec.json = null;
+    /**
+     * ★ 2026-12-01（接着上面的「回合数」问题查出来的**更严重**的一处）：
+     *   这里以前是 `rec.json = null`。`matchRef()` 的判据正是 `rec && rec.json`，而
+     *   `writeLobby()` 靠 `matchRef()` 决定「这份文档还认不认这个检查点」（`named`）：
+     *
+     *     · `rec.json` 为 null → `matchRef` 返回 null → 文档里没有 `match`；
+     *     · 文档不再提到这个检查点 → `flush()` 末尾把它**删掉**（`store.deleteCheckpoint`）。
+     *
+     *   于是「恢复成功」的下一步就是「把刚用来恢复的那个检查点删了」。只要本进程还没抓到
+     *   新检查点（版本宿主对局由 worker 回传，`captures` 可能长时间为 0），这份存档就只剩
+     *   worker 内存里那一份 —— **再重启一次就真的没了**。
+     *   （MMKN 实测：`sp:n11:cp:*` 已经是空的，而 `matches` 还是 1。）
+     *
+     *   现在保留刚读到的检查点内容：文档继续认它（不会被删），tombstone 也还能拿到最后一次
+     *   真实状态。下一次真的 capture 会用新快照覆盖 `rec.json`，不会一直用旧的。
+     */
+    rec.json = typeof cp === 'object' && cp ? JSON.stringify(cp) : null;
     this.written.add(rec.id);
+    // ★ 2026-12-01（维护者：房间 MMKN 所在节点重启后「控制台显示准备中状态，回合数没有了」，
+    //   紧接着问「不能直接重启后显示对应的回合数吗」）：
+    //   **能，而且应该。** 检查点文档顶层就带着 `round` / `phase`（snapshot.js
+    //   `{ phase: m.phase, round: m.round, match, pools, rng, players }`），恢复完成这一刻
+    //   它就是权威的「打到第几回合」。
+    //
+    //   `room.liveRound` / `livePhase` 的回填在**上面、恢复尝试之前**就已经做了（见那段注释），
+    //   这里不再重复 —— 成功与失败两条路都用同一个来源，不会出现两套数字。
+    //
+    //   为什么不能只在成功分支填：`liveRound` 只由 `lobby.matchBroadcast` 收到 `m.public` 时才更新，
+    //   而恢复后到第一帧广播之间可能很久（玩家离线、对局静默）。这段时间文档是
+    //   `matchLive: true / liveRound: 0` —— 控制台显示「准备中」却没有回合数，正是玩家看到的。
+    //   对局真的不能恢复时走 `abortRestoredMatch`，那里记完成绩后会把两者清回 0。
     // departed seats (also those whose players did not come back) leave the restored match now — once
     for (const id of departed) if (!room.match.players.get(id)?.left) this.lobby.callMatch(room, 'onLeave', id);
     return true;

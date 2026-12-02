@@ -10,9 +10,13 @@
 //                           settles after a rotation (iOS reports the old size for a few frames) so the field view and
 //                           the rem scale re-layout; keeps --sp-vh (the real visible height) for the CSS.
 //   fullscreen              { supported(), active(), toggle(), exit() }: Fullscreen API with the webkit-prefixed
-//                           variant (iPadOS / older Safari); iPhone Safari has no element fullscreen → unsupported and the
-//                           button hides. Android: after entering, the orientation is locked to landscape when allowed.
-//   FullscreenButton        HUD / title button (hidden where unsupported), follows fullscreenchange.
+//                           variant (iPadOS / older Safari). Android: after entering, the orientation is locked to
+//                           landscape when allowed.
+//   FullscreenButton        HUD / title button, follows fullscreenchange. iOS/iPadOS without element fullscreen opens
+//                           Home Screen steps (Safari → 添加到主屏幕); already standalone needs no button.
+//   iosKind / fullscreenAction / fullscreenGuideDialog
+//                           which copy that button shows. iPad (including iPadOS desktop mode) is not titled as iPhone
+//                           and is not told to turn a phone sideways.
 //   useScreenWakeLock(active) screen wake lock while active and visible, restored on foreground and released on cleanup.
 //   long-press              a still touch of LONG_PRESS_MS on a DOM control → a synthetic `contextmenu` (= detail) when
 //                           the browser sends none (iOS Safari); when a handler took it (preventDefault: detail card,
@@ -22,7 +26,8 @@
 
 import { useEffect, useState } from '../../vendor/hooks.module.v2.js';
 import { pwaInstall } from '../pwa.js';
-import { html, Icon, Button } from './components.js';
+import { apkUrl, shouldOfferApp } from './androidApp.js';
+import { alertDialog, html, Icon, Button } from './components.js';
 import { t } from '../../../shared/i18n.js';
 
 /** A touch held this long without moving opens the detail (contextmenu) on DOM controls. */
@@ -241,25 +246,120 @@ export function useFullscreen() {
   return on;
 }
 
-/** Fullscreen toggle (hidden where the browser has no element fullscreen, e.g. iPhone Safari). */
+/**
+ * iPhone-sized iOS (including iPod touch) or iPad. null off iOS/iPadOS.
+ * iPadOS 13+ reports a desktop Mac identity; `isIOS` already treats that as iPadOS, so the wording does too.
+ * @param {any} [win]
+ * @returns {'iphone'|'ipad'|null}
+ */
+export function iosKind(win = globalThis) {
+  if (!isIOS(win)) return null;
+  const nav = win.navigator || {};
+  const ua = nav.userAgent || '';
+  if (/iPad/.test(ua) || nav.platform === 'MacIntel' || /Macintosh/.test(ua)) return 'ipad';
+  return 'iphone';
+}
+
+/**
+ * What the fullscreen control does on this browser.
+ * 'native': the Fullscreen API toggle. 'guide': Safari Home Screen steps. null: hide the button
+ * (no element fullscreen, and either this is not iOS/iPadOS or the window is already standalone).
+ * [ASSUMED] the existing fullscreen control is also the installation-guidance entry (issue #413).
+ * Detection of fullscreen and standalone stays in `detectFeatures`; `iosKind` only picks the guide.
+ * @param {any} [win]
+ * @returns {'native'|'guide'|null}
+ */
+export function fullscreenAction(win = globalThis) {
+  const features = detectFeatures(win);
+  if (features.fullscreen) return 'native';
+  if (iosKind(win) && !features.standalone) return 'guide';
+  return null;
+}
+
+/**
+ * Label, pressed state and popup flag for the control. `active` is the Fullscreen API state.
+ * A guide button is not a toggle: no aria-pressed, aria-haspopup=dialog.
+ * @param {'native'|'guide'|null} action
+ * @param {boolean} [active]
+ * @returns {{ guide: boolean, label: string, pressed: string|undefined, popup: string|undefined, icon: string }|null}
+ */
+export function fullscreenButtonView(action, active = false) {
+  if (!action) return null;
+  const guide = action === 'guide';
+  const on = !guide && !!active;
+  return {
+    guide,
+    label: on ? t('退出全屏') : t('全屏'),
+    pressed: guide ? undefined : (on ? 'true' : 'false'),
+    popup: guide ? 'dialog' : undefined,
+    icon: on ? 'collapse' : 'expand',
+  };
+}
+
+/**
+ * Alert options for the Home Screen steps. iPad copy never says 「横置手机」 and is not titled only 「iPhone」.
+ * Chrome (CriOS) and Firefox (FxiOS) get the same steps; the first step tells them to open Safari.
+ * [ASSUMED] one shared guide is enough for Safari and for other iOS browsers. 「横置平板」 is our iPad wording.
+ * @param {any} [win]
+ */
+export function fullscreenGuideDialog(win = globalThis) {
+  const pad = iosKind(win) === 'ipad';
+  const intro = pad
+    ? t('iPad 需从主屏幕打开游戏，才能隐藏浏览器工具栏。')
+    : t('iPhone 需从主屏幕打开游戏，才能隐藏浏览器工具栏。');
+  const last = pad
+    ? t('点击“添加”，再从主屏幕打开游戏并横置平板。')
+    : t('点击“添加”，再从主屏幕打开游戏并横置手机。');
+  const steps = [
+    t('用 Safari 打开本站，点击浏览器的分享按钮。'),
+    t('选择“添加到主屏幕”；若出现“作为网页 App 打开”，请保持开启。'),
+    last,
+  ];
+  return {
+    title: pad ? t('iPad 全屏') : t('iPhone 全屏'),
+    okText: t('关闭'),
+    micro: 'FULLSCREEN',
+    text: html`<div class="modal__text">
+      <p>${intro}</p>
+      <ol>
+        <li>${steps[0]}</li>
+        <li>${steps[1]}</li>
+        <li>${steps[2]}</li>
+      </ol>
+    </div>`,
+  };
+}
+
+/** Fullscreen toggle. Without element fullscreen on iOS/iPadOS, opens the Home Screen guide instead of hiding. */
 export function FullscreenButton({ class: cls = '' }) {
   const on = useFullscreen();
-  const [ok] = useState(() => fullscreen.supported());
-  if (!ok) return null;
-  const label = on ? t('退出全屏') : t('全屏');
-  return html`<button type="button" class=${`fsbtn tapx ${cls}`} aria-label=${label} title=${label} aria-pressed=${on ? 'true' : 'false'}
-      onClick=${() => fullscreen.toggle()}>
-    <${Icon} name=${on ? 'collapse' : 'expand'} />
+  const [action] = useState(() => fullscreenAction());
+  const view = fullscreenButtonView(action, on);
+  if (!view) return null;
+  const enter = () => (view.guide ? alertDialog(fullscreenGuideDialog()) : fullscreen.toggle());
+  return html`<button type="button" class=${`fsbtn tapx ${cls}`} aria-label=${view.label} title=${view.label}
+      aria-pressed=${view.pressed} aria-haspopup=${view.popup} onClick=${enter}>
+    <${Icon} name=${view.icon} />
   </button>`;
 }
 
 /**
  * Only a browser-issued install offer shows a button; installed and unsupported environments stay quiet.
  * `square`: the glyph alone (the lobby's top bar, beside ⚙ / 📖), the name stays title / aria-label.
+ *
+ * 安卓（本服 2026-11-16）：安卓浏览器上「添加到桌面」换成「下载安卓版」——直接下我们自己的 APK
+ * （ui/androidApp.js）。APK 里 UA 带 `StrongholdProtocolApp/` 标记，所以在壳里不会显示这个按钮。
  */
 export function PwaInstallButton({ class: cls = '', size = 'sm', square = false }) {
   const [available, setAvailable] = useState(pwaInstall.available);
   useEffect(() => pwaInstall.subscribe(setAvailable), []);
+  const [android] = useState(() => shouldOfferApp());
+  if (android) {
+    const label = t('下载安卓版');
+    return html`<a class=${`btn btn--secondary btn--${size}${square ? ' btn--square' : ''} ${cls}`.trim()}
+      href=${apkUrl()} download rel="noopener" title=${label} aria-label=${label}
+      data-testid="apk-install">${square ? null : label}</a>`;
+  }
   if (!available) return null;
   return html`<${Button} variant="secondary" size=${size} icon="homePlus" square=${square} class=${cls}
     title=${t('添加到桌面')} aria-label=${t('添加到桌面')}
@@ -301,13 +401,22 @@ export function installDeviceSupport(win = globalThis) {
   }
 
   // visible height (the URL bar of mobile browsers comes and goes): --sp-vh = 1 % of the real visible height
+  //
+  // 维护者 2026-11-17（安卓真机：点输入框弹出软键盘后，登录页左下角的「下载安卓版」按钮位移）：
+  // 软键盘不会改变布局视口，只压小 visualViewport —— 靠「两者差得多」来判定键盘弹起，
+  // 打上 html.sp-kb（css/screens/authGate.css 在这一档把左下角按钮组收起来，避免跳动与误触）。
+  const KB_MIN = 120;
   const setVh = () => {
     const h = win.visualViewport?.height || win.innerHeight || 0;
     if (h > 0) root.style.setProperty('--sp-vh', `${h / 100}px`);
+    const layout = win.innerHeight || 0;
+    const shrunk = !!win.visualViewport && layout > 0 && layout - h > KB_MIN;
+    root.classList.toggle('sp-kb', shrunk);
   };
   setVh();
   on(win, 'resize', setVh, { passive: true });
   on(win.visualViewport, 'resize', setVh, { passive: true });
+  on(win.visualViewport, 'scroll', setVh, { passive: true });
 
   // rotation: the new viewport size settles a few frames late on iOS → one more resize after it settles
   let rotTimer = 0;
@@ -365,8 +474,15 @@ export function installDeviceSupport(win = globalThis) {
   const pwaBtn = doc?.getElementById?.('rotate-hint-pwa');
   if (pwaBtn) {
     updateRotateHintPwaI18n(doc);
-    offs.push(pwaInstall.subscribe((available) => { pwaBtn.hidden = !available; }));
-    on(pwaBtn, 'click', () => { pwaInstall.request(); });
+    if (shouldOfferApp(win)) {
+      // 安卓：同一个按钮改成「下载安卓版」（APK 直链，不再是浏览器的安装提示）
+      pwaBtn.hidden = false;
+      pwaBtn.textContent = t('下载安卓版');
+      on(pwaBtn, 'click', () => { win.location.href = apkUrl(); });
+    } else {
+      offs.push(pwaInstall.subscribe((available) => { pwaBtn.hidden = !available; }));
+      on(pwaBtn, 'click', () => { pwaInstall.request(); });
+    }
   }
 
   installed = () => { for (const off of offs.splice(0)) { try { off(); } catch { /* ignore */ } } clearTimeout(rotTimer); installed = null; };

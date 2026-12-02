@@ -35,6 +35,48 @@ export class MatchOffers {
     return this.offerBlocking() ? 'open' : 'settled';
   }
 
+  /**
+   * 一个**纯确认**窗口（维护者 2026-11-29）：没有卡片、没有效果，只是「所有人都点了才知道继续」。
+   *
+   * 为什么要它：深潜 16 层的引导界面必须挡住备战阶段 —— 界面没关就不该开始计时。
+   * 这跟插件 `offers` 是同一套生命周期（等齐 / 超时自动收 / 掉线挂机兜底），
+   * 但插件的窗口要求「声明式卡片」，引导没有卡片，所以单独开一条入口复用同一套逻辑。
+   *
+   * **不会卡住玩家的三道保险**（缺一不可）：
+   *   · 超时：`windowSec` 秒后 `_offerDeadline` → `_closeOffer` → `_offerDefault` 把没点的人记为已确认；
+   *   · 掉线/离开：`offersChanged()` 会在座位被移除、转 AI 托管时重算等待名单；
+   *   · AI 座位：`botControlled` 的人立刻自动确认（这里的 AI 指「人掉线后由 AI 代管」的座位）。
+   *
+   * @param {string} id 窗口标识（客户端据此识别是哪个界面）
+   * @param {{ round?: number, windowSec?: number, title?: string }} [opts]
+   * @returns {'open' | 'settled' | 'none'} open = 调用方必须装好续行（`_offerResume`）
+   */
+  openConfirmWindow(id, opts = {}) {
+    const alive = this.alivePlayers().filter(p => !p.left);
+    if (!alive.length) return 'none';
+    const windowSec = Math.max(1, Math.floor(Number(opts.windowSec) || 15));
+    const round = Number.isInteger(opts.round) ? opts.round : this.round;
+    const w = {
+      id, pluginId: 'sp:confirm', offer: { id, windowSec }, at: 'prep', round, seq: this.offerSeq++,
+      slots: 1, quorum: 'all', onTimeout: 'auto', refresh: null, confirmOnly: true,
+      deadline: this.sched.now() + this.scaled(windowSec * 1000),
+      options: new Map(), picks: new Map(), refreshUsed: new Map(), closed: false,
+    };
+    // 每个参与者一格「确认」选项：没有效果，点击只表示「知道了」
+    for (const ps of alive) {
+      w.options.set(ps.playerId, [{ id: 'ok', name: opts.title || id, desc: '' }]);
+      w.refreshUsed.set(ps.playerId, [0]);
+    }
+    this.offerWin.push(w);
+    this._offerTimers.set(w, this.later(this.scaled(windowSec * 1000), () => this._offerDeadline(w)));
+    // 掉线被 AI 托管的座位立刻算已确认（否则它会把整个窗口拖到超时）
+    for (const ps of alive) if (ps.botControlled) this._offerDefault(ps, w);
+    this._offerSettleIfDone(w);
+    this._offerProgress();
+    this.markPublic();
+    return this.offerBlocking() ? 'open' : 'settled';
+  }
+
   _offerRng(w, ps, salt = 'initial') {
     return createRng(deriveSeed(this.seed, `offer:${w.pluginId}:${w.id}:${w.at}:${w.round}:${w.seq}:${ps.seat}:${salt}`));
   }
@@ -110,6 +152,8 @@ export class MatchOffers {
   }
 
   _offerAvailable(ps, card) {
+    // 纯确认窗口的格子里没有 effect：永远可选（见 _offerApply 的同一条判断）
+    if (!card || !card.effect) return true;
     const effect = card.effect;
     if (effect.item) return !!ps.gd.item(effect.item) && this.itemPool.canGain(effect.item);
     if (effect.chess) {
@@ -121,6 +165,9 @@ export class MatchOffers {
 
   _offerApply(ps, w, idx) {
     const card = w.options.get(ps.playerId)[idx];
+    // 纯确认窗口（openConfirmWindow）：格子只是「知道了」，没有 effect 可执行 ——
+    // 直接算这一格可用，别再往下读 effect（会 TypeError，2026-11-29）。
+    if (w.confirmOnly === true) { ps.dirty(); return true; }
     if (!this._offerAvailable(ps, card)) return false;
     const effect = card.effect;
     const reason = `offer:${w.pluginId}:${w.id}`;
@@ -193,6 +240,12 @@ export class MatchOffers {
 
   _offerProgress() {
     this.offerWin = this.offerWin.filter(w => !w.closed);
+    // ★ 2026-11-30（维护者：「16 回合引导没点知道了之前所有倒计时都不该走动」）：
+    //   深潜的决策面板（祝福三选一 / 深潜补给 / 盟约投影 …）是在回合开始就开好的，
+    //   而 16 层引导要到进 prep 之前才开 —— 玩家读引导的那十几秒，面板倒计时会在背后空跑。
+    //   面板在引导开着时**不起步**（`_echoPanelEndsAt` 返回 null），所以等窗口全部关掉之后，
+    //   这里通知一次「可以起算了」，由深潜那边把还开着的面板按**现在**重新计时。
+    try { if (!this.offerBlocking()) this._echoArmPanelClocks?.(); } catch { /* 起算失败不影响窗口流程 */ }
     if (this.offerBlocking() || !this._offerResume) return;
     const resume = this._offerResume;
     this._offerResume = null;

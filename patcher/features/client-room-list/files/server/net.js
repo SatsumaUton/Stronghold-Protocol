@@ -54,7 +54,21 @@ export const NET_DEFAULTS = Object.freeze({
   ratePerSec: 40,               // token bucket refill rate
   rateBurst: 40,                // token bucket capacity
   abuseDropsPerSec: 400,        // rate-limited messages within one second before the socket is closed (1008)
-  heartbeatMs: 30_000,          // ping interval; a socket that missed one full interval is terminated
+  heartbeatMs: 30_000,          // ping interval; a socket is terminated after `heartbeatMisses` intervals without a pong
+  /**
+   * 漏掉几个心跳间隔才断开（默认 2 → 约 60–90 秒）。
+   *
+   * ★ 2026-12-01（玩家反馈「网络波动会导致游戏对局被强制结束」）：
+   *   以前这里是 **1** —— 一个心跳间隔（30 s）内没收到 pong 就 `terminate`。
+   *   移动网络一次很平常的抖动（进隧道 / 电梯 / 4G↔5G 切换 / 室内死角）就超过 30 秒，
+   *   于是玩家被判定成「死连接」直接踢下线：socket 被 terminate（不是正常关闭握手），
+   *   客户端那条在跑的本地战斗当场作废、服务端要重新接管战场；如果这一下发生在
+   *   关键窗口（COMBAT 进行中 / 结算前），玩家看到的就是「对局被打断甚至结束」。
+   *   放宽到 2 次（≈60–90 s）后，短暂抖动期间连接**保持**（TCP 自己会重传），
+   *   玩家回到网络里时 socket 还在，`onDisconnect` 根本不会触发。
+   *   真正的死连接（手机断电 / 进程被杀）最多多留一个间隔就会被清掉，代价可以忽略。
+   */
+  heartbeatMisses: 2,
   helloTimeoutMs: 30_000,       // sockets that never say hello are closed (4002)
   // 断线会话可恢复的时长。**必须与房间清理的 TTL（lobby.roomTtlMs，默认 15 分钟）对齐**：
   // 会话一旦过期，lobby.onExpire → removeMember 会把座位从房间里删掉、对局按「中途退出」处理，
@@ -65,13 +79,39 @@ export const NET_DEFAULTS = Object.freeze({
   snapDropBytes: 1 << 20,       // skip b.snap while bufferedAmount exceeds this
   hardBufferBytes: 16 << 20,    // terminate a socket whose send queue exceeds this
   maxConnections: 2000,         // concurrent sockets (enforced by index.js at upgrade time)
-  maxConnectionsPerAddr: 64,    // concurrent sockets per client network key (0 = unlimited); see clientAddress
+  /**
+   * 一个网络键最多几个并发 socket（0 = 不限）。
+   *
+   * ★ 2026-12-01（玩家反馈「网络波动会导致游戏对局被强制结束」）：
+   *   原来是 **64**，而 IPv4 的网络键就是**那个公网 IP 本身**（`limitKeyOf` 只把 IPv6 收敛到 /64）。
+   *   手机运营商几乎都在 CGNAT 后面 —— 成百上千个用户在公网侧是**同一个 IP**。
+   *   于是一到晚上高峰，某个运营商出口 IP 的 64 个名额被占满，**后面的人连握手都进不来**：
+   *   `admission()` 在协议升级阶段直接返回 `per-address`（HTTP 429），
+   *   而这时还没有 `hello`，也就**没法因为是「老玩家回来」而放行**。
+   *   玩家看到的就是「网络一抖，重连不上，对局没了」。
+   *
+   *   放到 256：CGNAT 出口不再轻易撞顶，正常单 IP 的滥用仍然有上限
+   *   （节点全局 `maxConnections` 2000 才是真正的总量闸门）。
+   */
+  maxConnectionsPerAddr: 256,   // concurrent sockets per client network key (0 = unlimited); see clientAddress
   maxSessions: 20_000,          // registry cap; oldest idle sessions are evicted first
   maxOnline: 0,                 // authenticated players admitted at once (0 = unlimited); a resume is never refused
   heavyPerSec: 2,               // refill of the bucket for resend-heavy intents (HEAVY_TYPES)
   heavyBurst: 6,
+  // ★ 2026-11-26（玩家诊断里出现 `NetError: 操作过于频繁 (RATE)`，PREP 阶段连续 3 次）：
+  //   `g.watch` 是**看别人战场**的动作，回复虽然大，但玩家会连着点（切视角 / 双击队友 / 追看某人），
+  //   和「改配装、改皮肤」这类写操作挤在同一个 2 次/秒的桶里，正常操作也会被挡。
+  //   现在看盘单独一个桶：4 次/秒、burst 8 —— 切视角够用，仍然防住脚本刷。
+  viewPerSec: 4,
+  viewBurst: 8,
   trustProxy: 'auto',           // forwarding headers: 'auto' = from loopback/private peers only, true = always, false = never
 });
+
+/**
+ * 只读的「大回复」意图（另有一个桶，见 NET_DEFAULTS.viewPerSec）：目前只有 g.watch ——
+ * 它的回复是一整帧 m.field（可观战的战场状态），但玩家切视角会连点，不该和写操作抢同一个额度。
+ */
+export const VIEW_TYPES = new Set(['g.watch']);
 
 /**
  * Intents that also draw from the per-connection heavy bucket: g.watch (its reply is a large state resend, m.field),
@@ -88,7 +128,7 @@ export const NET_DEFAULTS = Object.freeze({
  * room.proposeVersion (DESIGN §35.23) stays host-proposed: an accepted proposal by a lone human switches the room's
  * version — every page then downloads that version's data.
  */
-export const HEAVY_TYPES = new Set(['g.watch', 'room.loadout', 'room.ownership', 'room.diy', 'room.spectate', 'room.setPlugins', 'room.skins', 'room.card', 'room.rerollSetup', 'room.proposeVersion', 'state.resync']);
+export const HEAVY_TYPES = new Set(['g.watch', 'room.loadout', 'room.ownership', 'room.diy', 'room.spectate', 'room.setPlugins', 'plugins.preview', 'room.skins', 'room.card', 'room.rerollSetup', 'room.proposeVersion', 'state.resync']);
 
 /** Close codes (see header). */
 export const CLOSE = Object.freeze({ REPLACED: 4001, HELLO_TIMEOUT: 4002, POLICY: 1008, SHUTDOWN: 1001 });
@@ -592,10 +632,14 @@ class Connection {
     this.key = addr.key;
     this.openedAt = now;
     this.alive = true;
+    /** 连续漏掉的 pong 次数（到达 `heartbeatMisses` 才 terminate，见 NET_DEFAULTS.heartbeatMisses）。 */
+    this.misses = 0;
     /** @type {Session | null} */
     this.session = null;
     this.bucket = new TokenBucket(opts.ratePerSec, opts.rateBurst, now);
     this.heavy = new TokenBucket(opts.heavyPerSec, opts.heavyBurst, now);
+    // 看盘（VIEW_TYPES）用的独立桶，与写操作分开计数（2026-11-26）
+    this.view = new TokenBucket(opts.viewPerSec ?? opts.heavyPerSec, opts.viewBurst ?? opts.heavyBurst, now);
     this.dropWindowAt = now;
     this.drops = 0;
     /** true once the server initiated the close; frames still in flight are ignored */
@@ -732,8 +776,23 @@ export class Network {
     // 重请求节流（HEAVY_TYPES：room.card / room.loadout / room.skins …）。
     // 管理员/服主豁免：维护期自测要连续改名片、调配、皮肤等，挨个保存会被
     // 「操作过于频繁」拦下（玩家反馈的正是这类）。普通玩家仍受保护。
-    if (HEAVY_TYPES.has(msg.t) && conn.session.admin !== true && !conn.heavy.take(now)) {
+    // ★ 2026-11-26：看盘（VIEW_TYPES，目前只有 g.watch）走**独立的桶**——切视角会被玩家连点，
+    //   和写操作抢额度会让正常操作报「操作过于频繁」（玩家诊断里 PREP 阶段连续 3 次）。
+    if (VIEW_TYPES.has(msg.t) && conn.session.admin !== true && !conn.view.take(now)) {
       this.reply(conn, errorMsg(ERR.RATE, rid, `${msg.t} too often`)); return;
+    }
+    if (HEAVY_TYPES.has(msg.t) && !VIEW_TYPES.has(msg.t) && conn.session.admin !== true && !conn.heavy.take(now)) {
+      this.reply(conn, errorMsg(ERR.RATE, rid, `${msg.t} too often`)); return;
+    }
+
+    // A client that missed a delta asks for a full frame (shared/stateDelta.js StateReceiver). Dropping the baseline is
+    // the point: the next frame of every state channel is then a full one, which is what restores the client. The state
+    // itself is resent by the same resync a repeated hello runs (the lobby throttles it with resyncMinGapMs).
+    if (msg.t === 'state.resync') {
+      resetStateDelta(conn.ws);
+      const resent = this.handler.onMessage(conn.session, { t: 'state.resync' });
+      this.answer(conn, msg, rid, resent ?? { ok: true });
+      return;
     }
 
     // A client that missed a delta asks for a full frame (shared/stateDelta.js StateReceiver). Dropping the baseline is
@@ -996,7 +1055,14 @@ export class Network {
         conn.close(CLOSE.HELLO_TIMEOUT, 'hello timeout');
         return;
       }
-      if (!conn.alive) { conn.ws.terminate(); return; }
+      if (!conn.alive) {
+        // 容错：连续漏 `heartbeatMisses` 次才判定死连接（默认 2 次 ≈ 60–90 s），
+        // 让移动网络的一次抖动不至于把玩家直接踢下线（见 NET_DEFAULTS.heartbeatMisses）。
+        conn.misses = (conn.misses | 0) + 1;
+        if (conn.misses >= (this.opts.heartbeatMisses ?? NET_DEFAULTS.heartbeatMisses)) { conn.ws.terminate(); return; }
+      } else {
+        conn.misses = 0;
+      }
       conn.alive = false;
       conn.ws.ping();
     } catch (e) {

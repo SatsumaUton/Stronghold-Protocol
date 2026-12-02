@@ -59,12 +59,23 @@ export class BattleHooks {
     if (!list) return ctx;
     // Recursion guard: handlers that re-trigger their own event (damaged → dealDamage → damaged …) would otherwise
     // recurse until a stack overflow, whose depth (and thus the outcome) depends on the machine — not deterministic.
+    //
+    // ★ 2026-11-29（node-11 的 HPWR 深潜局 13:39 卡死 → match host version-hang → 玩家「卡住后重启返回房间」）：
+    //   这个闸门以前**只挡这一层**，递归里的下一层照样会调 emit 再撞一次闸门 —— 于是每一层都拼一次
+    //   `_chain()` 字符串（每次要遍历 up to 12 帧、拼十几个 id）并走一遍 _handlerError。一条 heal↔damaged
+    //   的自我递归就是**每帧几次 × 32 层 × 整场战斗**的字符串拼接，事件循环被同步占满，宿主 10 秒收不到心跳，
+    //   于是被判 version-hang、整局以「异常结束」收尾。
+    //   现在：闸门一旦在本轮递归链里触发过（`_depthTripped`），后续的 emit/_safe 直接**静默跳过**，
+    //   不再诊断、不再拼字符串；链结束时（_emitDepth 归零）复位。诊断只记一次，信息也不丢。
     if (this._emitDepth >= MAX_HOOK_DEPTH) {
-      this._handlerError(`hookDepth:${name}`, null, new Error(`hook nesting deeper than ${MAX_HOOK_DEPTH}; handlers skipped — ${this._chain(name)}`));
+      if (!this._depthTripped) {
+        this._depthTripped = true;
+        this._handlerError(`hookDepth:${name}`, null, new Error(`hook nesting deeper than ${MAX_HOOK_DEPTH}; handlers skipped — ${this._chain(name)}`));
+      }
       return ctx;
     }
-    const d = this._emitDepth++;
-    // The hooks are iterated over a snapshot (a handler may add / remove hooks): one buffer per nesting level, reused
+    if (this._depthTripped) return ctx;   // 本轮递归已判死：剩下的层一律静默跳过（诊断已在 emit/_safe 首次触发时记过一次）
+    const d = this._emitDepth++;    // The hooks are iterated over a snapshot (a handler may add / remove hooks): one buffer per nesting level, reused
     // across emits — this runs several times a tick, so a fresh `slice()` per call was pure garbage.
     const arr = (this._emitBufs ?? (this._emitBufs = []))[d] ?? (this._emitBufs[d] = []);
     arr.length = list.length;
@@ -82,6 +93,8 @@ export class BattleHooks {
       }
     } finally {
       this._emitDepth--;
+      // 递归链彻底结束：复位「本轮已判死」标记，下一次独立的 emit 仍然拿到完整诊断
+      if (this._emitDepth === 0) this._depthTripped = false;
       arr.length = 0; // drop the snapshot's references: a hook removed after this emit must not stay reachable
     }
     return ctx;
@@ -190,14 +203,21 @@ export class BattleHooks {
   /** Run a content callback (skill/buff/projectile/timer/install) isolated from errors; shares the hook depth guard. */
   _safe(fn, label, owner = null) {
     if (this._emitDepth >= MAX_HOOK_DEPTH) {
+      // 同 emit：闸门触发就记一次诊断（每个 label 各留一条，_handlerError 自己按 label|who|message 去重），
+      // 之后本轮剩余的层静默跳过 —— 见 emit 里 2026-11-29 的说明。
       this._handlerError(`hookDepth:${label}`, owner, new Error(`callback nesting deeper than ${MAX_HOOK_DEPTH}; skipped — ${this._chain(label)}`));
+      this._depthTripped = true;
       return undefined;
     }
+    if (this._depthTripped) return undefined;
     const d = this._emitDepth++;
     this._frameName[d] = label;
     this._frameOwner[d] = owner;
     this._frameCtx[d] = null;
-    try { return fn(); } catch (e) { this._handlerError(label, owner, e); return undefined; } finally { this._emitDepth--; }
+    try { return fn(); } catch (e) { this._handlerError(label, owner, e); return undefined; } finally {
+      this._emitDepth--;
+      if (this._emitDepth === 0) this._depthTripped = false;
+    }
   }
 
   _handlerError(label, owner, e, internal = false) {

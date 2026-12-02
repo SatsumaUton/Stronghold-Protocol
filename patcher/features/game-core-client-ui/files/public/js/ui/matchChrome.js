@@ -191,15 +191,46 @@ export function ExitModal({ open, onClose, solo, onAway }) {
   const echoVote = echo && pub && pub.echo && pub.echo.giveUp ? pub.echo.giveUp : null;
   const meRow = pub && Array.isArray(pub.players) ? pub.players.find((p) => p && p.playerId === myId) : null;
   const echoGiveUp = !!(echo && pub && !spectator && pub.phase === 'PREP' && (!meRow || meRow.alive !== false) && !echoVote);
-  const quit = async () => {
-    setBusy('quit');
-    if (echoGiveUp) {
-      const ok = await actions.echoGiveUp();
-      setBusy(null);
-      if (ok) onClose();
+  // 「放弃深潜」的票一旦投出去，这张票**没结束之前不该变成「真的离开」**（维护者 2026-12-01）：
+  //   以前投票进行中再点一次，`echoGiveUp` 因为 `!echoVote` 变成 false，直接掉进 `quitMatch()` ——
+  //   玩家以为自己只是放弃了，结果人真的走了：不结算、不投票、也没有任何结束提示。
+  //   现在投票期间这个按钮只做「撤回同意」（和浮层里的「继续深潜」同一个动作）。
+  /**
+   * ★ 2026-12-01（维护者：「玩家发起一次放弃深潜以后被队友投票拒绝了以后，第二次点击放弃深潜
+   *   就直接离开房间了」）：
+   *
+   *   投票**被否决**之后，服务端 `_echoCloseGiveUpVote(false)` 把 `echoGiveUpVote` 置回 null，
+   *   `m.public.echo.giveUp` 随之变成 null。于是下一帧：
+   *     · `echoVote` 是 null          → 上面的「撤回 / 同意」分支进不去；
+   *     · `!echoVote` 让 `echoGiveUp` **又变回 true** → 按钮文案也变回「放弃深潜」。
+   *   看起来和第一次一模一样，但这时点下去走的是 `actions.echoGiveUp()`。
+   *   单人房里服务端 `voters.length <= 1` 会**直接结算**（`_echoFinishGiveUp`）；
+   *   多人房里则重新发起一次投票 —— 无论哪种，玩家**都不是在「退出房间」**。
+   *
+   *   真正的问题是：这个按钮在「放弃深潜」和「离开房间」之间**来回横跳**，玩家无从分辨。
+   *   现在把「放弃深潜」和「离开房间」彻底拆成两个动作：
+   *     · 深潜房（`echo`）里这个按钮**永远只做放弃深潜**（发起 / 同意 / 撤回），绝不 `quitMatch()`；
+   *     · 「离开房间」始终是同一张弹窗里**另一个**按钮，不会因为投票状态改变含义。
+   */
+  const giveUpClick = async () => {
+    if (echoVote) {
+      // 已投过同意 → 撤回；没投过 → 同意（都还在投票里，不会离开对局）
+      const mine = Array.isArray(echoVote.agreed) && echoVote.agreed.includes(myId);
+      await actions.echoGiveUpVote(!mine);
       return;
     }
+    await actions.echoGiveUp();
+  };
+  const quit = async () => {
+    setBusy('quit');
+    // 深潜房里「离开房间」是退出，不是放弃 —— 只有非深潜对局才走这里
     await quitMatch();
+    setBusy(null);
+    onClose();
+  };
+  const giveUp = async () => {
+    setBusy('giveup');
+    try { await giveUpClick(); } catch { /* 失败交给 toast */ }
     setBusy(null);
     onClose();
   };
@@ -234,7 +265,16 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     actions=${html`
       <${Button} variant="secondary" onClick=${onClose}>${t('取消')}<//>
       ${!solo ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
-      <${Button} variant="danger" icon="exit" loading=${busy === 'quit'} disabled=${!!echoVote} onClick=${quit}>${t(w.quit)}<//>`}>
+      ${/* ★ 2026-12-01：深潜房把「放弃深潜」和「离开房间」**拆成两个按钮**。
+             以前是同一个按钮按投票状态改含义，投票被否决后它又从「同意放弃」变回「放弃深潜」，
+             玩家第二次点下去以为还是放弃，实际走的是另一个分支 —— 见上面 giveUpClick 的注释。
+             按钮的**文案与含义**现在恒定：放弃就是放弃，离开就是离开。 */ null}
+      ${echo ? html`<${Button} variant=${echoVote ? 'secondary' : 'danger'} icon=${echoVote ? 'back' : 'exit'} loading=${busy === 'giveup'}
+        onClick=${giveUp}>${echoVote
+        ? ((echoVote.agreed || []).includes(myId) ? t('撤回放弃 · 继续深潜') : t('同意放弃'))
+        : (String(w.quit || '').includes('放弃') ? t(w.quit) : t('放弃深潜'))}<//>` : null}
+      <${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+        onClick=${quit}>${echo ? t('离开房间') : t(w.quit)}<//>`}>
     <div class="exitm">
       ${solo
         ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
@@ -281,10 +321,14 @@ export function StepHeader({ step, of, title, micro, pub, total, onExit, extra =
         ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
         ${pub?.test ? html`<${TestMark} />` : null}
       </div>
-    </div>
-    <div class="stephead__center">
-      <${MicroLabel} tone="mint">${micro}</${MicroLabel}>
-      <h1 class="stephead__title"><b class="num">${step}</b><span class="num stephead__of">/${of}</span>${title}</h1>
+      <div class=${`stephead__mode${extra ? ' has-extra' : ''}`}>
+        ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
+        ${pub?.test ? html`<${TestMark} />` : null}
+        ${extra}
+      </div>
+      <i class="stephead__sep" aria-hidden="true"></i>
+      <h1 class="stephead__title"><b class="num">${step}</b><span class="num stephead__of">/${of}</span><span class="stephead__name">${title}</span></h1>
+      <${MicroLabel} tone="mint" class="stephead__micro">${micro}</${MicroLabel}>
     </div>
     <div class="stephead__right">
       ${extra}

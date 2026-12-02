@@ -393,6 +393,13 @@ fetch('/mm/api/tips', { cache: 'no-store' })
     const st = document.createElement('style');
     st.id = 'mm-tip-css';
     st.textContent = `
+    /* ★ 2026-12-02（维护者：反馈板按钮依然遮挡「更换主题」）：
+       实测两者原来都在左下角且完全重叠 ——
+         更换主题 .theme-entry : left .36rem  bottom .3rem  约 97×103px
+         反馈板   #mm-feedback : left 18px    bottom 22px  高 44px  z-index 极高
+       于是反馈板把主题按钮的文字与图标整个盖住。
+       现在把反馈板放到主题按钮**右侧**：起点 = 左边距 + 主题按钮宽度（1.06rem 兜住 --sp-ui 放大）+ 间距，
+       底边抬到与主题按钮的图标行对齐，不再贴屏幕底边。 */
       #mm-tip{position:fixed;z-index:2147483000;max-width:min(340px,70vw);padding:6px 9px;
         border:1px solid var(--line-2,rgba(255,255,255,.14));border-left:2px solid var(--mint-500,#5ee0b9);border-radius:0;
         background:rgba(10,13,12,.97);color:var(--text-md,#cfe9e0);
@@ -1675,8 +1682,9 @@ fetch('/mm/api/tips', { cache: 'no-store' })
         // 尺寸：高 32 → 44px（手机 40px）、字号 13 → 15px、内边距 14 → 20px、图标 15 → 20px。
         // 位置不变，仍是左下角。
         st.textContent = `
-          #mm-feedback{position:fixed;left:max(18px,env(safe-area-inset-left,0px));
-            bottom:calc(max(18px,env(safe-area-inset-bottom,0px)) + 4px);z-index:2147481900;
+    #mm-feedback{position:fixed;
+      left:calc(max(18px,env(safe-area-inset-left,0px)) + .36rem + max(1.06rem, calc(44px * var(--sp-ui,1))) + .18rem);
+      bottom:calc(max(18px,env(safe-area-inset-bottom,0px)) + .42rem);z-index:2147481900;
             display:inline-flex;align-items:center;gap:.22em;box-sizing:border-box;
             height:44px;padding:0 20px;border:1px solid #6fe8c4;border-radius:0;
             background-color:var(--mint-500,#4ed8af);

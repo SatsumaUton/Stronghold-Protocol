@@ -1,5 +1,5 @@
 // server/match/player/placement.js — PlayerState methods: g.move — placement legality on the deploy field (board.js),
-// the summon ranges of 狼群 / 流形 (ownerRange) and the summons an owner's move or re-orientation leaves out of range,
+// the summon ranges of 狼群 / 流形 (ownerRange) and the summons an owner's move or re-orientation leaves illegal,
 // operator / summon moves onto the board, back to the hand, between hand and temp, swaps and re-orientation in place.
 // Installed on PlayerState.prototype by server/match/PlayerState.js (a method container: never instantiated; `this` is
 // the player state).
@@ -138,15 +138,22 @@ export class PlayerPlacement {
    */
   _liftOutOfRange() {
     const back = [], gone = [], backOut = [], goneOut = [], backAdjacent = [], goneAdjacent = [];
+    const backTile = [], goneTile = [];
     for (const [k, p] of [...this.board]) {
       if (p.kind !== 'token') continue;
+      const [r, c] = parseKey(k);
+      if (this._legal(p, r, c)) continue;
       const range = this.summonRange(p);
       const out = this.summonExcluded(p);
       const inside = !!(out && out.has(k));
-      if (!inside && (!range || range.has(k))) continue;
+      const rangeBad = inside || !!(range && !range.has(k));
       this.board.delete(k);
       const ok = this._returnToken(p, null, { allowTemp: true });
-      const returned = inside ? (ok ? backOut : goneOut) : summonPlacementGrid(p.id) ? (ok ? backAdjacent : goneAdjacent) : (ok ? back : gone);
+      let returned;
+      if (!rangeBad) returned = ok ? backTile : goneTile;
+      else if (inside) returned = ok ? backOut : goneOut;
+      else if (summonPlacementGrid(p.id)) returned = ok ? backAdjacent : goneAdjacent;
+      else returned = ok ? back : gone;
       returned.push(this.gd.token(p.id)?.name || p.id);
     }
     if (back.length) this.m.toast(this, 'warn', msg('{names}只能部署在召唤者攻击范围内，已退回整备区', { names: back.map(dn) }));
@@ -156,13 +163,18 @@ export class PlayerPlacement {
     if (goneOut.length) this.m.toast(this, 'warn', msg('{names}只能部署在召唤者攻击范围外，整备区已满，下回合返还', { names: goneOut.map(dn) }));
     if (backAdjacent.length) this.m.toast(this, 'warn', msg('{names}只能部署在召唤者相邻四格，已退回整备区', { names: backAdjacent.map(dn) }));
     if (goneAdjacent.length) this.m.toast(this, 'warn', msg('{names}只能部署在召唤者相邻四格，整备区已满，下回合返还', { names: goneAdjacent.map(dn) }));
-    return back.length + gone.length + backOut.length + goneOut.length + backAdjacent.length + goneAdjacent.length;
+    if (backTile.length) this.m.toast(this, 'warn', msg('{names}不能部署在该地块，已退回整备区', { names: backTile.map(dn) }));
+    if (goneTile.length) this.m.toast(this, 'warn', msg('{names}不能部署在该地块，整备区已满，下回合返还', { names: goneTile.map(dn) }));
+    return back.length + gone.length + backOut.length + goneOut.length + backAdjacent.length + goneAdjacent.length
+      + backTile.length + goneTile.length;
   }
 
   /**
    * Whether every range-bound summon of `owner` that the range from (ownerKey, dir) leaves out can go back onto its
    * stack or into a free hand / temp slot (_reorient refuses otherwise: the player's own re-orientation never costs a
    * summon, like withdrawing one into a full hand gives HAND_FULL).
+   * Tile class is not re-checked here: an in-place turn does not move the summon, and a summon already on a tile it
+   * cannot stand on was lifted by _liftOutOfRange on the recompute that left it there.
    */
   _roomForOutOfRange(owner, ownerKey, dir) {
     const at = { key: ownerKey, piece: owner, dir };
@@ -192,20 +204,18 @@ export class PlayerPlacement {
     if (occ === piece) return this._reorient(piece, dir);
     if (loc.area === 'board') {
       // board → board: move or swap (the occupant must be legal on the source tile and keeps its own facing); an
-      // operator that changes its tile takes its summons off the board (back onto their stacks, _liftTokensOf) — its
-      // own summon swapped onto its old tile included, so that one needs no tile check
+      // own summon may swap onto a tile it cannot stand on (outside the owner's final range, or the wrong tile
+      // class): recompute returns it to its stack. All other summons stay unless the final layout leaves them illegal.
       if (occ) {
         const [sr, sc] = parseKey(loc.key);
         const ownSummon = occ.kind === 'token' && occ.ownerUid === piece.uid;
         if (!ownSummon && !this._legal(occ, sr, sc)) return fail(ERR.BAD_TILE);
         this.board.set(loc.key, occ);
-        if (occ.kind === 'chess') this._liftTokensOf(occ.uid);
       } else {
         this.board.delete(loc.key);
       }
       piece.dir = dir;
       this.board.set(key, piece);
-      this._liftTokensOf(piece.uid);
       this.recompute();
       return OK;
     }
@@ -279,8 +289,8 @@ export class PlayerPlacement {
     if (!this._legal(piece, r, c, ownerAfter)) return fail(ERR.BAD_TILE);
     if (occ === piece) return this._reorient(piece, dir);
     if (loc.area === 'board') {
-      // board → board: move or swap; an operator swapped onto the summon's old tile changed its tile, so its other
-      // summons go back onto their stacks like any moved operator (_liftTokensOf; the summon just placed stays)
+      // board → board: move or swap. Reconcile the displaced operator's summons against its final tile, preserving
+      // those still legal; the dragged summon has already been checked against its owner's final position above.
       if (occ) {
         const [sr, sc] = parseKey(loc.key);
         if (!this._legal(occ, sr, sc)) return fail(ERR.BAD_TILE);
@@ -290,7 +300,6 @@ export class PlayerPlacement {
       }
       piece.dir = dir;
       this.board.set(key, piece);
-      if (occ && occ.kind === 'chess') this._liftTokensOf(occ.uid, piece);
       this.recompute();
       return OK;
     }

@@ -355,6 +355,8 @@ for (const feature of CHECKS) {
     // TARGET 是 node-N（或合并输出），所以先按 TARGET 找，找不到再回 RUNTIME 根目录找。
     let src = readSafe(path.resolve(TARGET, rel));
     if (src == null) src = readSafe(path.resolve(RUNTIME, rel));
+      // ★ 2026-12-02: fallback to REPO (tools/ android/ test/ live only there)
+      if (src == null) src = readSafe(path.resolve(REPO, rel));
     if (src == null) {
       if (PARTIAL) { absent.push({ feature: feature.id, rel, label }); continue; }
       misses.push({ rel, label, why: '文件不存在' });

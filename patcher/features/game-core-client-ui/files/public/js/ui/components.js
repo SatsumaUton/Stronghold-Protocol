@@ -1,13 +1,13 @@
 // Design-system components (Preact + htm, no build step). Styles live in css/components.css.
 //
 // Exports: html (bound htm), Icon, Button, Panel, MicroLabel, Chevrons, HexBadge, TierChip,
-// BondDisc, SevenSeg, Countdown, Modal, confirmDialog/alertDialog + DialogHost, Tooltip +
+// BondDisc + bondFrame, SevenSeg, Countdown, Modal, confirmDialog/alertDialog + DialogHost, Tooltip +
 // TooltipLayer, ProgressBar, Tabs, Spinner, AvatarFrame, PhaseBanner, ResultDialog, PingPill, DifficultyTag,
 // DifficultyIcon, TextField, UiHosts (mount once: dialogs + tooltips), useTicker, secondsLeft/hasDeadline,
 // roman(), doctorNo().
 //
 // Look: research 06 §11–§12 — near-black green-grey panels, 1px lines, mint accents, bracket
-// corners, hexagon badges, roman tier chips, bond discs with segmented rings, 7-segment countdown
+// corners, hexagon badges, roman tier chips, bond discs in the official rings, 7-segment countdown
 // (orange ≤10 s), chevron phase banners. Motion 150–250 ms. All sizes are rem (1rem = 100 design
 // px at 1920×1080, see css/theme.css).
 
@@ -19,6 +19,7 @@ import { t } from '../../../shared/i18n.js';
 import { serverNow } from '../store.js';
 import { data, useData, localAsset } from '../data.js';
 import { uiUrl } from './assetUrls.js';
+import { bondPhased } from './gameLogic/bonds.js';
 
 /**
  * h() for htm **with the static-subtree cache neutralised** — not by mutating htm's op list
@@ -238,38 +239,71 @@ export function TierChip({ tier, golden = false, size = 'md', class: cls, overla
 }
 
 /**
- * Bond disc: round glyph disc with segmented tier ring, stack count and name.
- * @param {{ name?: string, icon?: string, count?: number, layers?: number, tier?: number, maxTier?: number,
- *   active?: boolean, disabled?: boolean, layersDisabled?: boolean, size?: 'sm'|'md'|'lg', showName?: boolean,
- *   onClick?: Function, class?: string, title?: string, cross?: boolean, tag?: any }} props
- *   cross: the red ✕ corner (default: when disabled); tag: a corner mark drawn in its place, on the disc's box (the
- *   briefing's official 阵容不完整 corner, ui/matchInfo.js BondLackTag)
+ * The official bond board sprite a disc draws (`bondBoardIcon/<key>`), and whether it is one of the 77-unit sprites with
+ * the glow (1_1 and the full N_N; the others are 65 units).
+ * An active bond (not disabled) draws a full, lit ring at every tier; the disc never shows the tier. Which ring depends on
+ * the version (`phased`: gameLogic bondPhased):
+ * - 规程 (phased): the unbroken 1_1. In the official screenshot (PR #923 comment, round 11) the strip's 灵巧 Ⅱ, 精准 Ⅰ,
+ *   不屈 Ⅱ and 绝技 Ⅰ have the same centre and the same unbroken ring (§37.340); the numeral above it is the phase level
+ *   (§37.341).
+ * - the 盟约 periods: N_N, N = the bond's first threshold (1 → 1_1, so 调和 and 独行 too), split into N segments at every
+ *   tier — 维多利亚 [3,6] at 7 members wears 3_3, 迅捷 [2] wears 2_2 (§37.342; recordings of all four periods, e.g.
+ *   BV1yyC9BPEXV 1600 s, BV1X6wRzhEVU 840 s). No numeral there.
+ * `split` overrides that choice for one disc: the bond popup's header disc passes true, so an active 规程 bond wears N_N
+ * there too — in the same official 规程 screenshot the open 不屈 card ([2,3], 3 members) draws 2_2 while its strip disc is
+ * unbroken (§37.342 review). The strip, the briefing and the banned groups keep the version's rule.
+ * The segmented N_k rings are the member count toward activation (inactive progress: k of N members); disabled
+ * (本局禁用) or no count → 1_0. N is at most 4 (the sprites stop at 4_4; no official bond starts higher).
+ * @param {{ active?: boolean, disabled?: boolean, members?: number, minCount?: number, phased?: boolean, split?: boolean }} [props]
+ *   split: the lit ring is N_N by the first threshold (default: a 盟约 period, !phased)
+ * @returns {{ key: string, lit: boolean, progress: boolean, filled: number, full: boolean }}
+ */
+export function bondFrame({ active = false, disabled = false, members = 0, minCount = 0, phased = false, split = !phased } = {}) {
+  const lit = !!active && !disabled;
+  const progress = !active && !disabled && minCount > 0;
+  const n = Math.max(1, Math.min(4, minCount | 0 || 1));
+  const filled = progress ? Math.max(0, Math.min(n, members | 0)) : 0;
+  const key = lit ? (split ? `${n}_${n}` : '1_1') : progress ? `${n}_${Math.max(1, filled)}` : '1_0';
+  return { key: `bondBoardIcon/${key}`, lit, progress, filled, full: lit || (progress && filled === n) };
+}
+
+/**
+ * Bond disc: round glyph disc in the official ring (full once active, member progress before it: bondFrame), stack
+ * count and name.
+ * @param {{ name?: string, icon?: string, count?: number, layers?: number, members?: number, minCount?: number,
+ *   tier?: number, active?: boolean, disabled?: boolean, layersDisabled?: boolean, size?: 'sm'|'md'|'lg',
+ *   showName?: boolean, onClick?: Function, class?: string, title?: string, cross?: boolean, tag?: any, phased?: boolean,
+ *   split?: boolean }} props
+ *   minCount: the bond's first threshold (the progress segments, and the lit ring's in a 盟约 period); tier: the reached
+ *   tier, kept on the element as data-tier (the ring does not show it; in 规程 the bond strip draws the official phase
+ *   level above the disc: bondStrip BondStage, §37.341; the 盟约 periods draw no numeral, §37.342); cross: the red ✕
+ *   corner (default: when disabled); tag: a corner mark drawn in its place, on the disc's box (the briefing's official
+ *   阵容不完整 corner, ui/matchInfo.js BondLackTag); phased: the version's ring rule (default: the loaded config,
+ *   gameLogic bondPhased); split: the lit ring N_N by the first threshold whatever the version (bondFrame; the bond
+ *   popup's header disc)
  */
 export function BondDisc({
-  name = '', icon, count, layers, tier = 0, maxTier = 3, active = false, disabled = false, layersDisabled = false,
-  size = 'md', showName = true, onClick, class: cls, title, cross = disabled, tag = null,
+  name = '', icon, count, layers, members = 0, minCount = 0, tier = 0, active = false, disabled = false, layersDisabled = false,
+  size = 'md', showName = true, onClick, class: cls, title, cross = disabled, tag = null, phased = bondPhased(data.get('config')),
+  split = !phased,
 }) {
   // Remember which URL failed (a per-URL flag can't race a reset effect).
   const [badSrc, setBadSrc] = useState(null);
   const imgOk = !!icon && badSrc !== icon;
-  const n = Math.max(1, Math.min(8, maxTier | 0 || 3));
-  const filled = Math.max(0, Math.min(n, tier | 0));
-  const R = 46;
-  const C = 2 * Math.PI * R;
-  const gap = n > 1 ? 5 : 0;
-  const seg = C / n - gap;
+  const { key, lit, progress, filled, full } = bondFrame({ active, disabled, members, minCount, phased, split });
+  const [badFrame, setBadFrame] = useState(null);
+  const frameUrl = uiUrl(data.get('assets'), key);
+  const frame = badFrame === frameUrl ? null : frameUrl;
+  // one sprite draws the ring and, enlarged (bond.css .bond__core::before), the centre plate: 1_1's centre is lit
+  const frameStyle = `--bond-frame: ${frame ? `url("${frame}")` : 'none'}; --bond-frame-size: calc(var(--disc) * ${full ? .815 / .52 : .688 / .52})`;
   const stack = layers ?? count;
   const glyph = (name || '?').trim().charAt(0) || '?';
   const Tag = onClick ? 'button' : 'div';
   return html`<${Tag} type=${onClick ? 'button' : undefined}
-      class=${cx('bond', `bond--${size}`, active && 'is-active', disabled && 'is-disabled', layersDisabled && 'is-frozen', onClick && 'is-clickable', cls)}
-      onClick=${onClick} title=${title || name}>
+      class=${cx('bond', 'is-sprite', !frame && 'is-frame-missing', full && 'is-full', progress && !filled && 'is-empty-progress', `bond--${size}`, active && 'is-active', disabled && 'is-disabled', layersDisabled && 'is-frozen', onClick && 'is-clickable', cls)}
+      style=${frameStyle} onClick=${onClick} title=${title || name} data-tier=${lit && tier > 0 ? tier : undefined}>
     <span class="bond__disc">
-      <svg class="bond__ring" viewBox="-50 -50 100 100" aria-hidden="true">
-        ${Array.from({ length: n }, (_, i) => html`<circle key=${i} r=${R}
-          class=${i < filled ? 'on' : 'off'} stroke-dasharray=${`${seg} ${C - seg}`}
-          stroke-dashoffset=${-(i * C) / n - gap / 2} transform="rotate(-90)" />`)}
-      </svg>
+      ${frame ? html`<img src=${frame} alt="" hidden onError=${() => setBadFrame(frame)} />` : null}
       <span class="bond__core">
         ${imgOk
           ? html`<img class="bond__icon" src=${icon} alt="" draggable=${false} onError=${() => setBadSrc(icon)} />`
@@ -538,6 +572,14 @@ export const confirmDialog = (opts) => openDialog(opts, 'confirm');
  */
 export const confirmWithCheck = (opts) => openDialog(opts, 'confirmCheck');
 /**
+ * 多选一对话框（维护者 2026-11-30：建房时「返回存档 / 放弃存档并新建 / 取消」需要三个按钮，
+ * confirmDialog 只有两个）。Resolves the picked `value`, or null when dismissed.
+ * @param {{ title?: string, text?: any, tone?: string, micro?: string,
+ *   actions: Array<{ value: any, label: string, variant?: string, icon?: string }> }} opts
+ * @returns {Promise<any>}
+ */
+export const choiceDialog = (opts) => openDialog(opts, 'choice');
+/**
  * Imperative alert dialog.
  * @param {{ title?: string, text?: any, okText?: string, tone?: string, micro?: string }} opts
  * @returns {Promise<true>}
@@ -548,6 +590,14 @@ export const alertDialog = (opts) => openDialog(opts, 'alert');
  * Dismiss every queued imperative dialog (confirm → false, alert → true) — e.g. the server session was reset and the
  * screen they belonged to is gone.
  */
+/**
+ * Whether an imperative dialog (confirm / alert / confirmCheck) is open right now.
+ * 面板类组件用它判断「这一次按下是点空白处，还是点在弹窗上」—— 维护者 2026-11-17：
+ * 作弊控制台的确认框就渲染在屏幕之外（<UiHosts/>），被「点空白处关闭」当成外部点击，
+ * 于是点了「仍然开启」反而把整个设置面板关掉、选项从来没发出去。
+ */
+export const anyDialogOpen = () => dialogs.length > 0;
+
 export function closeAllDialogs() {
   const all = dialogs;
   if (!all.length) return;
@@ -576,16 +626,31 @@ export function DialogHost() {
     checkLabel = null } = d.opts;
   const isConfirm = d.kind === 'confirm';
   const isCheck = d.kind === 'confirmCheck';
-  /** Close with the answer; a confirmCheck dialog resolves { ok, checked }. */
-  const done = (ok) => closeDialog(d.id, isCheck ? { ok, checked } : isConfirm ? ok : true);
+  const isChoice = d.kind === 'choice';
+  /** Close with the answer; a confirmCheck dialog resolves { ok, checked }, a choice dialog its picked value. */
+  const done = (ok) => closeDialog(d.id, isCheck ? { ok, checked } : isConfirm ? ok : isChoice ? (ok && ok.value != null ? ok.value : null) : true);
   // Enter confirms unless a specific button has focus (then the native click decides).
   const onKey = (e) => {
-    if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') { e.preventDefault(); done(true); }
+    if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') {
+      e.preventDefault();
+      // 多选一按 Enter = 主动作（第一个按钮），不是「确认」
+      if (isChoice) {
+        const first = Array.isArray(d.opts.actions) ? d.opts.actions.find((a) => a && a.value != null) : null;
+        closeDialog(d.id, first ? first.value : null);
+      } else done(true);
+    }
   };
+  // 多选一：每个按钮带自己的 value（维护者 2026-11-30 的「返回存档 / 放弃并新建 / 取消」。
+  // 顺序由调用方给，第一个是主动作（data-autofocus）。
+  const choiceActions = Array.isArray(d.opts.actions) ? d.opts.actions.filter((a) => a && a.value != null && a.label) : [];
   return html`<div onKeyDown=${onKey}>
     <${Modal} key=${d.id} open=${true} title=${title} micro=${micro} tone=${tone || (danger ? 'red' : 'mint')}
-      onClose=${() => done(false)}
-      actions=${html`
+      onClose=${() => closeDialog(d.id, null)}
+      actions=${isChoice
+        ? html`${choiceActions.map((a, i) => html`<${Button} key=${String(a.value)} variant=${a.variant || (i === 0 ? 'primary' : 'secondary')}
+            icon=${a.icon || null} data-autofocus=${i === 0 ? '' : undefined}
+            onClick=${() => closeDialog(d.id, a.value)}>${a.label}<//>`)}`
+        : html`
         ${isConfirm || isCheck ? html`<${Button} variant="secondary" onClick=${() => done(false)}>${cancelText}<//>` : null}
         <${Button} variant=${danger ? 'danger' : 'primary'} icon="check" data-autofocus onClick=${() => done(true)}>${okText}<//>`}>
       ${typeof text === 'string' ? html`<p class="modal__text">${text}</p>` : text}
@@ -940,7 +1005,7 @@ export function PhaseBanner({ title, sub, micro, tone = 'mint', mode = 'inline',
  * battleResultBox) picks the words, screens/game.js the moment (SETTLE). `pointer-events: none`: it never takes a click.
  * @param {{ title: any, sub?: any, micro?: string, tone?: 'mint'|'orange'|'red', duration?: number, onDone?: Function, perfect?: boolean }} props
  *   duration (ms) > 0 auto-hides then calls onDone. Re-key to replay.
- *   `perfect` is the 全员无伤 box (tone mint). A theme may paint a different picture there; the words stay.
+ *   `perfect` is the 完美作战 box (tone mint). A theme may paint a different picture there; the words stay.
  */
 export function ResultDialog({ title, sub, micro, tone = 'mint', duration = 2800, onDone, perfect = false }) {
   const [leaving, setLeaving] = useState(false);

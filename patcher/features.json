@@ -90,7 +90,8 @@
       "status": "ported-main",
       "files": [
         "matchmaker/public/client.js",
-        "mm/client.js"
+        "mm/client.js",
+        "mm/README.md"
       ],
       "tests": [
         "新公告自动打开",
@@ -106,7 +107,7 @@
       "status": "ported-main",
       "files": [
         "public/js/main.js",
-        "public/js/accountObserver.js",
+        "public/js/ui/accountObserver.js",
         "public/js/ui/buildGuard.js"
       ],
       "tests": [
@@ -160,7 +161,8 @@
         "server/net.js",
         "shared/constants.js",
         "shared/protocol.js",
-        "test/match/room-list.test.js"
+        "test/match/room-list.test.js",
+        "test/match/lobby-doc-listed.test.js"
       ],
       "tests": [
         "房主点公开后别人能在列表里看到并直接加入",
@@ -180,7 +182,7 @@
         "public/js/ui/teamLayout.js",
         "public/js/ui/teamPanel.js",
         "public/js/screens/game.js",
-        "css/screens/game.css"
+        "public/css/screens/game.css"
       ],
       "tests": [
         "桌面 4 人以下为气泡、5 人以上为弹幕",
@@ -672,7 +674,9 @@
         "public/i18n/ko.json",
         "public/i18n/zh-TW.json",
         "public/download/stronghold-android.apk",
-        "public/download/android-version.json"
+        "public/download/android-version.json",
+        "public/download/android-assets.json",
+        "tools/build-android-assets.mjs"
       ],
       "tests": [
         "安卓浏览器显示下载按钮",
@@ -688,7 +692,8 @@
       "files": [
         "public/js/screens/authGate.js",
         "public/js/ui/authGateHost.js",
-        "public/css/screens/authGate.css"
+        "public/css/screens/authGate.css",
+        "public/index.html"
       ],
       "tests": [
         "账号登录进大厅",
@@ -717,6 +722,64 @@
       "tests": [
         "test/ui/client-undefined-symbols.test.js"
       ]
+    },
+    {
+      "id": "vendor-v2-legacy",
+      "name": "早期 vendor-v2 功能快照的收容区（该 feature 已从清单移除，但文件仍需保留，避免重拍时被删除）",
+      "status": "custom-outside-upstream",
+      "files": [
+        "public/dev/battle-perf.html",
+        "public/dev/game-mock.html",
+        "public/dev/game-mock.js",
+        "public/dev/prefab-lab.js",
+        "public/dev/render-demo.html",
+        "public/dev/uikit.html",
+        "public/dev/uikit.js",
+        "public/js/ui/allianceScene.js",
+        "public/js/ui/bandCommand.js",
+        "public/js/ui/comboBox.js",
+        "public/js/ui/leaderRank.js",
+        "public/js/ui/prefab/banners.js",
+        "public/js/ui/prefab/hud.js",
+        "public/js/ui/prefab/view.js",
+        "public/js/ui/regulationBackdrop.js",
+        "public/js/ui/releaseNotes.js",
+        "public/js/ui/resourceCheck.js",
+        "public/js/ui/resourceManager.js",
+        "public/js/ui/themeSettings.js",
+        "public/studio/console.html",
+        "public/studio/index.html",
+        "public/studio/js/authoring.js",
+        "public/studio/js/catalog.js",
+        "public/studio/js/console/editor.js",
+        "public/studio/js/console/main.js",
+        "public/studio/js/console/view.js",
+        "public/studio/js/create.js",
+        "public/studio/js/editors/controls.js",
+        "public/studio/js/editors/dsl.js",
+        "public/studio/js/editors/dslForm.js",
+        "public/studio/js/editors/fx.js",
+        "public/studio/js/editors/gameplayControls.js",
+        "public/studio/js/editors/item.js",
+        "public/studio/js/editors/mode.js",
+        "public/studio/js/editors/notices.js",
+        "public/studio/js/editors/numbers.js",
+        "public/studio/js/editors/operator.js",
+        "public/studio/js/editors/skins.js",
+        "public/studio/js/editors/theme.js",
+        "public/studio/js/editors/ui.js",
+        "public/studio/js/forge.js",
+        "public/studio/js/info.js",
+        "public/studio/js/main.js",
+        "public/studio/js/picker.js",
+        "public/studio/js/preview/cards.js",
+        "public/studio/js/preview/field.js",
+        "public/studio/js/preview/replay.js",
+        "public/studio/js/preview/sound.js",
+        "public/studio/js/slots.js",
+        "public/studio/js/trial.js"
+      ],
+      "tests": []
     }
   ]
 }

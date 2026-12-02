@@ -192,8 +192,9 @@ export function bondTier(battle, pid, bondId) {
   return b && b.active ? Math.max(1, Math.floor(num(b.tier, 1))) : 0;
 }
 export const bondActive = (battle, pid, bondId, minTier = 1) => bondTier(battle, pid, bondId) >= minTier;
-/** Live layers (also while the bond is inactive). */
-export const bondLayers = (battle, pid, bondId) => Math.max(0, num(bondState(battle, pid, bondId)?.layers, 0));
+/** Effective battle layers (permanent + temporary, also while inactive). */
+export const bondLayers = (battle, pid, bondId) => typeof battle.effectiveBondLayers === 'function'
+  ? battle.effectiveBondLayers(pid, bondId) : Math.max(0, num(bondState(battle, pid, bondId)?.layers, 0));
 /** Ids of the player's active bonds. */
 export function activeBondIds(battle, pid) {
   const out = [];
@@ -204,8 +205,8 @@ export function activeBondIds(battle, pid) {
 /** Active bond with the most layers (ties → data order); null when none is active. */
 export function topActiveBond(battle, pid) {
   let best = null, bl = -1;
-  for (const id of Object.keys(gameData().bonds || {})) {
-    if (!bondActive(battle, pid, id)) continue;
+  for (const id of battle.data.bondIds) {
+    if (!bondActive(battle, pid, id) || (battle.data.regulationLayers && battle.data.rawBond(id)?.noStack)) continue;
     const l = bondLayers(battle, pid, id);
     if (l > bl) { bl = l; best = id; }
   }
@@ -408,7 +409,8 @@ export function battleStore(battle, ns, init = () => ({})) {
 // battle: IN_BATTLE layer gains
 
 /**
- * Add IN_BATTLE layers (no-op in 联防 / boss / hidden fields: `battle.flags.layerGainsEnabled`).
+ * Add IN_BATTLE layers. No-op unless `battle.flags.layerGainsEnabled` (联防 always off; boss / hidden follow
+ * config.finalAssault.layerGainsEnabled — 规程 on, 盟约 off).
  *   playerId       receiving player
  *   bonds          bond id or array of ids (each gets `n`)
  *   n              layers per bond (floored)
@@ -423,7 +425,10 @@ export function gainLayers(battle, { playerId, bonds, n, requireActive = true, s
   const k0 = Math.floor(num(n, 0));
   if (!(k0 > 0)) return 0;
   const list = Array.isArray(bonds) ? bonds : [bonds];
-  const caps = capKey != null && Number.isFinite(cap) ? battleStore(battle, 'support:layerCaps', () => new Map()) : null;
+  // ★ 2026-11-20（维护者：所有被限制的都取消）：实验开关打开时不设「每场作战层数上限」——
+  //   伺夜「前 3 次击倒」、塑心「每场至多 10 层」这类都走 cap/capKey，这里统一放行。
+  const noCap = !!(battle.flags && battle.flags.traitStackUnlimited === true);
+  const caps = !noCap && capKey != null && Number.isFinite(cap) ? battleStore(battle, 'support:layerCaps', () => new Map()) : null;
   let total = 0;
   for (const b of list) {
     if (typeof b !== 'string' || !b) continue;

@@ -31,7 +31,7 @@ export const BUILD_FETCH_TIMEOUT_MS = 5_000;
 export const BUILD_CONFIRMATIONS = 2;
 
 /** 临时开关：true = 整个刷新提示停用（维护者 2026-11-06 要求，改回 false 即恢复）。 */
-const BUILD_GUARD_PAUSED = true;
+const BUILD_GUARD_PAUSED = false;   // 2026-12-02 恢复：升级后旧客户端不会自己更新，正是这一串崩溃的根源
 
 /**
  * 哪些界面允许出现「服务器已更新，请刷新页面」。

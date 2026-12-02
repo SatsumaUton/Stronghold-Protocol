@@ -35,6 +35,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { getData, setData } from '../../data.js';
+import { snapshotMatch, restoreMatch } from '../snapshot.js';
+import { createRngFromState } from '../../sim/rng.js';
 import { installOfficialBounds } from '../../../shared/plugins/officialBounds.js';
 import { contentHashOf } from '../../../shared/plugins/identity.js';
 import { DEFAULT_VERSION, versionOfData } from '../../../shared/versions.js';
@@ -65,7 +67,44 @@ const log = {
   debug: () => {},
 };
 let beat = null;
-const startBeat = () => { if (!beat) beat = setInterval(() => post({ type: 'hb' }), Math.max(50, Number(options.heartbeatMs) || 1000)); };
+/**
+ * 心跳 + **卡顿诊断**（2026-11-25）。
+ *
+ * 背景：玩家深潜打到 63 层「一刀卡死」，宿主日志只有 `version-hang: no heartbeat for 19 s` ——
+ * 只知道事件循环被阻塞了 19 秒，**不知道卡在哪一回合、什么阶段、多少单位**。
+ * 这里记录每次心跳与上一次的间隔：正常情况下就是一个心跳周期（1 s），
+ * 一旦间隔明显超出（> 2.5 个周期或 > 3 s），说明上一个 tick 里的同步计算把事件循环占住了，
+ * 于是把当时每个对局的回合/阶段/单位数/内存打出来 —— 下次再卡就有据可查。
+ */
+const beatEvery = Math.max(50, Number(options.heartbeatMs) || 1000);
+let lastBeatAt = 0;
+const describeMatches = () => {
+  const parts = [];
+  for (const [id, m] of matches) {
+    if (!m) continue;
+    const info = (() => {
+      try {
+        const units = (m.fields || []).reduce((n, f) => n + ((f && f.units && f.units.size) || 0), 0);
+        return `round=${m.round} phase=${m.phase} units=${units}`;
+      } catch { return 'round=? phase=?'; }
+    })();
+    parts.push(`${id}(${info})`);
+  }
+  return parts.length ? parts.join(', ') : '(no match)';
+};
+const startBeat = () => {
+  if (beat) return;
+  beat = setInterval(() => {
+    const now = Date.now();
+    const gap = lastBeatAt ? now - lastBeatAt : 0;
+    if (lastBeatAt && gap > Math.max(3000, beatEvery * 2.5)) {
+      const mb = Math.round(process.memoryUsage().heapUsed / 1048576);
+      log.warn(`[host] event loop stalled ~${gap} ms (heartbeat ${beatEvery} ms, heap ${mb} MB): ${describeMatches()}`);
+    }
+    lastBeatAt = now;
+    post({ type: 'hb' });
+  }, beatEvery);
+};
 if (viaWorker) startBeat();
 
 /** @type {any[]} messages that came before the boot finished */
@@ -226,6 +265,14 @@ function create(matchId, opts) {
     match = new MatchClass({
       ...(options.matchOptions || {}),
       ...opts,
+      // 断点续玩：宿主里的对局也在安全点把检查点回传主进程（server/persist/persister.js）。
+      // 主进程拿不到 Match 本体，只能由这里 snapshotMatch（opts.checkpoints 由 lobby 在开启持久化时置位）。
+      ...(opts.checkpoints === true ? { onCheckpoint: (m, reason) => {
+        try {
+          const doc = snapshotMatch(m);
+          if (doc) post({ type: 'checkpoint', matchId, reason: String(reason || 'tick'), doc });
+        } catch (e) { log.warn?.(`[host] match ${matchId} checkpoint failed: ${e?.message || e}`); }
+      } } : {}),
       // the content set installed at boot (server/data.js getData)
       data: installed,
       // the match names itself in its lines ([match <code>] …), as in the server process (the host adds [cs:<8 hex>])
@@ -242,6 +289,25 @@ function create(matchId, opts) {
     return;
   }
   matches.set(matchId, match);
+  // 断点续玩：带存档创建时不再 start()，而是把存档灌回去（与主进程 restoreLocal 的 apply 同一个函数）
+  if (opts.restoreDoc) {
+    let ok = false;
+    try {
+      ok = restoreMatch(match, opts.restoreDoc, { createRngFromState, log, replay: opts.restoreReplay === true });
+    } catch (e) {
+      log.error(`[host] match ${matchId} could not be restored: ${e?.message || e}`);
+      ok = false;
+    }
+    if (!ok) {
+      matches.delete(matchId);
+      try { match.dispose?.(); } catch { /* ignore */ }
+      post({ type: 'failed', matchId, error: 'checkpoint refused' });
+      return;
+    }
+    post({ type: 'restored', matchId, ok: true });
+    if (sched) pump(match, sched);
+    return;
+  }
   try { match.start(); } catch (e) {
     log.error(`[host] match ${matchId} failed to start`, e);
     matches.delete(matchId);

@@ -574,12 +574,22 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     chessRecord: (id) => gd.chess(id),
     /** Bonds a chess piece counts for: its own + those granted by 变形同构体 pairings. */
     pieceBonds: (uid, fallbackPiece = null) => {
-      const piece = ps.find(uid)?.piece || (source?.piece?.uid === uid ? source.piece : null)
+      const loc = ps.find(uid);
+      const piece = loc?.piece || (source?.piece?.uid === uid ? source.piece : null)
         || (fallbackPiece?.uid === uid ? fallbackPiece : null);
       // 「盟约投影」（维护者 2026-11-08）：投影那条盟约算进**这块棋子自己的**盟约列表，
       // 于是「<获得时>自身所属盟约+N」这类特质（忍冬吃到铃兰的触发就是这条路）真的会给投影加层 ——
       // 和「变形同构体 + 对应核心盟约道具」达到的状态一模一样。
-      return piece?.kind === 'chess' ? bondsOfPiece(gd, piece, ps.m?.rules, projectionOf(gd, ps)) : [];
+      //
+      // ★ 2026-11-30（维护者：投影**不该对整备区**的干员生效，只对部署到场上的干员持有）：
+      //   以前这里对任何 kind==='chess' 的棋子都加投影，包括还躺在整备区（hand）/ 临时区（temp）的。
+      //   投影的语义是「场上己方干员都算它的成员」—— 一个这一回合根本没上场的干员，
+      //   不该因为它持有投影就让「获得时：自身所属盟约 +N」在手上也算数。
+      //   所以只有**场上**的棋子才带投影：`ps.find()` 的 `area` 是 'board' 才算；
+      //   拿不到位置信息时（source.piece / fallbackPiece 这两条外部调用路径）维持原样，避免误伤。
+      const onBoard = !loc || loc.area === 'board';
+      const proj = onBoard ? projectionOf(gd, ps) : null;
+      return piece?.kind === 'chess' ? bondsOfPiece(gd, piece, ps.m?.rules, proj) : [];
     },
     /** 特质 of a chess piece: [{ garrisonId, effectKey, eventType, bb, bbStr, desc }]. */
     garrisonsOf: (uid) => {
@@ -623,6 +633,33 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
       if (!Array.isArray(ps.shop.bondRefresh)) ps.shop.bondRefresh = [];
       ps.shop.bondRefresh.push({ bond, count: n });
       return n;
+    },
+    /**
+     * This roll is a special refresh (the slots panel plays whole_card_refresh_special). Used by a band's
+     * onRefresh path that rewrites the row itself (佩佩: the charge is armed on level-up and spent by
+     * the next manual refresh); the bondRefresh path marks it in rollShop instead. Spending a 佩佩 charge
+     * decrements the armed count by one: a second armed charge (the next 2/4/6 upgrade before a refresh)
+     * stays pending, so the button keeps its special state.
+     */
+    markSpecialRefresh: () => {
+      ps.shop.specialRefresh = true;
+      const charges = Number(ps.shop.specialRefreshCharges) || 0;
+      if (charges > 0) ps.shop.specialRefreshCharges = charges - 1;
+      ps.dirty();
+      return true;
+    },
+    /**
+     * Arm one special refresh WITHOUT rolling: the charge waits for the next roll, but the shop draws the
+     * refresh button's special state right away (C# ctrl `_specToggle`; the roll marker `isSpecialRecruit`
+     * only exists once that roll happens). 佩佩's 博学多通 uses this so 「至2、4和6级后，获得1次特殊刷新」
+     * lights the button on the upgrade itself, not on the next manual refresh. Counted, because the upgrades
+     * can arrive faster than the refreshes (两连升级 with no roll in between = two pending charges).
+     * @returns {number} the charges now pending
+     */
+    armSpecialRefresh: () => {
+      ps.shop.specialRefreshCharges = (Number(ps.shop.specialRefreshCharges) || 0) + 1;
+      ps.dirty();
+      return ps.shop.specialRefreshCharges;
     },
     /** Resolved sell price of an owned piece (an effect override, else the table). */
     sellPrice: (uid) => {

@@ -7,7 +7,8 @@
 // the project's Tooltip: hover, or a long press on touch; the status line says it too).
 // Room settings: a co-op room is created at once from the lobby's 创建同盟 (the event's 联合模拟, research 06 §3.2; the
 // maintainer's decision of 2026-10-21), so the difficulty is chosen here — the host's pill (or ⚙'s 模拟难度 row) opens
-// 选择模拟协议 (screens/lobby.js ProtocolSelect) whose 确认 sends room.setDifficulty; the dialog closes only once the
+// 选择模拟协议 (screens/lobby.js ProtocolSelect; in a 规程 room outside 设置「经典界面」 the official 请选择模拟难度, §37.397)
+// whose 确认 sends room.setDifficulty; the dialog closes only once the
 // server took it (a refusal keeps it open with the error toast), and its hint states the server's rules: the other
 // doctors have to ready again, a plugin mode the host chose is left. ⚙ 同盟设置 lists the 模拟难度 and the
 // 「AI 队友最后选择」 switch. The other doctors (and spectators) open the same screens read-only — the cards shown,
@@ -18,8 +19,10 @@
 // host's start counts as the host's ready. So 开始模拟 is enabled exactly then and sends room.start
 // alone (no separate room.ready round trip that could leave the host "ready" after a failed start).
 // Solo rooms show a single seat.
-// Spectator seats (community report #26, a remake feature): a co-op room with spectators shows the 观战席 strip under
-// the seats — names, offline marks, the host's ✕ (room.removeSpectator) — and a spectator's own view swaps the ready
+// Spectator seats (community report #26, a remake feature): a co-op room shows the 观战席 strip under the seats —
+// x/N from room.state.maxSpectators (default MAX_SPECTATORS). Up to three names stay inline, with the host's ✕
+// (room.removeSpectator). More than three keeps one row: the count, and the same roster the match uses
+// (ui/hud.js SpectatorPill); the host still removes someone from that list. A spectator's own view swaps the ready
 // button for 观战中 and offers 入座 (room.join of the room) while a player seat is free.
 // Plugins (DESIGN §32 P1a): the tag under the title — 「原版」 or 「插件 ×N」 — opens the 插件 panel (ui/pluginPanel.js:
 // the host switches the room's plugins, everybody else reads them). With gameplay plugins (§32.6: a content set of its
@@ -31,6 +34,11 @@
 // room.card by ui/loadoutSync.js installCardSync, so the room sees it as seats[].card), else one of the 5★/6★ operators
 // chosen by the player id (ui/seatArt.js), the same on every client. [ASSUMED] The pick made here and kept in this
 // browser stands in for the event's account assistant (名片形象); [ASSUMED] the default by player id is a remake rule.
+// Other periods (#877, DESIGN §37.325): the picker also offers every other official period's card candidates (the roster
+// data/card-roster.json, shared/cardRoster.js — loaded with the screen, never a version's data), grouped after the room's
+// version newest period first; only the cards show them, the room's pool stays. While the roster loads a teammate's
+// cross-period pick keeps the avatar frame (no default operator for a moment); without it the picker says so and offers
+// 重试, and such a pick draws the default.
 // Outfits (docs/SKINS.md; the maintainer's decision 4 of 2026-10-21): the portrait wears the player's outfit — one's own
 // card this browser's choice at once, another doctor's the map that seat published (room.state seats[].skins) unless
 // 「显示其他玩家的皮肤」 is off; an outfit this page's appearance plugins do not have draws the default art (ui/seatArt.js
@@ -48,9 +56,9 @@
 // Texts go through t() (docs/I18N.md).
 
 import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
-import { DIFFICULTY_NAMES, DIFFICULTY_COLORS, MAX_SEATS, MAX_SPECTATORS } from '../../../shared/constants.js';
+import { DIFFICULTY_NAMES, DIFFICULTY_COLORS, MAX_SEATS, spectatorSeatLimit, MAX_SPECTATORS } from '../../../shared/constants.js';
 import {
-  html, Button, Icon, MicroLabel, PingPill, AvatarFrame, DifficultyIcon, Tooltip, Spinner, confirmDialog, doctorNo, Modal,
+  html, Button, Icon, MicroLabel, PingPill, AvatarFrame, DifficultyIcon, Tooltip, Spinner, confirmDialog, anyDialogOpen, doctorNo, Modal,
   TextField,
 } from '../ui/components.js';
 import { toast, toastError } from '../ui/toasts.js';
@@ -61,21 +69,23 @@ import { TestMark } from '../ui/testConsole.js';
 import { copyText } from '../ui/clipboard.js';
 import { GuideButton } from '../ui/guide.js';
 import { openStats } from './stats.js';
-import { SettingsButton } from '../ui/settings.js';
+import { SettingsButton, useSettings } from '../ui/settings.js';
 import { LoadoutButton } from './loadout.js';
 import { PluginTag, VersionTag, isModdedRoom } from '../ui/pluginTag.js';
 import { VersionVote, versionVoteOf } from '../ui/versionVote.js';
 import { VersionPicker } from '../ui/versionPicker.js';
-import { DEFAULT_VERSION, ladderModes, lobbyVersion, needsContent, offeredDifficulties, roomVersion, seasonOf, serverDefaultVersion, soloTimedOf, soloTimeMsgid, versionLabel } from '../versions.js';
+import { DEFAULT_VERSION, REGULATION_SEASON, ECHO_VERSIONS, ladderModes, lobbyVersion, needsContent, offeredDifficulties, roomVersion, seasonOf, serverDefaultVersion, soloTimedOf, soloTimeMsgid, versionLabel } from '../versions.js';
 import { hasScriptConsent, rememberScriptConsent, pageVersion } from '../content.js';
 import { net } from '../net.js';
 import { store, useStore, shallowEqual, emptyMatch, isSpectating, savePref } from '../store.js';
 import { data, useData, getConfig } from '../data.js';
 import { chessAvatarUrl, chessPortraitUrl } from '../ui/assetUrls.js';
-import { CARD_KEY, cardStore, setCard, cardOperators, cardContext, seatOperator, seatCardSkin, seatArtSrc } from '../ui/seatArt.js';
+import { CARD_KEY, cardStore, setCard, cardOperators, cardContext, cardGroups, cardMatches, rosterOperators, seatOperator, seatCardSkin, seatArtSrc,
+  withCardZh } from '../ui/seatArt.js';
+import { CARD_ROSTER } from '../../../shared/cardRoster.js';
 import { skinsStore, SKINS_KEY, ownerSkin } from '../ui/skins.js';
 import { settingsStore } from '../ui/settingsStore.js';
-import { difficultyInfo, modeInfo, ProtocolSelect, DEEP_ECHO_DIFFICULTIES } from './lobby.js';
+import { AI_LAST_PREF, difficultyInfo, modeInfo, ProtocolSelect, DEEP_ECHO_DIFFICULTIES, EchoDifficultyCard, ProtoFit, ProtocolArt, BackPlate } from './lobby.js';
 import { useRise } from '../ui/transitions.js';
 import { t, tc } from '../../../shared/i18n.js';
 // 实验性战斗规则的可选倍率（shared/experimental.js 是唯一来源，服务端校验同一份）
@@ -146,10 +156,18 @@ export function roomFacts(room, myId) {
   };
 }
 
+/** The waiting-room strip lists names inline through this many. More opens the in-match roster instead. */
+export const SPECTATOR_STRIP_INLINE = 3;
+
+/** @param {number} count seated spectators @returns {boolean} */
+export function spectatorStripCompact(count) {
+  return count > SPECTATOR_STRIP_INLINE;
+}
+
 /**
  * Why 「转为观战」 is disabled, or '' when a seated player may switch.
  * The same predicates as server/lobby.js becomeSpectator: another seated human must be connected
- * (`s.connected`); a full spectator strip and a running match refuse on their own.
+ * (`s.connected`); a full spectator strip (room.maxSpectators, else MAX_SPECTATORS) and a running match refuse on their own.
  * @param {any} room
  * @param {{ humans?: { playerId: any, connected?: boolean }[], spectators?: unknown[] }} facts
  * @param {any} myId
@@ -157,9 +175,29 @@ export function roomFacts(room, myId) {
  */
 export function spectateSwitchReason(room, facts, myId) {
   if (room?.inMatch) return t('模拟已开始');
-  if ((facts?.spectators?.length || 0) >= MAX_SPECTATORS) return t('观战席已满');
+  if ((facts?.spectators?.length || 0) >= spectatorSeatLimit(room?.maxSpectators)) return t('观战席已满');
   if (!facts?.humans?.some((s) => s.playerId !== myId && s.connected)) return t('至少保留一名参赛博士');
   return '';
+}
+
+/**
+ * Whether a pointerdown should close the 同盟设置 / 模拟设置 popover as a 「click outside」.
+ *
+ * 维护者 2026-11-17（作弊控制台「点了仍然开启」却没生效）的根因就在这里：以前只放行 `.rs-opts`
+ * 与齿轮按钮，于是点确认框（它由 <UiHosts/> 渲染、在屏幕上与面板并列）被当成「点空白处」，
+ * pointerdown 先把面板卸载、弹窗的 resolve 落到已卸载的组件上，选项从未发出去。
+ *
+ * 现在三种都算「不是空白处」：面板自己、齿轮按钮、任何 `.modal`（含命令式弹窗）。
+ * 另外只要有命令式弹窗开着，这一层按下就属于弹窗，一律不动面板。
+ * @param {any} target 事件目标（需要能调用 closest；没有 closest 就当空白处）
+ * @param {boolean} dialogOpen 现在有没有命令式弹窗（components.js 的 anyDialogOpen）
+ * @returns {boolean} true = 应当关闭面板
+ */
+export function panelClosesOn(target, dialogOpen) {
+  if (dialogOpen) return false;
+  const inside = !!target && typeof target.closest === 'function'
+    && !!target.closest('.rs-opts, .rs-pill__gear, .modal');
+  return !inside;
 }
 
 /**
@@ -235,19 +273,44 @@ function CardThumb({ src, name }) {
  * search by name, rarity tabs) and 默认, no pick: the card shows the operator chosen by the player id. Picking closes it;
  * the current choice takes the focus (no on-screen keyboard on a phone). A local picker: each tile wears this browser's
  * outfit for that operator (`localSkins`, docs/SKINS.md), as the card will.
+ * Other periods (#877, DESIGN §37.325): the tiles in groups (ui/seatArt.js cardGroups) — 「本房间版本 · X」 with 默认 first,
+ * then 「其他时期 · Y」 newest first, each heading across the grid; the rarity tabs and the search (ui/seatArt.js
+ * cardMatches: the shown name, the Chinese one — the room's records carry it too, withCardZh —, the appellation) cover
+ * every group, and a group with nothing left hides with its heading. A cross-period
+ * tile's title names its periods. Under the grid: the roster still loading, or failed with 重试 (data.js invalidate); a
+ * pick this page cannot show (`byChar` lacks it, nothing loading: `pending`) says the card shows the default meanwhile.
+ * [ASSUMED] no tabs, no period marks on the cards — the note under the grid says other periods only show on the card.
  */
    /** A name with a Latin word of 12 or more characters (「Miss.Christine」, English 「Leizi the Thunderbringer」) is set smaller
     *  in the picker's tiles (room.css `.cardpick__name.is-long`): such a word is about as wide as the tile. */
    const longWord = (name) => String(name || '').split(/\s+/).some((w) => w.length >= 12 && /^[\x21-\x7e]+$/.test(w));
 
-function CardPicker({ current, list, m, localSkins = {}, onPick, onClose, echo = false }) {
+function CardPicker({ current, list, others = [], byChar = null, pending = false, rosterState = 'ready',
+  roomVersion: version = DEFAULT_VERSION, m, localSkins = {}, onPick, onClose, echo = false }) {
   const [q, setQ] = useState('');
   const [star, setStar] = useState(0);
-  const stars = useMemo(() => [...new Set(list.map((c) => c.rarity).filter((r) => r > 0))].sort((a, b) => b - a), [list]);
-  const known = !!current && list.some((c) => c.charId === current);
+  const groups = useMemo(() => cardGroups(list, others, version), [list, others, version]);
+  const stars = useMemo(() => [...new Set(groups.flatMap((g) => g.ops.map((c) => c.rarity)).filter((r) => r > 0))].sort((a, b) => b - a), [groups]);
+  const known = !!current && (byChar ? byChar.has(current) : list.some((c) => c.charId === current));
+  // a pick still loading (the 自选 pool, the roster): neither 默认 nor a notice yet
+  const waiting = !!current && !known && pending;
+  const lost = !!current && !known && !pending;
+  const autoOn = !known && !waiting;
   const needle = q.trim().toLowerCase();
-  const shown = list.filter((c) => (!star || c.rarity === star)
-    && (!needle || [c.name, c.appellation].some((v) => String(v || '').toLowerCase().includes(needle))));
+  const shown = groups.map((g) => ({ ...g, ops: g.ops.filter((c) => (!star || c.rarity === star) && cardMatches(c, needle)) }));
+  const count = shown.reduce((n, g) => n + g.ops.length, 0);
+  const rosterBusy = rosterState === 'idle' || rosterState === 'loading';
+  const tile = (c, key) => {
+    const src = chessAvatarUrl(m, c, { skin: ownerSkin(c.charId, { localSkins }) });
+    const on = known && c.charId === current;
+    const title = c.other && Array.isArray(c.periods) && c.periods.length ? `${c.name} · ${c.periods.map((p) => versionLabel(p)).join(' / ')}` : c.name;
+    return html`<button key=${c.charId} type="button" class=${`cardpick__op r${c.rarity}${on ? ' is-on' : ''}`} aria-pressed=${on ? 'true' : 'false'}
+        data-char=${c.charId} data-group=${key} data-autofocus=${on ? '' : undefined} title=${title} onClick=${() => onPick(c.charId)}>
+      <${CardThumb} src=${src} name=${c.name} />
+      <span class=${`cardpick__name${longWord(c.name) ? ' is-long' : ''}`}>${c.name}</span>${c.rarity ? html`<span class="cardpick__star num">${c.rarity}★</span>` : null}
+    </button>`;
+  };
+  const roomOps = shown.find((g) => g.key === 'room')?.ops || [];
   return html`<${Modal} open=${true} class="cardpick" micro="SEAT CARD OPERATOR" title=${t('名片干员')} width="min(10.4rem, 96vw)"
       onClose=${onClose} actions=${html`<${Button} variant="ghost" onClick=${onClose}>${t('关闭')}<//>`}>
     <div class="cardpick__bar">
@@ -258,19 +321,16 @@ function CardPicker({ current, list, m, localSkins = {}, onPick, onClose, echo =
       </div>
     </div>
     <div class="cardpick__grid" data-testid="card-picker">
-      <button type="button" class=${`cardpick__op cardpick__op--auto${known ? '' : ' is-on'}`} aria-pressed=${known ? 'false' : 'true'}
-          data-char="" data-autofocus=${known ? undefined : ''} title=${t('按博士编号自动分配')} onClick=${() => onPick('')}>
+      <p key="h-room" class="cardpick__group" role="heading" aria-level="3" data-group="room">${t('本房间版本 · {version}', { version: versionLabel(version) })}</p>
+      <button key="auto" type="button" class=${`cardpick__op cardpick__op--auto${autoOn ? ' is-on' : ''}`} aria-pressed=${autoOn ? 'true' : 'false'}
+          data-char="" data-group="room" data-autofocus=${autoOn ? '' : undefined} title=${t('按博士编号自动分配')} onClick=${() => onPick('')}>
         <span class="cardpick__img"><${Icon} name="refresh" /></span><span class="cardpick__name">${t('默认')}</span>
       </button>
-      ${shown.map((c) => {
-        const src = chessAvatarUrl(m, c, { skin: ownerSkin(c.charId, { localSkins }) });
-        const on = known && c.charId === current;
-        return html`<button key=${c.charId} type="button" class=${`cardpick__op r${c.rarity}${on ? ' is-on' : ''}`} aria-pressed=${on ? 'true' : 'false'}
-            data-char=${c.charId} data-autofocus=${on ? '' : undefined} title=${c.name} onClick=${() => onPick(c.charId)}>
-          <${CardThumb} src=${src} name=${c.name} />
-          <span class=${`cardpick__name${longWord(c.name) ? ' is-long' : ''}`}>${c.name}</span>${c.rarity ? html`<span class="cardpick__star num">${c.rarity}★</span>` : null}
-        </button>`;
-      })}
+      ${roomOps.map((c) => tile(c, 'room'))}
+      ${shown.filter((g) => g.key !== 'room' && g.ops.length).map((g) => [
+        html`<p key=${`h-${g.key}`} class="cardpick__group" role="heading" aria-level="3" data-group=${g.key}>${t('其他时期 · {version}', { version: versionLabel(g.version) })}</p>`,
+        ...g.ops.map((c) => tile(c, g.key)),
+      ])}
     </div>
     ${shown.length ? null : html`<p class="cardpick__empty">${t('没有符合条件的干员')}</p>`}
     <p class="cardpick__note"><${Icon} name="info" />${echo ? t('选择后，深潜房里的博士都会看到这张立绘') : t('选择后，同盟里的博士都会看到这张立绘')}</p>
@@ -468,6 +528,8 @@ function SeatTitle({ title }) {
 function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate }) {
   if (room.mode === 'solo') return null;
   const reason = spectateSwitchReason(room, facts, myId);
+  const compact = spectatorStripCompact(facts.spectators.length);
+  const cap = spectatorSeatLimit(room?.maxSpectators);
   // an empty bar (no spectator yet: only the count and 转为观战) gives its line up on a short screen (room.css)
   return html`<section class=${`specbar${facts.spectators.length ? '' : ' specbar--empty'}`} aria-label=${t('观战席')}>
     <span class="specbar__label"><${Icon} name="eye" />${t('观战席')}<b class="num">${facts.spectators.length}</b><span class="num t-dim">/${facts.maxSpectators}</span></span>
@@ -543,9 +605,12 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
   const [stackDuck, setStackDuck] = useState(false);
   // 实验性战斗规则（任意模式、任意容量都能开，与人数无关）
   const [layerCapOff, setLayerCapOff] = useState(false);
+  const [traitStackOff, setTraitStackOff] = useState(false);
   const [hitLimitOff, setHitLimitOff] = useState(false);
   // 【AI 联防置后】：联防优先真人，AI 队友 / 托管中的博士排后
   const [uniteFirst, setUniteFirst] = useState(false);
+  // 作弊控制台（维护者 2026-11-17）：开了之后房主在对局里能用测试控制台，且本局不记录、不进排行榜
+  const [cheatConsole, setCheatConsole] = useState(false);
   const [enemyHp, setEnemyHp] = useState(1);
   // 【按回合设置敌人生命倍率】：null = 用单值；数组 = [[起始回合, 倍率], …]（第一段必须从第 1 回合起）
   const [hpPlan, setHpPlan] = useState(null);
@@ -575,6 +640,10 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
   const currentCap = Number(room?.capacity) || Number(exp.playerCapacity) || 4;
   // 卡池编辑器的座位表：按座位号排好，空位留 null（编辑器自己画「空席」）
   const myId = useStore((s) => s.me.playerId);
+  // ★ 2026-11-20（维护者：观战者不需要看到这个按钮）：观战时整块「作弊控制台」不渲染 ——
+  //   服务端对观战者是拒绝的（room.watcherOf / ERR.SPECTATOR），客户端也只在有座位时给控制台入口，
+  //   所以这个开关对观战者只是噪音。
+  const amSpectator = isSpectating(room, myId);
   const seatsForPools = (() => {
     const out = new Array(currentCap).fill(null);
     for (const s of Array.isArray(room?.seats) ? room.seats : []) {
@@ -610,8 +679,10 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
       setRepeat(exp.allowRepeat === true);
       setStackDuck(exp.stackDuckLord === true);
       setLayerCapOff(exp.disableLayerCap === true);
+      setTraitStackOff(exp.traitStackUnlimited === true);
       setHitLimitOff(exp.disableHitLimit === true);
       setUniteFirst(exp.uniteHumansFirst === true);
+      setCheatConsole(exp.cheatConsole === true);
       setEnemyHp(isEnemyMultiplier(exp.enemyHpMul) ? exp.enemyHpMul : 1);
       setHpPlan(Array.isArray(exp.enemyHpPlan) ? exp.enemyHpPlan.map((s) => [s[0], s[1]]) : null);
       setAtkPlan(Array.isArray(exp.enemyAtkPlan) ? exp.enemyAtkPlan.map((s) => [s[0], s[1]]) : null);
@@ -635,8 +706,10 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
       ...(capacity > 4 && repeat && stackDuck ? { stackDuckLord: true } : {}),
       // 实验性战斗规则：关闭时一个键都不写（房间指纹与旧房间保持一致）
       ...(layerCapOff ? { disableLayerCap: true } : {}),
+      ...(traitStackOff ? { traitStackUnlimited: true } : {}),
       ...(hitLimitOff ? { disableHitLimit: true } : {}),
       ...(uniteFirst ? { uniteHumansFirst: true } : {}),
+      ...(cheatConsole ? { cheatConsole: true } : {}),
       ...(hpPlan && hpPlan.length ? { enemyHpPlan: hpPlan } : enemyHp !== 1 ? { enemyHpMul: enemyHp } : {}),
       ...(atkPlan && atkPlan.length ? { enemyAtkPlan: atkPlan } : enemyAtk !== 1 ? { enemyAtkMul: enemyAtk } : {}),
       ...(bossHp !== 1 ? { bossHpMul: bossHp } : {}),
@@ -718,6 +791,13 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
             onClick=${() => { setCapOpen(false); canEdit && setLayerCapOff(!layerCapOff); }}>
           <${Icon} name="check" class=${layerCapOff ? 'is-on' : ''} />${t('禁用层数上限')}
         </button>
+          <${Tooltip} text=${t('打开后取消每回合叠层限制，干员特质每次触发都会叠加')}>
+            <button type="button" role="switch" aria-checked=${traitStackOff ? 'true' : 'false'} data-testid="exp-trait-stack"
+              class=${`dpick__opt ailast__opt${traitStackOff ? ' is-active' : ''}`} disabled=${!!busy || !canEdit}
+              onClick=${() => { setCapOpen(false); canEdit && setTraitStackOff(!traitStackOff); }}>
+              <${Icon} name="check" class=${traitStackOff ? 'is-on' : ''} />${t('取消特质每回合叠层限制')}
+            </button>
+          <//>
       <//>
       <${Tooltip} text=${t('对敌方领袖的单次 30 万以上伤害不再被取消')}>
         <button type="button" role="switch" aria-checked=${hitLimitOff ? 'true' : 'false'} data-testid="exp-hit-limit"
@@ -733,6 +813,32 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
           <${Icon} name="check" class=${uniteFirst ? 'is-on' : ''} />${t('AI 联防置后')}
         </button>
       <//>
+      ${amSpectator ? null : html`<${Tooltip} text=${t('打开后本房间所有玩家（观战除外）都能在对局里用控制台改数据；本局不记入对局记录，也不会进入公开同盟列表或被多人匹配选中')}>
+        <button type="button" role="switch" aria-checked=${cheatConsole ? 'true' : 'false'} data-testid="exp-cheat-console"
+            class=${`dpick__opt ailast__opt${cheatConsole ? ' is-active' : ''}`} disabled=${!!busy || !canEdit}
+            onClick=${() => {
+              setCapOpen(false);
+              if (!canEdit) return;
+              // 打开时先确认一次（写清后果）；关闭时直接关，不再弹框
+              if (cheatConsole) { setCheatConsole(false); return; }
+              void (async () => {
+                const yes = await confirmDialog({
+                  title: t('开启作弊控制台'),
+                  text: html`<div>
+                    <p>${t('开启后，本房间所有玩家（观战除外）都能在对局中使用控制台：加资金、加层数、加干员、跳回合等。')}</p>
+                    <p>${t('这一局不会记入对局记录；本房间也不会出现在公开同盟列表里，不会被多人匹配选中。')}</p>
+                  </div>`,
+                  okText: t('仍然开启'),
+                  cancelText: t('取消'),
+                  danger: true,
+                });
+                if (yes) setCheatConsole(true);
+              })();
+            }}>
+          <${Icon} name="check" class=${cheatConsole ? 'is-on' : ''} />${t('作弊控制台')}
+        </button>
+      <//>
+      `}
       </div>
       <div class="exp-modal__muls">
         <div class="exp-mul">
@@ -782,7 +888,7 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
           ${canEdit || atkPlan ? html`<div class="exp-hpplan">
             <button type="button" class=${`dpick__opt ailast__opt${atkPlan ? ' is-active' : ''}`} data-testid="exp-atk-plan-toggle"
                 disabled=${!!busy || !canEdit} onClick=${() => { setCapOpen(false); canEdit && setAtkPlan(atkPlan ? null : [[1, enemyAtk]]); }}>
-              <${Icon} name="check" class=${atkPlan ? 'is-on' : ''} />${t('攻击按回合设置')}
+              <${Icon} name="check" class=${atkPlan ? 'is-on' : ''} />${t('按回合设置')}
             </button>
             ${atkPlan ? html`<span class="exp-hpplan__rows">
               ${atkPlan.map(([from, mul], i) => html`<span key=${i} class="exp-hpplan__row">
@@ -839,16 +945,27 @@ function ExperimentalControl({ room, isHost, busy, onApply }) {
 }
 
 
-function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, room, isHost, busy, onAiLast, onSetDifficulty = null, onSoloUnlimited, onExperimental, onDifficulty, onClose, version = null,
-  listed = false, onToggleListed = () => {} }) {
+function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, room, isHost, busy, onAiLast, onSetDifficulty = null, onEchoDifficulty = null, onSoloUnlimited, onExperimental, onDifficulty, onClose, version = null,
+  listed = false, onToggleListed = () => {}, cheat = false }) {
   // 「深渊回响」：同一个开关，深潜房叫「公开深潜」（列表也是深潜专属的）
   const echoRoom = room.variant === 'deepecho';
   const info = difficultyInfo(room.mode, room.difficulty);
   // 深潜房不叫「同盟设置 / 同盟人数 / 出同盟」——它根本不是同盟（维护者 2026-11-08）
   const title = soloOption ? t('模拟设置') : echoRoom ? t('深潜设置') : t('同盟设置');
   useEffect(() => {
-    const away = (e) => { if (!e.target.closest?.('.rs-opts, .rs-pill__gear')) onClose(); };
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } };
+    // 点空白处关闭。三种「不算空白处」的情况：
+    //   · .rs-opts / 齿轮按钮 —— 面板自己；
+    //   · .modal —— 任何弹窗（含命令式确认框，它挂在 <UiHosts/> 上、位于屏幕之外）；
+    //   · 有命令式弹窗开着 —— 那一层按下属于弹窗，不该连带把面板关掉。
+    //   ★ 2026-11-17：以前只看 .rs-opts，于是点「开启作弊控制台」的「仍然开启」时，
+    //   pointerdown 先把面板卸载，弹窗的 resolve 落到已卸载的组件上，选项从未发出去。
+    const away = (e) => { if (panelClosesOn(e.target, anyDialogOpen())) onClose(); };
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return;
+      if (anyDialogOpen()) return;   // 交给弹窗自己关（它有自己的 Esc 处理）
+      e.stopPropagation();
+      onClose();
+    };
     addEventListener('pointerdown', away);
     addEventListener('keydown', onKey);
     return () => { removeEventListener('pointerdown', away); removeEventListener('keydown', onKey); };
@@ -857,19 +974,18 @@ function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, 
     <h4>${title}</h4>
     ${soloOption ? null : html`<div class="rs-opts__row" data-testid="room-opt-difficulty">
       <span class="rs-opts__k">${echoRoom ? t('深潜难度') : t('模拟难度')}</span>
-      ${room?.variant === 'deepecho' && isHost && onSetDifficulty ? html`<select class="rs-opts__diff" disabled=${!!busy}
-          title=${t('深渊回响难度（DE-1 / DE-2 / DE-3）')}
-          onChange=${(e) => onSetDifficulty(e.target.value)}>
-        ${['NORMAL', 'HARD', 'ABYSS'].map((d, i) => html`<option value=${d} selected=${room.difficulty === d}>
-          DE-${i + 1} · ${DIFFICULTY_NAMES[d] ? t(DIFFICULTY_NAMES[d]) : d}</option>`)}
-      </select>` : html`<button type="button" class="rs-opts__diff" disabled=${isHost && !!busy} onClick=${onDifficulty}
+      ${room?.variant === 'deepecho' && isHost && onEchoDifficulty ? html`<button type="button" class="rs-opts__diff"
+        style=${`--d-color:${DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}`}
+        disabled=${isHost && !!busy} onClick=${() => { onEchoDifficulty(); }}>
+        DE-${DEEP_ECHO_DIFFICULTIES.indexOf(room.difficulty) + 1} · ${DIFFICULTY_NAMES[room.difficulty] ? t(DIFFICULTY_NAMES[room.difficulty]) : room.difficulty}
+      </button>` : html`<button type="button" class="rs-opts__diff" disabled=${isHost && !!busy} onClick=${onDifficulty}
           title=${isHost ? t(echoRoom ? '更改深潜难度' : '更改模拟难度') : t('由创建者选择')}>
         <${DifficultyIcon} difficulty=${room.difficulty} />${DIFFICULTY_NAMES[room.difficulty] ? t(DIFFICULTY_NAMES[room.difficulty]) : ''}<span class="num rs-pill__code">${info.code}</span>
         ${isHost ? html`<em>${t('更改')}</em>` : null}
       </button>`}
       ${isHost ? null : html`<span class="t-dim">${t('由创建者选择')}</span>`}
     </div>`}
-    ${!soloOption && version && room?.variant !== 'deepecho' ? html`<div class="rs-opts__row" data-testid="room-opt-version">
+    ${!soloOption && version ? html`<div class="rs-opts__row" data-testid="room-opt-version">
       <span class="rs-opts__k">${t('版本')}</span>
       <${Tooltip} text=${version.why}>
         <button type="button" class="rs-opts__diff rs-opts__ver" disabled=${version.disabled} onClick=${version.onOpen}
@@ -882,12 +998,14 @@ function RoomOptions({ option, takeoverOption, onAiTakeover, soloOption = null, 
     <${AiTakeoverToggle} option=${takeoverOption} busy=${busy} onToggle=${onAiTakeover} />
     ${/* 公开同盟（同盟列表）：挂了以后别的博士能在大厅「公开同盟」里看见这个房间、直接加入。
            开局后服务端会拒（ROOM_STARTED），所以对局中这项显示成不可操作。 */ null}
-    ${soloOption ? null : html`<${Tooltip} text=${listed
-        ? t(echoRoom ? '其他博士可以在「深渊回响 → 公开深潜」里看到这个房间并加入（需要深潜资格）' : '其他博士可以在大厅的「公开同盟」里看到这个房间并直接加入')
-        : t(echoRoom ? '挂到「深渊回响 → 公开深潜」列表上，让其他博士能找到这个房间' : '挂到大厅的「公开同盟」列表上，让其他博士能找到这个房间')}>
+    ${soloOption ? null : html`<${Tooltip} text=${cheat
+        ? t('开了作弊控制台的房间不能公开，也不会被多人匹配选进去')
+        : listed
+          ? t(echoRoom ? '其他博士可以在「深渊回响 → 公开深潜」里看到这个房间并加入（需要深潜资格）' : '其他博士可以在大厅的「公开同盟」里看到这个房间并直接加入')
+          : t(echoRoom ? '挂到「深渊回响 → 公开深潜」列表上，让其他博士能找到这个房间' : '挂到大厅的「公开同盟」列表上，让其他博士能找到这个房间')}>
       <button type="button" role="switch" aria-checked=${listed ? 'true' : 'false'} data-testid="room-opt-listed"
-          class=${`dpick__opt ailast__opt rs-opts__listed${listed ? ' is-active' : ''}`} disabled=${!!busy || !isHost || !!room.match}
-          onClick=${() => { if (isHost && !room.match) onToggleListed(!listed); }}>
+          class=${`dpick__opt ailast__opt rs-opts__listed${listed ? ' is-active' : ''}`} disabled=${!!busy || !isHost || !!room.match || cheat}
+          onClick=${() => { if (isHost && !room.match && !cheat) onToggleListed(!listed); }}>
           <${Icon} name=${listed ? 'check' : 'users'} class=${listed ? 'is-on' : ''} />${echoRoom ? (listed ? t('公开深潜：已公开') : t('公开深潜：未公开')) : (listed ? t('公开同盟：已公开') : t('公开同盟：未公开'))}
       </button>
     <//>`}
@@ -1034,6 +1152,10 @@ export function RoomScreen() {
   useDragScroll(seatsRef);
   useDocClass('sp-deepecho', room?.variant === 'deepecho');
   const me = useStore((s) => s.me, shallowEqual);
+  // 规程's official 请选择模拟难度 for the difficulty pill, unless 设置「经典界面」 keeps the earlier one (§37.397)
+  const classicUi = useSettings().classicUi === true;
+  // a 规程 room outside 设置「经典界面」 wears the official look (§37.397 / §37.402)
+  const officialProto = seasonOf(roomVersion(room)) === REGULATION_SEASON && !classicUi;
   const conn = useStore((s) => s.connection, shallowEqual);
   const [busy, setBusy] = useState(null);
   // 建房后进房问一次「要不要公开到同盟列表」（大厅 create 时用 sessionStorage 留了标记）。
@@ -1046,12 +1168,25 @@ export function RoomScreen() {
   // 名片干员: the operators a seat card can show and the default pool (ui/seatArt.js), one's own pick (a pref the sync
   // engine sends: ui/loadoutSync.js installCardSync), and the outfits the cards wear — this browser's choices and the
   // 「显示其他玩家的皮肤」 switch (docs/SKINS.md)
-  useData('chess', 'assets', 'config', 'backups');
+  // (#877, DESIGN §37.325: the cross-period roster with them — one small file, never another version's data)
+  useData('chess', 'assets', 'config', 'backups', CARD_ROSTER);
   const chess = data.get('chess');
   const backups = data.get('backups');
-  // the room version's chess records and 自选编队 pool (ui/seatArt.js cardOperators — the server's cardCharIds)
-  const cardList = useMemo(() => cardOperators(data.list('chess'), backups), [chess, backups]);
-  const cards = useMemo(() => cardContext(cardList, { pending: !backups }), [cardList, backups]);
+  const roster = data.getRaw(CARD_ROSTER);
+  const rosterState = data.status(CARD_ROSTER);
+  const lang = data.locale();
+  // the room version's chess records and 自选编队 pool (ui/seatArt.js cardOperators — the room's part of the server's
+  // cardAllowed; each with its Chinese name too in another language, withCardZh, for the picker's search), then the other
+  // periods' operators the room lacks (rosterOperators: they resolve a pick, never the default pool); a pick waits while
+  // the pool or the roster loads
+  const rawChess = data.getRaw('chess');
+  const rawBackups = data.getRaw('backups');
+  const cardList = useMemo(() => withCardZh(cardOperators(data.list('chess'), backups), cardOperators(data.listRaw('chess'), rawBackups)),
+    [chess, backups, rawChess, rawBackups]);
+  const others = useMemo(() => rosterOperators(roster, { exclude: new Set(cardList.map((c) => c.charId)), lang, localeName: (s) => data.localeName(s) }),
+    [roster, cardList, lang]);
+  const cards = useMemo(() => cardContext(cardList, { pending: !backups || rosterState === 'idle' || rosterState === 'loading', extra: others }),
+    [cardList, backups, others, rosterState]);
   const myCard = useStore((s) => s[CARD_KEY], Object.is, cardStore);
   const localSkins = useStore((s) => s[SKINS_KEY], Object.is, skinsStore);
   const otherSkins = useStore((s) => s.otherSkins !== false, Object.is, settingsStore);
@@ -1062,6 +1197,9 @@ export function RoomScreen() {
   // 选择模拟协议 over the room — open, and the host's pick before 确认 (the others read it: the room's difficulty) — and
   // the ⚙ menu
   const [protoOpen, setProtoOpen] = useState(false);
+  // ★ 2026-11-21（维护者：深渊回响改难度要和同盟一样弹选择界面，但用**深潜自己的难度卡**）
+  const [echoDiffOpen, setEchoDiffOpen] = useState(false);
+  const [echoDiffPick, setEchoDiffPick] = useState(null);
   const [protoPick, setProtoPick] = useState(null);
   const [opts, setOpts] = useState(false);
   // the host's change of difficulty, told to the others (see the header); never on entering a room or switching rooms
@@ -1171,7 +1309,12 @@ export function RoomScreen() {
   };
   const setDifficulty = (difficulty) => run('diff', () => net.request('room.setDifficulty', { difficulty }));
   const setAiTakeover = (on) => run('aihandover', () => net.request('room.setAiTakeover', { on }));
-  const setAiLast = (on) => run('ailast', () => net.request('room.setAiPicksLast', { on }));
+  // the room is the authority; an accepted switch is this browser's default for the next co-op room it creates
+  // (#995: lobby.js sendRememberedAiLast) — a guest's read-only switch sends nothing, so it remembers nothing
+  const setAiLast = async (on) => {
+    const sent = await run('ailast', () => net.request('room.setAiPicksLast', { on }));
+    if (sent) savePref(AI_LAST_PREF, on === true);
+  };
   // 公开同盟（同盟列表）：房主把房间挂上 / 摘下大厅的「公开同盟」列表
   const setListed = (on) => run('listed', () => net.request('room.setListed', { listed: on }));
   // 给 AI 座位指定策略（bandId = null 表示「自动选择」，即取消指定）
@@ -1255,6 +1398,8 @@ export function RoomScreen() {
   // a laddered room (规程's solo) picks its official mode (room.modeId) instead of a difficulty
   const ladder = room.modeId ? ladderModes(pageVersion() === roomVersion(room) ? getConfig() : null, room.mode) : null;
   const openProto = () => { setOpts(false); setProtoPick(ladder ? room.modeId : room.difficulty); setProtoOpen(true); };
+  /** 深潜改难度：打开深潜专用的难度卡浮层（和深潜大厅同一套卡片）。 */
+  const openEchoDiff = () => { setOpts(false); setEchoDiffPick(room.difficulty); setEchoDiffOpen(true); };
   const closeProto = () => { setProtoOpen(false); setProtoPick(null); };
   const pluginMode = room.content?.modeId ? (room.content.modes || []).find((m) => m.id === room.content.modeId)?.name || room.content.modeId : null;
   const confirmDifficulty = async () => {
@@ -1276,7 +1421,10 @@ export function RoomScreen() {
   };
   // the difficulties the room's version offers (its config's modes, versions.js) — the page shows that version's data
   // once it is loaded; until then (or for a gameplay plugin room's own modes) all four
-  const protoDifficulties = offeredDifficulties(pageVersion() === roomVersion(room) ? getConfig() : null, room.mode);
+  // ★ 2026-11-21（维护者：深潜难度要和同盟一样弹选择界面）：深潜只有三档，直接给协议选择器这三档。
+  const protoDifficulties = echoRoom
+    ? DEEP_ECHO_DIFFICULTIES
+    : offeredDifficulties(pageVersion() === roomVersion(room) ? getConfig() : null, room.mode);
   const protoHint = pluginMode
     ? t('确认后将退出插件模式「{name}」', { name: pluginMode })
     : facts.humans.length > 1 ? t('更改难度后，其他博士需要重新准备就绪') : '';
@@ -1293,7 +1441,7 @@ export function RoomScreen() {
   // （维护者 2026-11-08：VersionTag 在深潜房里要不要显示 → 不显示）。
   const vote = versionVoteOf(room);
   const curVersion = roomVersion(room);
-  const showVersion = !echoRoom && (Array.isArray(versions) || curVersion !== DEFAULT_VERSION);
+  const showVersion = Array.isArray(versions) || curVersion !== DEFAULT_VERSION;
   const versionWhy = !online ? t('连接中断，请稍候重试')
     : vote ? t('切换版本投票进行中，请等投票结束')
     : !Array.isArray(versions) || versions.length < 2 ? t('本服务器只启用了这一个版本') : null;
@@ -1322,7 +1470,9 @@ export function RoomScreen() {
   };
 
   // the room wears its version's season look like the lobby (规程: data-season="act3autochess", room.css)
-  return html`<div class=${`screen room-screen rs${coop ? '' : ' rs--solo'}${room.variant === 'deepecho' ? ' rs--deepecho' : ''}`} data-season=${seasonOf(roomVersion(room))} style=${`--d-color:${room.modeId ? info.color : DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}; --n:${facts.seats.length}`}>
+// ★ 2026-11-21（玩家：深潜房整片变成规程配色）：深潜房**不写行内 --d-color** ——
+//   行内值优先级最高，CSS 里怎么覆盖都没用（原来写的是规程红 #ff0024），交给 .rs--deepecho 决定。
+  return html`<div class=${`screen room-screen rs${coop ? '' : ' rs--solo'}${room.variant === 'deepecho' ? ' rs--deepecho' : ''}`} data-season=${seasonOf(roomVersion(room))} style=${`${room.variant === 'deepecho' ? '' : `--d-color:${room.modeId ? info.color : DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}; `}--n:${facts.seats.length}`}>
     <div class="rs__bg" aria-hidden="true"></div>
     <header class="topbar rs-top">
       <div class="topbar__left rs-top__left">
@@ -1342,7 +1492,7 @@ export function RoomScreen() {
         <${PluginTag} room=${room} myId=${me.playerId} />
       </div>
       <div class="rs-top__right">
-        <${LoadoutButton} from="room" size="md" class="hub-plate hub-plate--loadout rs-loadout room-loadout" label=${t('干员调配')} />
+        <${LoadoutButton} from="room" size="md" class="hub-plate hub-plate--loadout rs-loadout room-loadout" label=${officialProto ? t('物资调配处') : t('干员调配')} />
         ${coop ? html`<div class="rs-key">
           <span class="rs-key__k">${echoRoom ? t('深潜密钥') : t('同盟密钥')}</span>
           <b class="rs-key__code num selectable" aria-label=${echoRoom ? t('深潜密钥 {code}', { code: room.code }) : t('同盟密钥 {code}', { code: room.code })}>${room.code}</b>
@@ -1399,15 +1549,16 @@ export function RoomScreen() {
         <p class="rs-hint">${coop ? html`<span class="rs-ready num" title=${t('已就绪')}>${facts.humans.map((s) => html`<${Icon} key=${s.playerId} name="user" class=${facts.isReady(s) ? 'is-on' : ''} />`)}<b>${facts.readyHumans}</b>/${facts.humans.length}</span>` : null}<span class="room-bar__status">${statusLine}</span></p>
         <div class="rs-pill">
             <button type="button" class=${`rs-pill__diff${facts.isHost ? '' : ' is-ro'}`} disabled=${facts.isHost && !!busy}
-              onClick=${echoRoom ? (facts.isHost ? () => setOpts(true) : () => {}) : openProto}
-              title=${echoRoom ? t('深渊回响难度（DE-1 / DE-2 / DE-3）：在深潜设置里更改') : (facts.isHost ? t('更改模拟难度') : t('由创建者选择'))}><${DifficultyIcon} difficulty=${room.difficulty} />${room.modeId ? info.name : DIFFICULTY_NAMES[room.difficulty] ? t(DIFFICULTY_NAMES[room.difficulty]) : ''}<span class="num rs-pill__code">${echoCode}</span></button>
+            style=${`--d-color:${DIFFICULTY_COLORS[room.difficulty] || 'var(--amber)'}`}
+              onClick=${facts.isHost ? (echoRoom ? openEchoDiff : openProto) : () => {}}
+              title=${facts.isHost ? (echoRoom ? t('更改深潜难度') : t('更改模拟难度')) : t('由创建者选择')}><${DifficultyIcon} difficulty=${room.difficulty} />${room.modeId ? info.name : DIFFICULTY_NAMES[room.difficulty] ? t(DIFFICULTY_NAMES[room.difficulty]) : ''}<span class="num rs-pill__code">${echoCode}</span></button>
           ${versionCtl ? html`<${Tooltip} text=${versionCtl.why} class="rs-pill__version"><button type="button" class=${`rs-pill__ver${versionCtl.editable ? '' : ' is-ro'}`} data-testid="room-version"
             disabled=${versionCtl.disabled} onClick=${versionCtl.onOpen} aria-label=${t('游戏版本：{name}', { name: versionLabel(curVersion) })}><${Icon} name="book" /><span class="rs-pill__vername">${versionLabel(curVersion)}</span></button><//>` : null}
           ${aiLast || soloOpt ? html`<button type="button" class=${`rs-pill__gear${opts ? ' is-on' : ''}`} onClick=${() => setOpts((v) => !v)} title=${aiLast ? (echoRoom ? t('深潜设置') : t('同盟设置')) : t('模拟设置')} aria-label=${aiLast ? (echoRoom ? t('深潜设置') : t('同盟设置')) : t('模拟设置')}
             aria-expanded=${opts ? 'true' : 'false'}><${GearGlyph} /></button>` : null}
           ${opts && (aiLast || soloOpt) ? html`<${RoomOptions} takeoverOption=${aiTakeoverOption(room, me.playerId)} onAiTakeover=${setAiTakeover} option=${aiLast} soloOption=${soloOpt} room=${room} isHost=${facts.isHost} busy=${busy} onAiLast=${setAiLast}
-            onSoloUnlimited=${setSoloUnlimited} onExperimental=${setExperimental} onDifficulty=${openProto} onSetDifficulty=${setDifficulty} onClose=${() => setOpts(false)} version=${versionCtl}
-              listed=${room.listed === true} onToggleListed=${setListed} />` : null}
+            onSoloUnlimited=${setSoloUnlimited} onExperimental=${setExperimental} onDifficulty=${openProto} onSetDifficulty=${setDifficulty} onEchoDifficulty=${openEchoDiff} onClose=${() => setOpts(false)} version=${versionCtl}
+              listed=${room.listed === true} onToggleListed=${setListed} cheat=${room.experimental?.cheatConsole === true} />` : null}
         </div>
       </div>
       <div class="room-bar__right rs-foot__right">
@@ -1431,10 +1582,52 @@ export function RoomScreen() {
     ${protoOpen ? facts.isHost
       ? html`<${ProtocolSelect} roomMode=${room.mode} difficulty=${ladder ? room.difficulty : protoPick || room.difficulty} onDifficulty=${setProtoPick} onClose=${closeProto}
           onCreate=${confirmDifficulty} busy=${busy === 'diff' ? 'create' : null} online=${online} action=${t('确认')} hint=${protoHint} difficulties=${protoDifficulties}
-          ladder=${ladder} modeId=${ladder ? protoPick || room.modeId : null} onMode=${setProtoPick} season=${seasonOf(roomVersion(room))} />`
+          ladder=${ladder} modeId=${ladder ? protoPick || room.modeId : null} onMode=${setProtoPick} season=${seasonOf(roomVersion(room))} official=${officialProto} />`
       : html`<${ProtocolSelect} roomMode=${room.mode} difficulty=${room.difficulty} onDifficulty=${() => {}} onClose=${closeProto}
-          online=${online} readOnly=${true} difficulties=${protoDifficulties} ladder=${ladder} modeId=${room.modeId || null} season=${seasonOf(roomVersion(room))} />` : null}
-    ${versionOpen && versionCtl ? html`<${VersionPicker} mode="room" versions=${versions || [{ id: curVersion, roomModes: [room.mode] }]} current=${curVersion}
+          online=${online} readOnly=${true} difficulties=${protoDifficulties} ladder=${ladder} modeId=${room.modeId || null} season=${seasonOf(roomVersion(room))} official=${officialProto} />` : null}
+    ${/* ★ 2026-11-21：深潜难度选择（整屏，和同盟模拟的 ProtocolSelect 同一套骨架，内容用深潜难度卡） */ null}
+    ${echoDiffOpen ? html`<${Modal} open=${true} onClose=${() => setEchoDiffOpen(false)} class="proto proto--match" veilClass="proto-veil">
+      <div class="proto__body" data-mode="deepecho" data-fit="full"
+        data-difficulty=${echoDiffPick || room.difficulty}
+        data-season=${seasonOf(roomVersion(room))}
+        style="--d-color:#b79cff">
+        <div class="proto__bg" aria-hidden="true"></div>
+        <${ProtoFit} />
+        <header class="proto-top">
+          <${BackPlate} onClick=${() => setEchoDiffOpen(false)} class="proto__back" />
+          <div class="proto-title">
+            <h2 class="modal__title">${t('深渊回响')}</h2>
+            <span class="proto-title__mode"><${Icon} name="book" />${t('深渊回响')}<i>DEEP ECHO</i></span>
+          </div>
+        </header>
+        <div class="proto-body">
+          <section class="proto-stage">
+            <div key=${echoDiffPick || room.difficulty} class="proto__pic">
+              <${ProtocolArt} difficulty=${echoDiffPick || room.difficulty} season=${seasonOf(roomVersion(room))} />
+            </div>
+            <div class="proto-brief">
+              <b class="proto-brief__name">DE-${DEEP_ECHO_DIFFICULTIES.indexOf(echoDiffPick || room.difficulty) + 1} · ${t(DIFFICULTY_NAMES[echoDiffPick || room.difficulty] || (echoDiffPick || room.difficulty))}</b>
+              <p>${t('选好难度后确认，房间里的所有人都会看到新的深潜难度。')}</p>
+            </div>
+          </section>
+          <section class="proto-side">
+            <div class="proto-list" role="group" aria-label=${t('深潜难度')}>
+              ${DEEP_ECHO_DIFFICULTIES.map((d, i) => html`<${EchoDifficultyCard} key=${d} difficulty=${d} index=${i}
+                selected=${(echoDiffPick || room.difficulty) === d} onSelect=${setEchoDiffPick} />`)}
+            </div>
+            <div class="proto-foot">
+              <p class="proto-hint">${t('确认后，其他人需要重新准备。')}</p>
+              <button type="button" class="proto-start" disabled=${!echoDiffPick || echoDiffPick === room.difficulty || !!busy}
+                onClick=${async () => { if (await setDifficulty(echoDiffPick)) setEchoDiffOpen(false); }}>
+                <span class="proto-start__label">${t('确认')}</span>
+                <span class="proto-start__deco" aria-hidden="true"></span>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+    <//>` : null}
+    ${versionOpen && versionCtl ? html`<${VersionPicker} mode="room" versions=${(echoRoom ? (versions || []).filter((v) => ECHO_VERSIONS.includes(v.id)) : versions) || [{ id: curVersion, roomModes: [room.mode] }]} current=${curVersion}
       serverDefault=${serverDefault} roomMode=${room.mode} editable=${versionEditable && !versionWhy} busy=${busy === 'version'}
       note=${versionEditable ? versionWhy || (facts.humans.length > 1 ? t('其他博士同意后才会切换；切换后需要重新准备。') : null) : t('由创建者发起')}
       onPick=${proposeVersion} onClose=${() => setVersionOpen(false)} />` : null}

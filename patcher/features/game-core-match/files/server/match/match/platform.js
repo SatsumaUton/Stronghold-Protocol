@@ -211,6 +211,8 @@ export class MatchPlatform {
       if (this.clientCombat) this._authorityLost(ps, 'disconnect');
       // a rehearsal this host was running falls back to the server (DESIGN §14; a no-op without tasks)
       this._rehearsalHostChanged();
+      // 速查订阅不跨连接存活（重连后由 g.peek 重新打开）
+      this._peekForget(playerId);
       // 投票移出：掉线的投票人会被剔除并重算（目标掉线不算，它本来就不在投票人里）
       try { this._kickVoteMemberGone?.(playerId); } catch { /* ignore */ }
       this.markPublic();
@@ -406,12 +408,16 @@ export class MatchPlatform {
       try { this._pauseMemberGone?.(); } catch { /* ignore */ }
       // 投票移出：这个座位走了，针对它的投票结束（proposer 退出同理）
       try { this._kickVoteMemberGone?.(playerId); } catch { /* ignore */ }
+      // 「放弃深潜」的全员投票：走的人不再占票，剩下的人全同意就立刻结算
+      // （维护者 2026-12-01：有人中途退出后，剩下的人点完放弃却干等到超时，什么提示都没有）
+      try { this._echoGiveUpMemberGone?.(playerId); } catch { /* ignore */ }
       this.cancelSetupVote();
       // A seat that is gone for good takes its reroll cooldown with it (it cannot ask again in this match anyway).
       this._rerollStartAt.delete(playerId);
       ps.connected = false;
       ps.autoplay = false;
       this.watchers.delete(playerId);
+      this._peekForget(playerId);
       if (this.ended) return;
       // 投票暂停中：上面 `_pauseMemberGone` 已经在「全员走光」时收尾；还有人留在浮层上就别偷偷恢复
       if (!this.echoPaused) this._resume();

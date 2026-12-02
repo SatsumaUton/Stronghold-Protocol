@@ -136,7 +136,7 @@ export class PlayerViews {
       bandId: this.bandId,
       ...(this.command ? { command: commandView(this), commandDraft: commandDraftView(this) } : {}),
       ready: this.ready,
-      canReady: this.alive && this.tempEmpty && !this.personalChoice && !this.commandDrafts.length && this.m.phase === PHASE.PREP,
+      canReady: this.alive && !this.tempBlocksReady && !this.personalChoice && !this.commandDrafts.length && this.m.phase === PHASE.PREP,
       afkWarn: this.afkWarned(),
       // 「盟约投影」每人各自选（维护者 2026-11-07）：自己已经选过哪一项（候选索引；= 候选数表示放弃）
       projectionPick: (() => {
@@ -159,6 +159,12 @@ export class PlayerViews {
         refreshPrice: free ? 0 : Math.max(0, Math.round(this.gd.refreshPrice * this._refreshPriceMul())),
         freeRefreshes: this.shop.freeRefreshes,
         frozen: this.shop.frozen,
+        // 上游 0.4.1：画布商店按 refreshSeq 播放整行刷新动画；特殊刷新（佩佩升级/助力排队）
+        // 用 specialRefresh / specialRefreshArmed 表示「本行是特殊状态」「还有充能未用」。
+        refreshSeq: Number(this.shop.refreshSeq) || 0,
+        specialRefresh: !!this.shop.specialRefresh,
+        specialRefreshArmed: (Number(this.shop.specialRefreshCharges) || 0) > 0
+          || (Array.isArray(this.shop.bondRefresh) && this.shop.bondRefresh.length > 0),
         // Empty slots carry no kind. The server knows whether each slot belongs to the operator
         // or equipment column, so the shop can keep an unopened equipment slot on its own side.
         layout: { ...(this.shop.layout || this.gd.shopSlots(this.shop.level)) },
@@ -171,12 +177,16 @@ export class PlayerViews {
       temp: (this.equipHand ? this.temp.slice(0, this.gd.tempSize) : this.temp).map((p) => (p ? this.pieceView(p) : null)),
       ...(this.equipHand ? { stashCount: this.tempPieces().length } : {}),
       board,
+      // 「同盟盟约速查」浮窗（PR #922 批注）：自己的场上干员，供该浮窗使用。刻意按观众裁剪——m.public 是一条面向
+      // 所有座位与观战席的广播，放 boardOps 会绕过 g.watch。队友的干员通过屏上的侦察 / 战场视图，或通过 peek
+      // （g.peek / m.peek）到达客户端。
+      boardOps: typeof this.m._boardOps === 'function' ? this.m._boardOps(this) : [],
       // The stage's 外勤医疗 reserve medic is present during prep, but is not a draggable board piece.
       prepMapChars: this.m.prepMapChars(this),
       deployCap: this.deployCap,
       deployCount: this.deployCount,
       // + the mode-off bonds it has members of (`off: true`, the strip's grey 本局禁用 discs — bondsMeta.offBondCounts)
-      bonds: bondList(this.gd, this.bondsView(), { full: true, off: offBondCounts(this.gd, this), effectOverrides: commandBondOverrides(this) }),
+      bonds: bondList(this.gd, this.bondsView(), { full: true, tempLayers: this.tempLayers, off: offBondCounts(this.gd, this), effectOverrides: commandBondOverrides(this) }),
       effects: this.effectsView(),
       nextEnemies: this.m.nextEnemiesFor(this),
       // DESIGN §16: the effective operator loadout ({ [baseChessId]: { skill, module } }; chess not listed use defaults)

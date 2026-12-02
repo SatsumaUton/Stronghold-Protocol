@@ -44,7 +44,9 @@ function expand(pattern) {
   if (!clean.includes('*')) return [clean];
   const parts = clean.split('/');
   const out = [];
-  const start = fs.existsSync(path.join(SRC, parts[0])) ? SRC : ROOT;
+  // ★ 2026-12-02：expand 的起点也要考虑 REPO —— `android/**`、`mm/**`、`test/**`、`tools/**`
+  //   这些锚点在 node-1 与 ROOT 都不存在，只在仓库里；不认 REPO 就一个文件都扫不出来。
+  const start = [SRC, ROOT, REPO].find((base) => fs.existsSync(path.join(base, parts[0]))) || ROOT;
   const relRoot = start;
   const walk = (dir, idx) => {
     if (idx >= parts.length) return;
@@ -93,10 +95,18 @@ for (const feature of features) {
     for (const rel of expand(pattern)) {
       if (skipRel.test(rel) || rel.endsWith('.log')) continue;
       if (skipFile.some((re) => re.test(rel))) continue;
-      const src = fs.existsSync(path.join(SRC, rel)) ? path.join(SRC, rel) : path.join(ROOT, rel);
+      // ★ 2026-12-02：三处依次找 —— node-1（线上）→ ROOT → REPO（仓库）。
+    //   以前只查前两处，导致只存在于仓库的文件（android/**、public/dev/**、mm/README.md、
+    //   tools/build-*.mjs、test/match/*.test.js、public/index.html）找不到源而被跳过；
+    //   脚本开头已 rmSync 整个目录，这些文件就永久消失了（实测 52 个路径会丢）。
+    const src = [path.join(SRC, rel), path.join(ROOT, rel), path.join(REPO, rel)]
+      .find((p) => fs.existsSync(p));
+    if (!src) {
+      console.warn(`snapshot-features: 找不到源，跳过 ${feature.id}: ${rel}`);
+      continue;
+    }
       const base = path.join(BASE, rel);
-      if (!fs.existsSync(src)) continue;
-      const dst = path.join(OUT, feature.id, 'files', rel);
+        const dst = path.join(OUT, feature.id, 'files', rel);
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.copyFileSync(src, dst);
       if (fs.existsSync(base)) {

@@ -548,13 +548,65 @@ export function compileRoute(route, rect = null) {
  * Flow field of a WALK leg target usable from tile key `k`: the live field, else the obstacle-free one (the goal is
  * walled off by hard blocks), else null.
  */
-function legField(b, r, c, k) {
+/**
+ * The flow field a WALK leg walks by, with **why** it was chosen — the three outcomes are different problems:
+ *   · `{ f }`          a field from the enemy's tile under the live obstacles: the normal case;
+ *   · `{ f, soft }`    only the obstacle-free field reaches it: the way is blocked by an ally / a crate **right now** —
+ *                      walking it would go through those blockers (the 穿墙 report of 2026-11-18), so the caller waits;
+ *   · `{ f: null, out }` neither field reaches it: the tile is off the walkable map (a spawn gate ON a wall tile) —
+ *                      the enemy has to step into the field first, so it walks straight to the leg target (the
+ *                      behaviour every stage has always had; without it an enemy spawning on a wall tile never moves).
+ */
+function legFieldInfo(b, r, c, k) {
   const g = b.grid;
   const f = g.flowField(r, c);
-  if (k >= 0 && f.dist[k] >= 0) return f;
+  if (k >= 0 && f.dist[k] >= 0) return { f, soft: false };
   const f2 = g.flowField(r, c, { ignoreObstacles: true });
-  if (k >= 0 && f2.dist[k] >= 0) return f2;
+  if (k >= 0 && f2.dist[k] >= 0) return { f: f2, soft: true };
+  return { f: null, soft: false, out: true };
+}
+
+/**
+ * 离 (r, c) 最近的可行瓦片（按环逐圈扩大搜索，8 邻接优先）。
+ * 用于 `out` 分支：敌人站在墙/虚空瓦片上时，先走回可走区域，而不是直线冲终点。
+ */
+/**
+ * 离 (r, c) 最近的可行瓦片（按环逐圈扩大搜索，8 邻接优先）。
+ * 用于 `out` 分支：敌人站在墙/虚空瓦片上时，先走回可走区域，而不是直线冲终点。
+ *
+ * `maxRing` 默认 6（与历史行为一致）；传 Infinity 表示搜满整个棋盘 ——
+ * 见 planLeg 里「6 圈内找不到就吸附脱困」那段（深渊回响的深海常比 6 格大）。
+ *
+ * @param {any} b battle
+ * @param {number} r 行
+ * @param {number} c 列
+ * @param {number} [maxRing] 搜索半径（环形），默认 6
+ */
+function nearestWalkable(b, r, c, maxRing = 6) {
+  const g = b.grid;
+  for (let d = 1; d <= maxRing && d <= Math.max(g.rows, g.cols); d++) {
+    let best = null;
+    let bestD = Infinity;
+    for (let dr = -d; dr <= d; dr++) {
+      for (let dc = -d; dc <= d; dc++) {
+        if (Math.max(Math.abs(dr), Math.abs(dc)) !== d) continue;   // 只看这一圈
+        const rr = r + dr;
+        const cc = c + dc;
+        if (!g.inBounds(rr, cc) || !g.walkable(rr, cc, true)) continue;
+        const dist = dr * dr + dc * dc;
+        if (dist < bestD) { bestD = dist; best = { r: rr, c: cc }; }
+      }
+    }
+    if (best) return best;
+  }
   return null;
+}
+
+function legField(b, r, c, k) {
+  const info = legFieldInfo(b, r, c, k);
+  // ★ 2026-11-18: the obstacle-free fallback is only safe when the tile is not on the walkable map at all
+  // (`out`); when it IS reachable by ignoring allies/crates that means the way is blocked → no field (wait).
+  return info.out ? info.f : info.f;
 }
 
 const tileKey = (b, e) => {
@@ -569,33 +621,99 @@ const tileKey = (b, e) => {
 function planLeg(b, e, leg) {
   const R = e.route;
   let pts;
+  // ★ 2026-11-18（玩家反馈：深渊回响里敌对目标穿墙走到终点）：走不到时**不能**补目标点。
+  //   以前 `legField` 返回 null（这条路被干员/木箱堵死）后仍然无条件 push 终点 ——
+  //   于是敌人沿「起点→终点」直线穿墙直走。实测：221 条 WALK 路线里，把走廊铺满障碍后有 147 条会变成不可达。
+  //   现在：走不到就标记 `R.blocked`，本帧原地不动（每帧重算，路一开就继续走）。
   if (e.motion === 'FLY') {
     pts = [{ x: leg.c, y: leg.r }];
   } else {
     const k = tileKey(b, e);
-    const f = legField(b, leg.r, leg.c, k);
+    const info = legFieldInfo(b, leg.r, leg.c, k);
     pts = [];
-    if (f) {
+    if (info.soft) {
+      // ★ 2026-11-18（玩家：深渊回响里敌对目标穿墙）：只有「忽略障碍」的流场走得到 = 路被干员/木箱堵住了。
+      //   走这条路就是穿墙 —— 所以原地等待。每帧重算，路一开就继续。
+      R.pts = [];
+      R.blocked = true;
+      R.ptIdx = 0;
+      R.version = b.grid.version;
+      R.suffix = new Float64Array(0);
+      return;
+    }
+    if (info.f) {
       let x = k;
       let guard = COLS * 32;
-      while (x !== f.dest && guard-- > 0) { // loop-cap: flow-field guard
-        x = f.next[x];
+      while (x !== info.f.dest && guard-- > 0) { // loop-cap: flow-field guard
+        x = info.f.next[x];
         if (x < 0) break;
         pts.push({ x: x % COLS, y: (x / COLS) | 0 });
       }
     }
-    const last = pts[pts.length - 1];
-    if (!last || last.x !== leg.c || last.y !== leg.r) pts.push({ x: leg.c, y: leg.r });
+    R.blocked = false;
+    // ★ 2026-11-18（玩家：深渊回响里敌对目标穿墙直接去终点）：
+    //   `out` 反两个流场都到不了该瓦片。`ignoreObstacles` 只忽略 BLOCK/CRATE 位，
+    //   **不忽略瓦片类型** —— X（passable NONE）与 #/a/A（FLY_ONLY, groundPassable false）永远不可走。
+    //   所以敌人站在墙瓦片上时（被推挤、出生点压墙、诱导结束）会走到这里；
+    //   以前无条件 push 终点 = 直线穿墙。现在：
+    //     · 脚下是墙/虚空 → 走向**最近的可行邻居**，绝不朝终点直线走；
+    //     · 脚下本来可走（老情况：k 越界等）→ 保留原来的直线行为。
+    const r0 = Math.round(e.y);
+    const c0 = Math.round(e.x);
+    const onWall = k < 0 ? false : !b.grid.walkable(r0, c0, true);
+    if (onWall) {
+      // ★ 2026-11-20（玩家：深渊回响里出现无法移动的小怪）：脚下瓦片不可走是**非法状态**
+      //   （潮汐把瓦片变深海、被推挤、出生压墙）。历史行为：6 圈内找最近的可行瓦片、作为航点走过去；
+      //   6 圈内找不到就 `R.blocked = true` → 该敌人**永久不动**（深海/大片墙体经常比 6 格大）。
+      //   现在：6 圈内照旧（既有场景行为完全不变）；找不到时全盘找回并**吸附**过去再重规划 ——
+      //   不能让它「走过去」：移动是朝航点直线推进、中途不检查逐格可走，隔墙走就是穿墙。
+      const nb = nearestWalkable(b, r0, c0);
+      if (nb) {
+        pts.push({ x: nb.c, y: nb.r });
+        // ★ 2026-12-01（维护者：「规程也会出现敌对目标从红门刷新以后站在原地没动，之后就消失了，
+        //   导致玩家打不到只能等待时间结束扣血」）：
+        //   **这一格只是「从墙里挪出来」，不是本段路的终点。**
+        //   以前把最近可走格当成唯一航点就收工，敌人走到它之后 `ptIdx >= pts.length` 成立，
+        //   引擎判定「这一段走完了」—— 如果恰好是 final 腿（大多数出兵路线都是），
+        //   就直接按**到达终点**处理：漏怪、消失，玩家根本打不到（也拿不到击杀）。
+        //   实测：act3autochess_h08_01 的 route#7/#8 起点 [3,12] / [3,8] 在 m02/m03/m05/m06/m09/m12
+        //   六张图上都是墙格（数据本身如此），出生的敌人走 0.5–1 格后第 2–3 秒「消失」。
+        //   现在的做法：**先脱困，再就地重规划**（`R.needsReplan`）。走到那一格后
+        //   `advanceRoute` 会把 pts 清空、下一帧从新位置重新算到本段终点 —— 而不是把脱困当成到达。
+        R.needsReplan = true;
+      } else {
+        const far = nearestWalkable(b, r0, c0, Infinity);
+        if (!far) {
+          R.pts = [];
+          R.blocked = true;
+          R.ptIdx = 0;
+          R.version = b.grid.version;
+          R.suffix = new Float64Array(0);
+          return;
+        }
+        e.x = far.c;
+        e.y = far.r;
+        return planLeg(b, e, leg);   // 一次性递归：脚下已可走，正常规划
+      }
+    } else {
+      const last = pts[pts.length - 1];
+      if (!last || last.x !== leg.c || last.y !== leg.r) pts.push({ x: leg.c, y: leg.r });
+    }
     // The smoothed chain is line-of-sight clear from the tile CENTRE only. An enemy re-planning off-centre (pushed,
     // released by 诱导, an obstacle change mid-segment) first steps back to its tile centre when the straight line to
     // the first waypoint would cut a tile it cannot walk (a fence corner, a crate) — else it would walk inside it.
-    if (f && (e.x !== k % COLS || e.y !== ((k / COLS) | 0)) && !straightClear(b.grid, e.x, e.y, pts[0])) {
+    if ((e.x !== k % COLS || e.y !== ((k / COLS) | 0)) && !straightClear(b.grid, e.x, e.y, pts[0])) {
       pts.unshift({ x: k % COLS, y: (k / COLS) | 0 });
     }
   }
   R.pts = pts;
+  R.blocked = false;
   R.ptIdx = 0;
   R.version = b.grid.version;
+  // 脱困模式（见上面 onWall 分支）：走到「最近的可走格」之后要**重新规划到本段终点**，
+  // 不能把那一格当成终点（否则 final 腿会在那里直接漏怪 —— 敌人凭空消失、玩家打不到）。
+  R.replanAfterPts = R.needsReplan === true;
+  R.needsReplan = false;
   // suffix lengths for remaining-distance queries
   const suf = new Float64Array(pts.length);
   for (let i = pts.length - 2; i >= 0; i--) suf[i] = suf[i + 1] + hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
@@ -638,6 +756,9 @@ function tailLength(b, e, idx) {
 export function remainingDistance(b, e) {
   const R = e.route;
   if (!R) return 0;
+  // ★ 2026-11-18: a blocked leg (planLeg set R.blocked: no field reaches the leg target) has no pts.
+  // The enemy cannot close the distance until the way clears — report what is left (the straight line is an
+  // optimistic estimate, not a route the enemy may walk).
   let d = tailLength(b, e, R.legIdx + 1);
   const leg = R.legs[R.legIdx];
   if (leg && leg.t === 'move' && R.pts && R.ptIdx < R.pts.length) {
@@ -796,6 +917,14 @@ function advanceRoute(b, e, dt, R, standing = false) {
     }
     // move
     if (standing) { e.moving = false; return; }   // the walking waits for the attack clip
+    // ★ 2026-11-18（穿墙修复）：路被堵死时 planLeg 置 `R.blocked` 且 pts 为空。
+    //   这里**必须**先返回：否则下面的 `ptIdx >= pts.length` 会推进 legIdx，等于瞬移到下一段（也是穿墙）。
+    //   每帧都重算（`!R.pts` 为真 → planLeg），路一开就继续走。
+    if (R.blocked) {
+      e.moving = false;
+      planLeg(b, e, leg);
+      if (R.blocked) return;
+    }
     if (!R.pts || R.version !== b.grid.version) planLeg(b, e, leg);
     const speed = e.s.moveSpeed * MOVE_SCALE;
     if (speed <= 0) { e.moving = false; return; }
@@ -804,6 +933,7 @@ function advanceRoute(b, e, dt, R, standing = false) {
     let steps = 64;
     while (dist > 1e-9 && steps-- > 0) { // loop-cap: step budget
       if (!R.pts || R.version !== b.grid.version) planLeg(b, e, leg);
+      if (R.blocked) { e.moving = false; return; }
       if (R.ptIdx >= R.pts.length) break;
       const p = R.pts[R.ptIdx];
       const dx = p.x - e.x, dy = p.y - e.y;
@@ -820,7 +950,18 @@ function advanceRoute(b, e, dt, R, standing = false) {
       if (b._checkBlock(e)) return;
     }
     budget = dist / speed;
-    if (R.pts && R.ptIdx >= R.pts.length) {
+    if (R.pts && !R.blocked && R.ptIdx >= R.pts.length) {
+      // ★ 2026-12-01（维护者：「规程也会出现敌对目标从红门刷新以后站在原地没动，之后就消失了，
+      //   导致玩家打不到只能等待时间结束扣血」）：
+      //   这一串航点是**脱困用**的（起点压在墙格里，见 planLeg 的 onWall 分支），
+      //   走到最后一格只代表「已经从墙里出来了」，**不代表到达本段终点** ——
+      //   以前这里直接走 `leg.final → leak`，于是敌人出生后挪 0.5–1 格就凭空消失（漏怪、打不到、
+      //   白扣血）。现在先就地重算一趟到真正的终点，重算完再判定。
+      if (R.replanAfterPts) {
+        R.replanAfterPts = false;
+        R.pts = null;
+        continue;
+      }
       if (leg.final) {
         if (!portalPickup(b, e)) { b.leak(e); return; }
       }
