@@ -1353,3 +1353,24 @@ button.diy-dc__box:disabled { opacity: .4; cursor: var(--sp-cursor-default, defa
   .lo--deck .lo__bg, .lo--deck .lo-top, .lo--deck .lo-top__center, .lo--deck .lo-top__right, .lo--deck .lo-note, .lo--deck .lo-tgroup,
   .lo--deck .lo-idx, .lo--deck .own, .lo--deck .diy { animation: none; }
 }
+
+/* ---- 自选编队：已选但本版数据里没有这张干员卡时，仍显示名字（维护者 2026-12-02）----
+   以前这种槽位整格退回空白「+」，玩家以为没选中（保存其实是成功的）。
+   .diy-ov__add 是 position: relative，名字绝对定位在格子底部，不改变原有布局。 */
+.diy-ov__pickname {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--ch) * .035);
+  padding: 0 calc(var(--ch) * .03);
+  font-size: calc(.11 * var(--t));
+  line-height: 1.15;
+  font-weight: 700;
+  text-align: center;
+  color: #f2c98a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}

@@ -141,6 +141,16 @@ function overviewLead(limits) {
  * @param {{ m: any, picks: Record<string, any>, legal: Record<string, any>, ops?: Record<string, any>,
  *   onOpen: (tier: number) => void, pluginControl?: any, rowsRef?: any, inert?: boolean }} props
  */
+
+/** 已选干员的名字：本版数据缺它的 unit 时，仍要让玩家看见自己选的是谁。 */
+function pickName(charId) {
+  const D = diyData();
+  return D?.backups?.diy?.operators?.[charId]?.name
+    || D?.chess?.[charId]?.name
+    || D?.backups?.units?.[charId]?.name
+    || charId;
+}
+
 export function DiyOverviewView({ m, picks, legal, ops = {}, onOpen, pluginControl = null, rowsRef = null, inert = false }) {
   const D = diyData();
   const backups = D.backups;
@@ -169,6 +179,7 @@ export function DiyOverviewView({ m, picks, legal, ops = {}, onOpen, pluginContr
                 <${Img} src=${localAsset('ui/outer', 'pop_diy_item_add')} class="diy-ov__addart" fallback=${html`<span class="diy-ov__addcss">
                   <span class="diy-dc__box"><i class="diy-dc__x"></i></span><span class="diy-ov__plus"><${Icon} name="plus" /></span></span>`} />
                 ${pick ? html`<span class="diy-dc__bad"><${Icon} name="warn" /></span>` : null}
+          ${pick ? html`<span class="diy-ov__pickname" title=${pick.charId}>${pickName(pick.charId)}</span>` : null}
               </button></div>`;
             }
             const opt = { charId: pick.charId, unit, bonds: backups?.diy?.operators?.[pick.charId]?.bonds ?? [], proto: !!backups?.diy?.prototypes?.[tier]?.includes(pick.charId), slotId: s.slotId };
