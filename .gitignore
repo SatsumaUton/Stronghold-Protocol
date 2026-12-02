@@ -159,3 +159,11 @@ tools/build-echo-stages.mjs
 # Chrome for Testing 安装包（tools/e2e 用；38 MB 二进制，绝不入库）
 chrome/
 .e2e-chrome/
+
+# 深潜独占文件也会被快照收进**别的 feature**（game-core-client-ui / game-core-match /
+# game-core-client-screens …）：它们的 files 模式覆盖了整个 server/ 与 public/js/。
+# 只排 patcher/features/deepecho/ 不够，会让 echo*.js 的副本进公开仓库（2026-12-02 实测 20 个）。
+patcher/features/**/echo*.js
+patcher/features/**/echo*.json
+patcher/features/**/diveBoard.cjs
+patcher/features/**/echo-resume.test.js
