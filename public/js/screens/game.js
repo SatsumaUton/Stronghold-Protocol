@@ -223,7 +223,15 @@ export function GameScreen() {
   // 深渊回响：抽到的图可能不在 data/stages.json 里（规程的 10 张在 data/echo-stages.json），
   // 只有深潜局订阅它；加载完组件重渲染一次，stage 才查得到记录（否则进对局是黑图）。
   // ★ 2026-11-17：以前只认 room.variant —— 断线续玩 / 观战时 room 可能还没到，pub.echo 才是权威。
-  const echoMatch = useStore((s) => !!(s.room && s.room.variant === 'deepecho') || !!s.match.public?.echo);
+  // ★ 2026-12-02（玩家：规程开局动画的底图没加载，只有蓝色条纹）：
+  //   规程（act3autochess@V3_1, family='regulation'）用它自己那 10 张图
+  //   （act3autochess_m01~06 / m09~12），它们只在 data/echo-stages.json 里，
+  //   data/stages.json（第二期下半那 13 张）查不到。这里以前只在深潜局加载这个文件，
+  //   于是规程局的 ui/regulationBoot.js 取 stage 必然 null → HoloMap 退化成 is-empty。
+  const echoMatch = useStore((s) => !!(s.room && s.room.variant === 'deepecho') || !!s.match.public?.echo
+    || (s.room?.version?.family === 'regulation')
+    || (s.match?.public?.version?.family === 'regulation')
+    || (s.room?.version?.id || '') === 'act3autochess@V3_1');
   useData(...(echoMatch ? [ECHO_STAGES_FILE] : []));
   // another official version: its checked data on the page first (see the header) — its own set, or the room's set with
   // gameplay plugins built on it (§37.210)

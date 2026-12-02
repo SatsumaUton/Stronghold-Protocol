@@ -330,6 +330,7 @@ export async function createFieldView(host, options = {}) {
             + '\nloadBoardPack(实时) = ' + String(globalThis.__sp3dLP)
             + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR))
             + '\nenable3d入口 = ' + String(JSON.stringify(globalThis.__sp3dEntry));
+            + '\n关卡到达 = ' + String(JSON.stringify(globalThis.__spStageDiag))
             + '\n层叠实测 = ' + (() => {
                 try {
                   const q = (el) => {
@@ -1013,7 +1014,15 @@ export async function createFieldView(host, options = {}) {
   // ---- stage ----------------------------------------------------------------------------------------------
 
   function setStage(st) {
-    if (!st || typeof st !== 'object' || !Array.isArray(st.rows)) return false;
+    // ★ 2026-12-02：记录关卡数据是否到达渲染层（3D 场景没地形时先查这里）。
+    globalThis.__spStageDiag = globalThis.__spStageDiag || { calls: 0, rejected: 0, ids: [] };
+    globalThis.__spStageDiag.calls += 1;
+    if (!st || typeof st !== 'object' || !Array.isArray(st.rows)) {
+      globalThis.__spStageDiag.rejected += 1;
+      globalThis.__spStageDiag.lastReject = st === null ? 'null' : typeof st;
+      return false;
+    }
+    if (typeof st.id === 'string') globalThis.__spStageDiag.ids.push(st.id);
     stageData = st;
     drawStage(arenaField(st, arenaViewFor(viewKind(camKind, camOpts))));
     return true;
@@ -1036,6 +1045,8 @@ export async function createFieldView(host, options = {}) {
     tiles.setStage(st);
     tiles.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null);
     if (board3d) { board3d.setStage(st); board3d.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null); useOfficialScene(st); }
+    globalThis.__spStageDiag.draws = (globalThis.__spStageDiag.draws || 0) + 1;
+    globalThis.__spStageDiag.hadBoard3d = !!board3d;
     tiles.project(cam, true);
     // a pen laid out before the stage arrived (setPrep / a scouting board first) used the default zones and the old
     // tile heights: lay it out again on this stage
