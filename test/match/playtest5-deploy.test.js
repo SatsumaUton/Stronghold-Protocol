@@ -239,8 +239,15 @@ describe('#7 audit: every stage × deploy field (server = official level data = 
         if (d === 'platform') return 'ranged';
         if (d === 'water') return 'melee';
         if (t.tileKey === 'tile_deepsea') return null;
-        if (t.heightType === 'LOWLAND' && (t.buildableType === 'ALL' || t.buildableType === 'MELEE')) return 'melee';
-        if (t.buildableType === 'RANGED' || (t.heightType === 'HIGHLAND' && t.buildableType === 'ALL')) return 'ranged';
+        // ★ 2026-12-02：官方关卡文件里 buildableType / heightType 是**数字枚举**（实测只有 0/1），
+        //   以前这里比 'ALL' / 'MELEE' / 'LOWLAND' 字符串，恒不成立 → official() 永远返回 null，
+        //   于是本服任何可部署格都被判「多出来的」—— 这条测试长期红是**测试的错**，不是数据错。
+        //   实测（level_act1autochess_m01.json）：buildableType 取值 0 / 3（0=不可建造，>0=可建造），
+  //   heightType: 0=LOWLAND 1=HIGHLAND。tile_road = {heightType:0, buildableType:3} → 地面可建造。
+        const buildable = Number(t.buildableType) > 0;
+        const lowland = Number(t.heightType) === 0;
+        if (buildable && lowland) return 'melee';
+        if (buildable) return 'ranged';
         return null;
       };
       for (const field of ['normal', 'bossL', 'bossR']) {
