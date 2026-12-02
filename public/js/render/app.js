@@ -315,6 +315,12 @@ export async function createFieldView(host, options = {}) {
   }
   // three.js (~2 MB) is fetched only when the local-art manifest lists the board atlas (in parallel with the art)
   const artListed = want3d ? boardArtListed(assets).catch(() => false) : Promise.resolve(false);
+  // ★ 2026-12-02（维护者：iPhone 上 want3d=true 却始终是 2D 棋盘）：
+  //   retryBoard() 只在 assets.onChange 与 visibilitychange 里被调用，
+  //   而页面一进来就是可见状态（visibilitychange 不触发）、清单若早已加载完
+  //   （onChange 也不触发）→ 3D 永远不启动，棋盘一直是 2D 金属风。
+  //   清单确认「有图集」之后，主动踢一次 3D。
+  artListed.then((ok) => { if (ok) retryBoard(); }).catch(() => {});
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
   // the manifest, and the optional local-art manifest in parallel: unit views pick an enemy's local-client model by it
