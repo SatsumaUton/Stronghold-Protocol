@@ -8090,6 +8090,8 @@ git stash pop                            # 确认无误后恢复
 | 某个素材请求走了 `assets.luobomiao.love` | 取值没过 `sameOriginAsset()` | §9.60 |
 | 3D 棋盘没有地图贴图 / 画出来不对 | 场景纹理被重压缩（只查了“文件在”没查内容） | §9.61 |
 | 换了素材但画面还是旧的 | `/assets/**` 1 天缓存，URL 没换 | §9.61 |
+| 盟约栏被 3D 贴图/主题装饰压住 | 层级链是 `.gm__field(0)` / `.gm__hud(3)` 两层容器，别给元素加 z-index | §9.62 |
+| 对局内某个组件位置和官方不同 | 多半是维护者要求的合法偏离（注释里有日期） | §9.62 |
 
 
 #### 附：`/healthz.build` 是**启动时**的快照，不是实时值（2026-12-02 实测）
@@ -8694,6 +8696,112 @@ for(const d of diff.slice(0,20)) console.log('  ', d[0], d[1], '→', d[2]);
 | **§9.61** | **内容**：文件必须与官方**逐字节一致**（或按官方规格重新提取），且换内容要换 URL |
 
 两条都要过：地址对了但内容是缩水的，照样画不出来。
+
+---
+
+#### 9.62 对局内组件层级的「合法偏离清单」与核查方法（2026-12-02）
+
+**一句话**：本服对局内有不少**维护者明确要求**的布局/层级偏离。查「和 0.4.1 不一样」
+时必须先比这张表，**表里的是有意为之，不要当 bug 还原**。
+
+---
+
+##### 盟约栏被 3D 贴图压住？—— 先看这条链，别急着加 z-index
+
+官方的层级是**两层容器**，不是给每个元素单独设 z-index：
+
+```html
+<div class="gm__field">   <!-- z-index: 0 —— 3D/Pixi 画布都在这里 -->
+<div class="gm__hud">     <!-- z-index: 3 —— 所有 HUD 元素在这里 -->
+  <div class="gm__bonds">…盟约栏…</div>   <!-- 自身无 z-index -->
+</div>
+```
+
+```css
+/* game.css —— 官方与本服逐字相同 */
+.gm__field { position: absolute; inset: 0; z-index: 0; overflow: hidden; }
+.gm__hud   { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.gm__bonds { position: absolute; left: 1.56rem; top: 1rem; right: 5.2rem; pointer-events: none; }
+```
+
+**所以盟约栏天然在 3D 画布之上**（hud 3 > field 0）。
+`game-reghud.css:425` 的 `.gtop--pf ~ .gm__bonds { z-index: 2 }` 只是**可露希尔主题**
+下再多抬一层（电视装饰悬在顶栏下方 ~0.65rem）。
+
+⚠ **不要给 `.gm__bonds` 加全局 z-index**：那会覆盖主题专用规则，可露希尔主题下
+装饰重新盖住盟约栏（2026-12-01 踩过，§9.59-3）。
+
+**如果确实看到「盟约栏被压住」**，正确排查顺序：
+
+```js
+// 1) 三层容器各自的 computed 值
+const q = (el) => { const cs = getComputedStyle(el); return `${el.className} z=${cs.zIndex} pos=${cs.position}`; };
+console.log(q(document.querySelector('.gm__field')), q(document.querySelector('.gm__hud')), q(document.querySelector('.gm__bonds')));
+// 2) 盟约栏中心点上，浏览器认为最上层是谁（最可靠）
+const r = document.querySelector('.gm__bonds').getBoundingClientRect();
+document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+// 3) 3D 画布是否真的挂在 .gm__field 里
+const cv3 = globalThis.__sp3dCv;
+document.querySelector('.gm__field').contains(cv3);
+```
+
+`?boarddiag=1` 的诊断卡已经把这三项打出来了（行名 `层叠实测`）。
+
+---
+
+##### 本服对局内组件的合法偏离（**不要还原**）
+
+| 元素 | 官方 | 本服 | 维护者要求 |
+|---|---|---|---|
+| `.gm__effects` | `position: absolute; right: .3rem; top: 2.4rem` | `align-self: flex-end; display: flex`（排进顶栏右列 `gtop__right`） | 2026-11-08「暂停游戏 / 2 倍速一加就被策略图标压住」 |
+| `.shopbar--reg .scard` | `width: 1.55rem; height: 1.87rem` | `max(1.55rem, 32px, calc(92px * var(--sp-ui,1)))` | 2026-11-20「手机横屏 rem≈36px 时文字小到 4px」 |
+| `.shopbar--reg .toolbtn kbd` | `display: none` | 右上角小角标（绝对定位，不参与板内排版） | 2026-11-15「新版本看不到快捷键提示」 |
+| `.conn-banner` | `bottom: .24rem` | 一律**顶部** | 2026-10-31「提示横幅要固定在同一个位置」 |
+| `.hub-side` | `z-index: 1` | `z-index: 2` | 2026-12-02「左栏排到网格底部压住更换主题的文字」 |
+| `.theme-entry` | 无 | `z-index: 6` | 同上，第二层保险 |
+| `.gtop` | 无 | `z-index: 6` | 本服动过顶栏层级 |
+| `.gm__corner` | 无 | `z-index: 8` | 本服动过角落按钮层级 |
+
+**判断规则**：本服这些改动**都在注释里写了日期 + 维护者原话**。
+看到可疑差异，先 `grep` 该规则附近的 `★ 20xx-xx-xx（维护者：…` —— 有注释的就是有意的。
+
+```bash
+git grep -n '★ 2026-1' -- public/css/screens/game.css | head
+```
+
+---
+
+##### 覆盖全 CSS 的核查工具
+
+```bash
+# ① 只查 z-index（三类：数值不同 / 只有本服 / 只有官方=危险）
+node tools/cmp-zindex.mjs
+
+# ② 查全部布局属性（position/display/left/top/width/height/transform/overflow…）
+#    这个脚本在 tmp/，需要时重建：它把每个 CSS 解析成 { 选择器: { 属性: 值 } }，
+#    只报「同选择器两边值不同」的规则，并打印前 3 条明细。
+```
+
+**2026-12-02 全量跑的结果**（可作为下次的基线）：
+
+```
+z-index：①数值不同 1 处（.hub-side，合法）
+        ②只有本服 20 处（echo-* / admintools / 大厅装饰，新增功能）
+        ③只有官方 0 处 ← 没有遗漏
+布局属性：4 个文件 13 处，全部是上表的合法偏离
+```
+
+**③ 类为 0** 才是健康状态；一旦出现③，说明合并时丢了官方的某条规则。
+
+---
+
+##### 与 §9.59 的关系
+
+| 节 | 范围 |
+|---|---|
+| §9.59-1/2 | **组件装饰**与**色值**的偏离 |
+| §9.59-3 | `z-index` 的「主题专用抬高」陷阱 |
+| **§9.62** | **对局内**组件的**合法偏离清单** + 盟约栏层级链 + 全量核查工具 |
 
 ---
 

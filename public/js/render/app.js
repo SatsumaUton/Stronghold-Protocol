@@ -330,6 +330,26 @@ export async function createFieldView(host, options = {}) {
             + '\nloadBoardPack(实时) = ' + String(globalThis.__sp3dLP)
             + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR))
             + '\nenable3d入口 = ' + String(JSON.stringify(globalThis.__sp3dEntry));
+            + '\n层叠实测 = ' + (() => {
+                try {
+                  const q = (el) => {
+                    if (!el) return 'null';
+                    const cs = getComputedStyle(el);
+                    const r = el.getBoundingClientRect();
+                    return `${el.className || el.tagName} z=${cs.zIndex} pos=${cs.position} op=${cs.opacity} ${Math.round(r.width)}x${Math.round(r.height)}`;
+                  };
+                  const field = document.querySelector('.gm__field');
+                  const hud = document.querySelector('.gm__hud');
+                  const bonds = document.querySelector('.gm__bonds');
+                  const cv3 = globalThis.__sp3dCv;
+                  const bondR = bonds ? bonds.getBoundingClientRect() : null;
+                  // 盟约栏中心点上，最上层是谁？
+                  const topAtBond = bondR ? document.elementFromPoint(Math.round(bondR.left + bondR.width / 2), Math.round(bondR.top + bondR.height / 2)) : null;
+                  return '\n  field=' + q(field) + '\n  hud=' + q(hud) + '\n  bonds=' + q(bonds) + '\n  3Dcanvas=' + q(cv3)
+                    + '\n  盟约栏中心最上层=' + (topAtBond ? (topAtBond.className || topAtBond.tagName) : 'null')
+                    + '\n  3D画布在field内=' + (cv3 && field ? String(field.contains(cv3)) : 'n/a');
+                } catch (e) { return 'err:' + String(e && e.message || e).slice(0, 60); }
+              })();
           const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
           await navigator.clipboard.writeText(text + live + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
