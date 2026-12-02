@@ -176,7 +176,7 @@ import { pieceDirOf, pickUnitOf } from './app/pick.js';
 // 「隐藏核心准备阶段看不到 BOSS 模型」的现场诊断（维护者 2026-11-30）：只记不改。
 import { installLeaderDiag, leaderTrace, leaderDiagClear, brief } from './app/leaderDiag.js';
 import { CAMERA_MS, BOARD3D_STABLE_MS, BOARD3D_RETRY_MS, PEN_CAMERA_MS, RANGE_GROUPS, LEADER_HIT_STYLE, DRAG_HOLD_TILES, CHAIN_KINDS, DROP_PENDING_MS, DEPLOY_REPLAY_MS } from './app/tune.js';
-import { boardPreference, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
+import { boardPreference, want3dFor, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
 import { renderInfo, FORCED_EXIT, showsDeathFx } from './app/info.js';
 import { resolveAssets, makeData, withTimeout, QUALITY_RES, BOARD_RES, releaseGl } from './app/host.js';
 import { t } from '../../../shared/i18n.js';
@@ -248,7 +248,7 @@ export async function createFieldView(host, options = {}) {
   const glStrict = webgl2Available(boardPref === '3d');
   const glLax = glStrict ? true : (boardPref === 'auto' ? webgl2Available(true) : false);
   const gl3d = glStrict || glLax;
-  const want3d = boardPref !== '2d' && !(lowPower && boardPref === 'auto') && gl3d;
+  const want3d = want3dFor(boardPref, lowPower, gl3d);
   // ★ 2026-12-02：贴图不加载时，这一行能直接说出是哪一个条件挡住的。
   //   boardPref = 设置里的「棋盘显示」；lowPower = 低功耗机型判定；
   //   glStrict / glLax = WebGL2 在「带 failIfMajorPerformanceCaveat」与「宽松」两种模式下能否拿到。
