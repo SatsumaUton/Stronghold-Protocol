@@ -8156,3 +8156,58 @@ test/match/playtest5-deploy.test.js
 5. 部署时注意 `data/` 是 junction，换数据要**全节点同时切**并备份。
 
 > ⚠ 不要用「客户端按 tiles 兜底补齐」的方式绕过：地形认错了，补出来的也是错的格子。
+
+#### 9.57 补充：地形偏差的**新证据**（2026-12-02 第二轮排查，仍未修）
+
+上一节记录了「地形与官方不一致」，这轮把偏差的**具体形态**查清了。
+
+**关键事实 1：官方 `mapData.map` 是数字索引，不是字符**
+
+```
+level_act1autochess_01.json
+  mapData.map   : 19 × 21，每格是一个**数字**（378, 379, 380 …）
+  mapData.tiles : 399 个条目（**每格一份独立配置**），键是那些数字
+  例：tiles['378'] = { tileKey: 'tile_forbidden', buildableType: 0, heightType: 1, … }
+```
+
+我们的 `data/stages.json` 把 399 格**压缩成 12 个字符**（`tileGlyph()`，见
+`tools/build-data.mjs:2322`）。压缩只保留 `tileKey` + `buildable` + `height`，
+**同 tileKey 但配置不同的格子会被合并**——这是信息丢失的源头。
+
+**关键事实 2：board r=9 整行官方是可部署的，我们只有中间几格**
+
+```
+官方 map[9]  : forbidden forbidden end road×6 start road×7 start forbidden forbidden
+                ↑ 第 3–17 列全是 road，buildableType = 1
+我们 rows[9] : ##Err###rrSrr###rrS##
+                ↑ 只有 3 个 r，其余是 #(forbidden) 和 E(end)
+```
+
+**关键事实 3：不是简单的行序翻转**
+
+按「board 行 → 官方哪一行最像」逐行比对：
+
+```
+board r=8  最像官方 map[0]  (15/21)
+board r=9  最像官方 map[6]  (12/21)
+board r=10 最像官方 map[7]  (11/21)
+board r=11 最像官方 map[7]  (11/21)
+board r=12 最像官方 map[6]  (15/21)
+```
+
+匹配度 11–15/21，**既不满足 `map[H-1-r]` 也不满足 `map[r]`** ——
+说明除了行序之外还有**列方向或图块拼接**的差异（官方战场是 3×3 图块拼的，
+`mapData` 里 `blockEdges` / `layerRects` 为 null，无法直接还原拼接方式）。
+
+**下一步必须做（不要凭猜）**：
+
+1. 读 `tools/build-data.mjs` 里 `tileAt`（第 2476 行）**之前**的 `map` / `W` / `H`
+   是怎么取的 —— 现在 `tileAt = (r,c) => tiles[map[H-1-r]?.[c]]`，
+   要确认 `map` 是不是**已被某种变换改写过**（比如图块拼接后的合成图）。
+2. 若 `map` 是原始 19×21，则 `H-1-r` 这个翻转对 board 9–12 只覆盖 `map[6..9]`；
+   而官方 board 9–12 应当对应 `map[6..9]` 还是别的行，需要拿**官方录屏或 PRTS 地图**对照确认。
+3. 找到正确的 (r,c) → (sr,sc) 映射后，改 `tileAt`，重新生成 `data/stages.json`。
+4. 验收：`node --test test/match/playtest5-deploy.test.js` 与 `test/match/board.test.js` 必须全绿。
+
+> ⚠ 这一轮**没有改任何数据或代码**（上下文耗尽）。`data/stages.json` 仍是旧内容，
+> 线上行为未变。查证脚本思路已写在上面的三条事实里。
