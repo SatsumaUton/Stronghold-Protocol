@@ -70,7 +70,10 @@ test('触屏 / 窄屏上按钮至少 40px、间距至少 6px', () => {
   const gear = /\.gm__gear \{[^}]*\}/.exec(block);
   assert.ok(gear, '该媒体查询里要放大 .gm__gear');
   // width: max(.56rem, 40px) —— 取 px 那一档作为下限
-  const w = /width:\s*max\([^,]+,\s*([\d.]+)px\)/.exec(gear[0]);
+  // ui-size.test.js 的可访问性约定：>32px 的尺寸地板写成
+  //   max(.56rem, 32px, calc(40px * var(--sp-ui, 1)))   —— 先取缩放那一档，再退回两参数的老写法
+  const w = /width:\s*max\([^,]+,\s*[\d.]+px,\s*calc\(([\d.]+)px \* var\(--sp-ui, 1\)\)\)/.exec(gear[0])
+    || /width:\s*max\([^,]+,\s*([\d.]+)px\)/.exec(gear[0]);
   assert.ok(w, `.gm__gear 的宽度应当是 max(rem, Npx) 形式：${gear[0]}`);
   assert.ok(Number(w[1]) >= 40, `触屏按钮至少 40px，实际 ${w[1]}px`);
   const corner = /\.gm__corner \{[^}]*\}/.exec(block);
