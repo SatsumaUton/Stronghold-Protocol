@@ -8080,6 +8080,12 @@ git stash pop                            # 确认无误后恢复
 | 本服功能消失（如深渊回响按钮） | 上游改版把入口挤掉了 | §9.55-5 |
 | 界面显示和官方不一样 | 组件还是旧版（如 SettingsModal 113 行 vs 205 行） | §9.56 |
 | 同一个账号能开两间房 | `create()` 没查已有房 | §9.56 |
+| 某个界面出现官方没有的方块/图标/括号装饰 | 本服给组件加了参数与 class | §9.59-1 |
+| 换主题后某个界面颜色全变（如开局动画变紫） | 官方写死的色值被换成了 `var(--mint-*)` | §9.59-2 |
+| 盟约栏被主题装饰盖住 / 加 z-index 反而更糟 | 官方只在可露希尔主题下抬层级 | §9.59-3 |
+| 开局动画的装饰元素在 DOM 里查不到 | `Art` 取不到 key → 输出隐藏 span；或查晚了 | §9.59-4 |
+| 打开某个开关完全没反应、也不报错 | 组件存在但没人 import（接线丢失） | §9.59-5 |
+| 「官方包里没有这个文件」 | 路径不同，功能在别的目录 | §9.59-6 |
 
 
 #### 附：`/healthz.build` 是**启动时**的快照，不是实时值（2026-12-02 实测）
@@ -8239,4 +8245,215 @@ board r=12 最像官方 map[6]  (15/21)
 **为什么没有做成闸门**：判据看似简单（模板里的 `/*` 必须紧跟 `${`），但
 「上一行以 `}` 结尾」这种情况既可能是语句位置（合法）也可能是模板里的兄弟节点（非法），
 正则分不清，做成测试必然误报。所以这条靠改注释时的手法 + 上线后核对。
+
+#### 9.59 更新 0.4.1 时最容易与原版不一致的几类地方（2026-12-02，已逐项核对）
+
+**一句话**：合并上游后，**界面看起来“和官方不一样”几乎总是下面几种形态之一**，
+每一条都比对过「官方完整包 / `upstream/master` / 本服」三方。排查时先按这张表对号，
+不要从“感觉不对”开始猜。
+
+---
+
+##### 1. 组件式的“装饰性小部件”被本服加过，上游没有
+
+**实例：设置界面的分区图标（本次已移除）**
+
+| | 0.4.1 原版 | 本服（改前） |
+|---|---|---|
+| `SetHead` 参数 | `{ id, title, micro, children }` | `{ id, title, micro, icon = null, children }` |
+| 容器类 | `set-keys__head` | `set-keys__head sw-sec__head` |
+| 标题 | `纯文本` | `<i>[</i> 标题 <i>]</i>` |
+| 图标 | 无 | `<span class="sw-sec__glyph"><Icon name=… /></span>` |
+
+**为什么显示成灰底破图方块**：`.sw-sec__glyph` 是 **sweep 扫荡页**的样式，
+用 `transform: translate(-50%, -62%)` 把元素顶到容器上方；借到设置界面后图标
+飘在分隔线上成了孤立方块，而 `Icon` 组件没有 `key/warn/image/copy` 这几个名字。
+
+**判据**：把一个 `<${X}>` 组件的参数列表和上游对一遍。多了参数、多了 class、
+多了子元素——那就是本服加的。**上游没有的视觉元素一律先当“本服加的”处理。**
+
+```bash
+git diff upstream/master -- public/js/ui/<组件>.js   # 参数签名变了没有
+```
+
+---
+
+##### 2. 硬编码色值被换成主题变量，于是“换主题时跟着变”
+
+**实例：开局动画 `protocol-boot.css`**
+
+| | 0.4.1 原版 | 本服（改前） |
+|---|---|---|
+| `--teal` | `#3fd6b4` | `var(--mint-c51)` |
+| `pboot::after` 光晕 | `rgba(150,255,225,.7), rgba(63,214,180,.45)` | `rgba(var(--mint-c52-rgb),.7), rgba(var(--mint-c51-rgb),.45)` |
+
+`--mint-c51` 在 `theme.css` 里是青绿 `rgb(63,214,180)`，**但 `html.sp-deepecho`
+（深渊回响）会把它覆盖成紫色 `rgb(155,101,230)`**。于是深潜里开局动画整体变紫。
+
+**要点**：官方某些界面**故意用固定色**（不跟主题走），因为它们表现的是
+“协议/官方系统”而不是玩家的界面主题。把这些改成变量，就会在切换主题时出现
+“这个界面颜色不对”。
+
+**排查手法**：搜 `var(--mint-c` 在 `public/css/screens/` 下的分布，和上游同一文件对比，
+凡是上游写死色值、本服写成变量的，都列出来逐个判断。
+
+```bash
+git diff upstream/master -- public/css/screens/protocol-boot.css | findstr /C:"mint-c"
+```
+
+---
+
+##### 3. `z-index` 的“图层归属”被改过，导致被主题装饰遮挡
+
+**实例：盟约栏 `.gm__bonds`**
+
+| 文件 | 规则 | 说明 |
+|---|---|---|
+| `game.css` | `.gm__bonds { position: absolute; left/top/right … }` | **官方也没有 z-index** |
+| `game-reghud.css:425` | `.gtop--pf ~ .gm__bonds { z-index: 2; }` | **只在可露希尔主题下生效** |
+
+官方的设计：**只有可露希尔主题**（顶栏类 `gtop--pf`）下，盟约栏被抬到电视装饰
+（`group_hud`，悬在顶栏下方 ~0.65rem）之上。**其他主题下官方没有任何保护。**
+
+⚠ 本服曾在 `game.css` 里给 `.gm__bonds` 加过 `z-index: 5`（理由是“压在 buff 栏上”），
+**那会覆盖掉上面那条主题专用规则**，导致可露希尔主题下装饰重新盖住盟约栏。
+2026-12-01 已撤掉，**不要再加**。
+
+**判断方法**：不要凭“谁在上面”的观感改 `z-index`，先跑：
+
+```bash
+node tools/cmp-zindex.mjs
+```
+
+它按「官方包 vs 本服」逐文件列出三类：①数值不同 ②只有本服有 ③只有官方有（**危险，必须补回**）。
+**本服新增功能（`echo-*`、`admintools`、大厅装饰）的 z-index 属于 ②，正常**；
+要盯的是 ③ 和 ①。
+
+**② 里已知且合法的偏离（不要当成 bug 去还原）**：
+
+| 选择器 | 值 | 原因 |
+|---|---|---|
+| `.hub-side` | `z-index: 2` | 维护者 2026-12-02：左栏在矮屏上排到网格底部，压住 `.theme-entry`（更换主题）的文字；留 `padding-bottom` 并抬层级（`lobby.css` §「左栏入口按钮与左下角更换主题不再重叠」） |
+| `.theme-entry` | `z-index: 6` | 同上，第二层保险 |
+| `.echo-*` / `.admintools*` | 各值 | 本服功能 |
+| `.gtop` / `.gm__corner` | `6` / `8` | 本服动过顶栏与角落按钮的层级 |
+
+**结论模板**：`.gm__bonds` 这类“官方在某些主题下单独抬高”的元素，加全局
+`z-index` 就是偏离上游。要改必须先确认维护者是否要这个行为。
+
+---
+
+##### 4. 资源清单里的地址写成了跨域外链，而官方是同源相对路径
+
+**实例：`data/assets.json` 的 `ui` 段**
+
+| | 0.4.1 官方包 | 本服 |
+|---|---|---|
+| `battleReady/bg_ring` | `/assets/ui/battleReady/bg_ring.png` | `https://assets.luobomiao.love/assets/~ccdef13c6492e5ab/ui/battleReady/bg_ring.png` |
+
+本服的策略是**“本站优先、资源站兜底”**，所以清单里存的是资源站地址 + 指纹前缀。
+`render/…` 里用 `uiUrl()` 取值后**直接当 `<i style="--src:url(...)">` 的 CSS mask 用**，
+跨域时 mask 受 CORS 约束（本服资源站目前返回 `Access-Control-Allow-Origin: *`，所以能过；
+**若资源站哪天去掉这个头，开局动画的 mask 元素会整体消失**）。
+
+**判据**：`Art` 组件在 `uiUrl()` 返回空时输出 `<span hidden data-art-empty>`，
+而不是 `<i class="…">`。所以**“某个装饰元素在 DOM 里查不到”** 有两种原因：
+① 该 key 取不到值；② 元素只在动画那 2–3 秒内存在，查晚了已经没了。
+
+**排查**：先确认 `assets.json` 的 `ui` 段有该 key（`http://127.0.0.1:<port>/data/assets.json`），
+再用定时器在动画期间抓，而不是动画结束后 `querySelector`。
+
+```js
+const t = setInterval(() => {
+  const p = document.querySelector('.pboot');
+  if (!p) return;
+  console.log('ring=', !!p.querySelector('.pboot__ring'), 'terrain=', !!p.querySelector('.pboot__terrain'));
+}, 100);
+```
+
+---
+
+##### 5. 组件“接线”在合并时丢失，功能静默失效
+
+**实例：骷髅手指光标**
+
+| | 0.4.1 原版 | 本服（改前） |
+|---|---|---|
+| `settings.js` | `import { applyCursor }` + 2 处调用 | **完全没有引用** |
+| `ui/cursor.js` | 被调用 | **死代码** |
+
+**形态**：`ui/<feature>.js` 文件存在、导出正常、有测试，但**没有任何地方 import 它**。
+打开开关什么都不会发生，也不报错。
+
+**判据（一条命令）**：
+
+```bash
+# 对每个导出的函数，查是否存在调用点
+git grep -n 'applyCursor' -- public/js
+git grep -ln 'from .*cursor.js' -- public/js   # 应为 settings.js
+```
+
+**顺带**：这个功能的**素材本身也是可选的本地提取组**（`ui/cursor` 不在
+`local-assets.json` 里，官方包也没带），所以即使接线补好，没有提取素材也看不到。
+`localAsset()` 找不到组时返回 `null`，`cursor.js` 静默 `return`。
+
+---
+
+##### 6. 官方包里“没有这个文件”，不等于“上游没有这个功能”
+
+**实例：`protocolBoot.js` 的路径**
+
+| | 路径 |
+|---|---|
+| 官方 0.4.1 包 | `public/js/ui/protocolBoot.js` |
+| 本服 | 同名文件在 `public/js/ui/protocolBoot.js` ✓ |
+
+但排查时我先查了 `public/js/screens/protocolBoot.js`（不存在于官方包），
+一度以为“官方没有这个组件”。**正确做法**：
+
+```bash
+# 先确认文件在包里的位置，再比内容
+Get-ChildItem '_pkg041/Stronghold-Protocol/public/js' -Recurse -Filter 'protocolBoot.js'
+```
+
+**通用判据**：比对时**永远走官方完整包**（`安装包\Stronghold-Protocol-v0.4.1.zip`
+解出来的 `_pkg041`），不要只信 `git diff upstream/master`——
+packaged 版本可能与 git 标签存在细微差别，而**玩家看到的是前者**。
+
+---
+
+##### 7. 合并遗漏的通用检查清单（每次更新后照做）
+
+```bash
+# ① 渲染层：官方包 vs 本服，按文件哈希对比（不是按行）
+#    → 25 个文件曾偏离上游，其中 board3d/ 已对齐
+# ② 组件参数签名：多参数 / 多 class = 本服加的装饰
+git diff upstream/master -- public/js/ui/*.js | findstr /C:"icon =" /C:"sw-sec"
+# ③ 色值：本服写成 var(--mint-*) 而官方写死的地方
+git diff upstream/master -- public/css/screens/ | findstr /C:"mint-c"
+# ④ z-index（官方包 vs 本服，三类差异）
+node tools/cmp-zindex.mjs
+# ⑤ 死代码：有文件、有导出、无 import
+git grep -n '<导出函数名>' -- public/js        # 应至少有一个调用点
+# ⑥ 素材：官方包 public/assets 与本服 shared/assets 的文件级对比（缺失=0）
+```
+
+**三方比对是最有效的工具**。判据一句话：**官方包 == `upstream/master`（相同），
+我们 != 上游 → 那就是本服改的**，然后逐条判断“该保留 / 该还原”。
+
+---
+
+##### 8. 本次核对后的结论（可直接引用）
+
+| 组件 | 官方 | 本服 | 处置 |
+|---|---|---|---|
+| 设置界面分区图标 | 无 | `sw-sec__glyph` | **已移除**（恢复原版） |
+| 开局动画配色 | 写死 `#3fd6b4` | `var(--mint-c51)` | **已改回写死** |
+| 盟约栏 z-index | 仅可露希尔主题 `z-index: 2` | 同（`game.css` 无 z-index） | **已一致，不要再加** |
+| `ui/protocolBoot.js` | 无 `icon` | 防崩溃 1 行改动 | 保留（不影响视觉） |
+| 骷髅光标接线 | 有 | **丢失** | **已补回**（素材仍缺） |
+| 渲染层 `board3d/` | — | 曾偏离 | **已对齐上游** |
+| 渲染层其余 22 个文件 | — | 含本地功能 | **保留**（回退会红 59 条测试） |
+
+---
 
