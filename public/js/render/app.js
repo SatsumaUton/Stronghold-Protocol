@@ -674,9 +674,8 @@ export async function createFieldView(host, options = {}) {
       const c3 = document.createElement('canvas');
       c3.setAttribute('aria-hidden', 'true');
       Object.assign(c3.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', display: 'block', pointerEvents: 'none', zIndex: '0' });
-    // ★ 2026-12-02：2D 棋盘画布是 z-index:1，3D 若停在 z:0 会被完全盖住
-    //   （实测：3D 画布存在且 enabled=true，但画面上只有 2D 金属风）。
-    c3.style.zIndex = '2';
+    // ★ 2026-12-02 回滚 z-index：3D 画布自己没画内容时，空画布盖住 2D → 干员不可见。
+    //   待 3D 场景能真正渲染（stage 就绪后再 setStage）再启用层级提升。
       host.insertBefore(c3, canvas);
       board3dCanvas = c3;
     globalThis.__sp3dCv = c3;
