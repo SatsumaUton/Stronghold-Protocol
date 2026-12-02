@@ -8094,6 +8094,7 @@ git stash pop                            # 确认无误后恢复
 | 对局内某个组件位置和官方不同 | 多半是维护者要求的合法偏离（注释里有日期） | §9.62 |
 | 换到另一台已登录的设备，物资调配处还是本机配置 | `welcome` 不下发玩家设置（只存 session/seat） | §9.63 |
 | 换设备后皮肤/自选编队/技能模组变空 | 同上；同局换设备走座位接管，大厅换设备没走 | §9.63 |
+| 某张地图特别亮/特别暗、某块地板没有纹理 | `scene.json` 引用的纹理没登记进清单（静默跳过） | §9.64 |
 
 
 #### 附：`/healthz.build` 是**启动时**的快照，不是实时值（2026-12-02 实测）
@@ -8924,6 +8925,128 @@ grep -n '__spAdoptFromWelcome' public/js/ui/loadoutSync.js
 | §9.61 | 素材**内容**必须与官方一致（+ 缓存指纹） |
 | §9.62 | 对局内**层级**的合法偏离清单 |
 | **§9.63** | 玩家**设置**的跨设备同步（welcome 缺「拉取」半边） |
+
+---
+
+#### 9.64 场景纹理「引用了但没登记」→ 贴图静默消失（2026-12-02，已修 + 已加闸门）
+
+**一句话**：`render/board3d/load.js` 从 `scene.json` 的 `materials` 里收集纹理名，
+再用 `assets.localUrl(group, name)` 换 URL。**`localAssetUrl` 查不到清单条目就返回
+`null`，图片不加载，那一层贴图直接消失** —— 不报错、不 404，画面只是「看起来不对」。
+
+---
+
+##### 现象（玩家 2026-12-02）
+
+「两张雪地图（`act3autochess_m09` / `m11`）特别亮，原版没有这个问题」，截图里地板
+**白得刺眼**、几乎没有纹理。
+
+---
+
+##### 排查路径（靠运行时数据定位，不要猜）
+
+```js
+// 场景包在 board3d.scenePacks（不是 board3d.pack —— 那是棋盘图集）
+const b = globalThis.__SP_VIEW__.raw.debug.board3d;
+const pack = [...b.scenePacks.values()][0];
+console.log('images keys =', Object.keys(pack.images));   // ['tex','data','lm','env']
+console.log('tex  =', Object.keys(pack.images.tex));      // 反照率 + emission
+console.log('data =', Object.keys(pack.images.data));     // normal + gloss
+console.log('lm   =', pack.images.lm.map(x => x ? `${x.width}x${x.height}` : null));
+```
+
+实测输出：
+
+```
+lm   = ['2048x2048']                              ← 光照图正常
+tex  = [TX_icewild_E, TX_wild_common_A, TX_icewild_common_E]
+        ↑ 没有 TX_icewild_A_opaque_rgb —— 而 scene.json 里两个材质的 `map` 都是它
+```
+
+**`lm` 正常、`tex` 缺主反照率** ⇒ 地板没有颜色，只剩 `uAmbient = 0.5` 照亮 ⇒ 全白。
+
+再查清单：
+
+```
+TX_icewild_A_opaque_rgb   local-assets.json 里 (无)     ← 没登记
+文件本身 /assets/local/scene/tex/…webp → 200, 1847 KB   ← 文件在
+```
+
+**文件在、清单没登记、代码取不到 —— 静默跳过。**
+
+---
+
+##### 根因
+
+```js
+// render/board3d/load.js
+const namesOf = (...keys) => [...new Set(Object.values(mats).flatMap((m) => keys.map((k) => m[k])))];
+const names = namesOf('map', 'emissionMap');          // scene.json 引用的纹理名
+Promise.all(names.map((n) => img(url(SCENE_TEX_GROUP, n))));
+...
+names.forEach((n, i) => { if (texList[i]) tex[n] = texList[i]; });   // 取不到就跳过
+```
+
+它**默认「`scene.json` 提到的每个纹理都在清单里」**。2026-12-02 批量替换
+`local/scene`（§9.61）时只更新了清单里**已有的**条目，没检查 `scene.json` 引用了哪些。
+
+`TX_icewild_A_opaque_rgb` 是官方较新加的**兼容贴图**：`TX_icewild_A` 的 alpha 通道
+是 0（雪地地板反照率），官方给了一份「零 alpha → RGB」的补丁版本，`scene.json` 的
+`map` 改为指向它。我们的清单是旧版生成的，没有这个 key。
+
+**同批共缺 4 个**：
+
+| key | 影响 |
+|---|---|
+| `TX_icewild_A_opaque_rgb` | 雪地（m09 / m11）反照率 → 整片发白 |
+| `TX_trap_196_cnnon_D/M/N` | 攻城炮陷阱（m10 / m12） |
+
+---
+
+##### 修复与闸门
+
+**修复**：把 4 条补进 `data/local-assets.json` 的 `scene/tex` 组（`count` 3403 → 3407），
+`path` 用 `.webp`（体积小），`w/h` 从对应的 `.png` 的 IHDR 读出。
+
+**闸门**（新工具）：
+
+```bash
+node tools/check-scene-refs.mjs        # SP_ROOT 或仓库自身
+# 退出码 0 = 一致；1 = 有缺失；2 = 找不到素材/清单
+# --json 输出机器可读结果；--root <部署根> 指定根目录
+```
+
+它检查三件事：
+
+1. 每个 `local/scene/<stage>/scene.json` 里 `map` / `emissionMap` / `normalMap` /
+   `glossMap` 引用的纹理，是否都在 `scene/tex` 组里登记、且文件存在；
+2. 每个 stage 自己的 `scene` / `bin` / `lm{i}` / `env` 是否登记且存在；
+3. `map/*` 棋盘图集组的每条登记，文件是否真的在磁盘上。
+
+**当前结果**：`检查了 391 个引用` → `✓ 场景与棋盘的素材引用全部已登记且文件存在`。
+
+---
+
+##### 什么时候要跑
+
+- **换过/重新提取 `local/scene`、`local/map` 之后**（这是本次的触发条件）
+- 升级上游后（它的 `scene.json` 引用的纹理名可能变）
+- 玩家报「某张地图看起来不对 / 某块地板没有纹理 / 特别亮或特别暗」时
+
+**顺带**：`local/fx` 有自己的清单（`data/local-fx.json`，§9.61-三），
+这个工具不覆盖它；两边的「引用 vs 登记」规则相同。
+
+---
+
+##### 与 §9.60 / §9.61 的分工
+
+| 节 | 管什么 |
+|---|---|
+| §9.60 | 素材**地址**同源化（外链 → 本站优先） |
+| §9.61 | 素材**内容**与官方逐字节一致 + `assets/**` 的缓存指纹 |
+| **§9.64** | 素材**引用关系**：`scene.json` 提到的纹理必须在清单里登记，否则静默消失 |
+
+三条都要过：地址对、内容对、引用对。**缺任何一条，画面都不对，而且都不报错。**
 
 ---
 
