@@ -2818,10 +2818,37 @@ button.ally-card:disabled .ally-card__bar { filter: grayscale(.5) brightness(.8)
 
 经典 / 盟约大厅：深渊回响卡片也用紫色（与规程一致）------------------------
    老入口是 MODE_CARDS 里的大卡片（.hub-entry），这里只给它换配色，不改布局。 */
-.hub-entries .hub-entry-wrap:has(.hub-entry--deepecho) .hub-entry,
 .hub-entry--deepecho {
   border-color: rgba(var(--echo-purple-rgb), .55);
 }
 .hub-entry--deepecho .hub-entry__title,
 .hub-entry--deepecho .hub-entry__name { color: #e6d8ff; }
 .hub-entry--deepecho::after { box-shadow: inset 0 0 .4rem rgba(var(--echo-purple-rgb), .3); }
+
+/* ---- 规程大厅：深渊回响右上角「全新玩法」角标（维护者 2026-12-02）------------------
+   经典大厅一直是 .hub-entry__new；规程大厅改用 RegSlab 后这个角标丢了。
+   观感与经典一致（黄→粉→紫渐变、斜 9°），定位按 slab 自己的尺寸来：
+   slab 有 2px 描边 + 1.34rem 高，角标贴内右上角，不能超出（slab 没有 overflow:hidden，
+   但超出描边会难看）。 */
+.reg-slab__badge {
+  position: absolute;
+  /* 2026-12-02 实测：rotate 的 transform-origin 在 right top 时，左下角会被甩出 slab 上沿
+     （1366×768 下超出 3px）。改成贴内上沿 + 旋转原点收到右上角内侧，保证整块都在按钮内。 */
+  top: .06rem;
+  right: .09rem;
+  transform: rotate(8deg);
+  transform-origin: 100% 0;
+  padding: .025rem .1rem .03rem;
+  font-size: calc(.13 * var(--t));
+  font-weight: 900;
+  letter-spacing: .04em;
+  line-height: 1.1;
+  color: #1a0b2e;
+  background: linear-gradient(120deg, #ffd76a 0%, #ff9ad5 55%, #b79cff 100%);
+  border-radius: .04rem;
+  box-shadow: 0 .02rem .1rem rgba(183, 156, 255, .55), inset 0 0 0 1px rgba(255, 255, 255, .35);
+  pointer-events: none;
+  z-index: 3;
+  animation: hub-new-pulse 2.4s ease-in-out infinite;
+  white-space: nowrap;
+}

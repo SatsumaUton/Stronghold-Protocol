@@ -180,7 +180,7 @@ const figure = (x) => html`<g transform=${`translate(${x} 0)`}><rect x="-3.2" y=
  * text, a figure (one / four) before each name. A radio group: ←/→ move the choice. [ASSUMED: the sizes]
  * @param {{ value: 'solo' | 'coop', onChange: (v: 'solo' | 'coop') => void, labels: { solo: string, coop: string, group: string } }} props
  */
-export function RegSimSwitch({ value, onChange, labels }) {
+export function RegSimSwitch({ value, onChange, labels, leftSlot = null, coopSlot = null }) {
   const opts = [['solo', labels.solo, [0]], ['coop', labels.coop, [-12, -4, 4, 12]]];
   const onKey = (e) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -190,11 +190,13 @@ export function RegSimSwitch({ value, onChange, labels }) {
     e.currentTarget.parentElement?.querySelector(`[data-sim="${next}"]`)?.focus();
   };
   return html`<div class="reg-switch" role="radiogroup" aria-label=${labels.group} data-testid="reg-sim-switch" data-value=${value}>
+    ${leftSlot ? html`<span class="reg-switch__extra">${leftSlot}</span>` : null}
     ${opts.map(([id, name, xs]) => html`<button key=${id} type="button" role="radio" class=${`reg-switch__opt${value === id ? ' is-on' : ''}`} data-sim=${id}
         aria-checked=${value === id ? 'true' : 'false'} tabIndex=${value === id ? 0 : -1} onClick=${() => onChange(id)} onKeyDown=${onKey}>
       <svg class="reg-switch__mark" viewBox="-16 0 32 25" aria-hidden="true" focusable="false">${xs.map(figure)}</svg>
       <span>${name}</span>
     </button>`)}
+  ${value === 'coop' && coopSlot ? html`<span class="reg-switch__coop">${coopSlot}</span>` : null}
   </div>`;
 }
 
@@ -206,6 +208,9 @@ const SLAB_ICONS = {
   ally: () => html`<circle class="reg-slab__ring" cx="32" cy="32" r="26" />
     <g class="reg-slab__ink"><path d="M32 15l7 7-7 7-7-7zM20 27l7 7-7 7-7-7zM44 27l7 7-7 7-7-7zM32 39l7 7-7 7-7-7z" /></g>
     <path class="reg-slab__line" d="M60 32h50" /><path class="reg-slab__ink" d="M60 32l9-5v10z" />`,
+  // 本服自加的两个入口，造型沿用官方 slab 的描边/填充三件套（维护者 2026-12-02 要求按新按钮适配）
+  match: () => html`<circle class="reg-slab__ring" cx="30" cy="29" r="19" /><path class="reg-slab__line reg-slab__line--thick" d="M44 44l11 11" /><circle class="reg-slab__ink" cx="30" cy="29" r="6" />`,
+  echo: () => html`<circle class="reg-slab__ring" cx="32" cy="32" r="26" /><circle class="reg-slab__line" cx="32" cy="32" r="17" /><circle class="reg-slab__ink" cx="32" cy="32" r="6" />`,
   solo: () => html`<circle class="reg-slab__line" cx="32" cy="32" r="24" /><circle class="reg-slab__line reg-slab__line--thick" cx="32" cy="32" r="15" />
     <circle class="reg-slab__ink" cx="32" cy="32" r="8" /><path class="reg-slab__ink" d="M10 32l-8-5v10z" /><path class="reg-slab__line" d="M47 32h60" />
     <path class="reg-slab__ink" d="M47 32l9-5v10z" />`,
@@ -218,7 +223,7 @@ const SLAB_ICONS = {
  * classic entries.
  * @param {{ kind: 'fast' | 'solo' | 'ally', name: string, primary?: boolean, mode?: string | null, title?: string, onClick: () => void }} props
  */
-export function RegSlab({ kind, name, primary = false, mode = null, title = '', onClick }) {
+export function RegSlab({ kind, name, primary = false, mode = null, title = '', onClick, badge = null }) {
   return html`<button type="button" class=${`reg-slab reg-slab--${kind}${primary ? ' is-primary' : ''}${mode ? ' mode-card' : ''}`} data-mode=${mode || undefined}
       data-slab=${kind} title=${title || undefined} onClick=${onClick}>
     <span class="reg-slab__deco" aria-hidden="true"></span>
@@ -226,5 +231,6 @@ export function RegSlab({ kind, name, primary = false, mode = null, title = '', 
     ${kind === 'solo' ? html`<svg class="reg-slab__doc" viewBox="-14 -2 28 30" aria-hidden="true" focusable="false"><path class="reg-slab__brk" d="M-9 0h-3v26h3M9 0h3v26h-3" />${figure(0)}</svg>` : null}
     <svg class="reg-slab__icon" viewBox=${primary ? '0 0 130 64' : '0 0 64 64'} aria-hidden="true" focusable="false">${SLAB_ICONS[kind]()}</svg>
     <span class="reg-slab__name">${name}</span>
+    ${badge ? html`<span class="reg-slab__badge">${badge}</span>` : null}
   </button>`;
 }

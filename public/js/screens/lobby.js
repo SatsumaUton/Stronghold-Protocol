@@ -2380,7 +2380,7 @@ export function LobbyScreen() {
       </aside>
       ${extras ? html`<${ThemeEntry} />` : null}
       ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg}
-        echoSlot=${html`<${RegSlab} key="echo" kind="echo" name=${t('深渊回响')} data-testid="reg-echo" title=${t('深渊回响')} onClick=${() => openMode('deepecho')} />`}
+        echoSlot=${html`<${RegSlab} key="echo" kind="echo" name=${t('深渊回响')} badge=${t('全新玩法')} data-testid="reg-echo" title=${t('深渊回响')} onClick=${() => openMode('deepecho')} />`}
         matchSlot=${html`<${RegSlab} key="match" kind="match" name=${t('多人匹配')} data-testid="reg-match" title=${t('多人匹配')} onClick=${() => openMode('match')} />`} />` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
         ${MODE_CARDS.map((c) => {
           const timedCard = c.id === 'solo';

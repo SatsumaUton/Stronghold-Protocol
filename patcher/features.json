@@ -711,7 +711,8 @@
         "public/js/ui/settingsBrowser.js",
         "public/js/ui/shop/ShopCanvas.js",
         "public/js/ui/bondEffect.js",
-        "public/js/ui/bondStrip.js"
+        "public/js/ui/bondStrip.js",
+        "public/js/ui/accountSettingsBridge.js"
       ],
       "tests": [
         "test/ui/client-undefined-symbols.test.js"
