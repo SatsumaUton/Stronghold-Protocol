@@ -783,11 +783,18 @@ function LoadoutScreen({ st }) {
   const nNotOwned = notOwnedCount(st.notOwned, ownRoster);
   // 自选编队 (0.2.0 DIY): the stored picks, those the server would keep (the kit list of the last welcome)
   const nDiy = diyCount(st.diy);
-  const diyLegal = ready ? sanitizeDiyPicks(st.diy, diyData(), st.diyKitted || []) : {};
+  // ★ 2026-12-02（维护者）：sanitizeDiyPicks 只要有一条不合规就整体返回 {}，
+  //   于是「保存成功但面板整块空白」—— 玩家完全不知道为什么。
+  //   diyLegal 仍是**校验过的集合**（bad 标记与上报都靠它）；另记 diyDropped，
+  //   显示层据此回落到原始 picks 并给出提示，不再静默丢弃。
+  const diySaved = st.diy || {};
+  const diyLegal = ready ? sanitizeDiyPicks(diySaved, diyData(), st.diyKitted || []) : {};
+  const diyDropped = ready && Object.keys(diySaved).length > 0 && Object.keys(diyLegal).length === 0;
+  const diyShown = diyDropped ? diySaved : diyLegal;   // 显示用：宁可标「不合法」，也不整块消失
   const setDiySlot = (slotId, pick) => setDiyPicks(setPick(loadoutStore.get().diy, slotId, pick));
   // the official look's deck: the saved picks as their own cards (composed once per roster, language and data set)
-  const diyKey = JSON.stringify(diyLegal);
-  const diyCards = useMemo(() => (officialDiy && view === 'deck' ? diyDeckPicks(diyLegal, diyData()) : null),
+  const diyKey = JSON.stringify(diyShown);
+  const diyCards = useMemo(() => (officialDiy && view === 'deck' ? diyDeckPicks(diyShown, diyData()) : null),
     [officialDiy, view, diyKey, data.locale(), data.contentId()]);
   const diySelCard = diySel && diyCards ? diyCards.find((d) => d.slotId === diySel) || null : null;
   // a picked 自选 card that left the deck (cleared, another look) takes its drawer with it
@@ -1188,7 +1195,7 @@ function LoadoutScreen({ st }) {
       : tab === 'ownership'
       ? html`<p class=${cx('lo-note', ownLocked && 'is-locked')}><${Icon} name="info" />${ownText}</p>`
       : deck ? null
-      : html`<p class=${cx('lo-note', locked && 'is-locked')}><${Icon} name="info" />${locked ? lockedText : fromText}</p>`}
+      : html`<p class=${cx('lo-note', (locked || diyDropped) && 'is-locked')}><${Icon} name="info" />${tab === 'diy' && diyDropped ? t('已保存的自选编队不在本版可选范围内，因此没有生效，请重新选择') : locked ? lockedText : fromText}</p>`}
     ${!ready ? html`<div class="lo-loading"><${Spinner} size="sm" />${t('正在载入干员数据（打开页面后仅载入一次）…')}</div>`
       : lost.length ? html`<${DataMissing} files=${lost} />` : tab === 'diy' && officialDiy
       ? html`<${DiyOverview} m=${m} picks=${st.diy || {}} legal=${diyLegal} ops=${st.ops} onOpen=${setDiyTier} inert=${diyPicking}

@@ -3728,5 +3728,8 @@
   "不保存": "Don't Save",
   "保存修改？": "Save changes?",
   "这一阶的自选干员有未确认的修改。": "This tier's Custom Squad Operators have unconfirmed changes.",
-  "离开房间": "Leave Room"
+  "离开房间": "Leave Room",
+  "已保存的自选编队不在本版可选范围内，因此没有生效，请重新选择": "The saved self-select squad is not selectable in this version, so it was not applied. Please choose again.",
+  "你已有一间正在进行对局的房间，请先结束或离开它": "You already have a room with a match in progress. Finish or leave it first.",
+  "你已在另一个房间上有一间房（{code}），请先离开或结束它": "You already have a room on another node ({code}). Leave or finish it first."
 }
