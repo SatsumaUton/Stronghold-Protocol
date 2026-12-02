@@ -205,7 +205,12 @@ test('the 个人模拟 | 联合模拟 switch and its slabs: 极速模拟 + 独�
 });
 
 test('the lobby wires the official entries: 极速模拟 its one row, 独立模拟 the remembered 规程等级; no 搜寻队友 and no AI fill; 物资调配处 in the lobby and the room', () => {
-  assert.match(LOBBY, /\$\{official \? html`<\$\{RegulationEntries\} sim=\$\{sim\} onSim=\$\{pickSim\} onOpen=\$\{openReg\} \/>` : html`<section class="hub-entries"/);
+  // 本服给 RegulationEntries 加了两个插槽（深渊回响 / 多人匹配），所以它不再以 `/>` 立刻闭合；
+  // 仍然要求：official 分支用它、四个基础 props 都在、两个插槽都在、经典分支还在。
+  assert.match(LOBBY, /\$\{official \? html`<\$\{RegulationEntries\} sim=\$\{sim\} onSim=\$\{pickSim\} onOpen=\$\{openReg\}/);
+  assert.match(LOBBY, /echoSlot=\$\{/, '自加入口走 echoSlot 插槽');
+  assert.match(LOBBY, /matchSlot=\$\{/, '多人匹配走 matchSlot 插槽');
+  assert.match(LOBBY, /: html`<section class="hub-entries"/, '经典分支不变');
   assert.match(LOBBY, /const regLadder = regOpen === 'fast' \? quick : levels;/);
   assert.match(LOBBY, /const levelMode = levels\?\.length \? ladderPick\(levels, ladderMode, shownSolo\) : null;/);
   assert.match(LOBBY, /onCreate=\$\{\(\) => create\('solo', \{ modeId: regMode \}\)\}/);

@@ -1584,7 +1584,7 @@ export function RoomScreen() {
           onCreate=${confirmDifficulty} busy=${busy === 'diff' ? 'create' : null} online=${online} action=${t('确认')} hint=${protoHint} difficulties=${protoDifficulties}
           ladder=${ladder} modeId=${ladder ? protoPick || room.modeId : null} onMode=${setProtoPick} season=${seasonOf(roomVersion(room))} official=${officialProto} />`
       : html`<${ProtocolSelect} roomMode=${room.mode} difficulty=${room.difficulty} onDifficulty=${() => {}} onClose=${closeProto}
-          online=${online} readOnly=${true} difficulties=${protoDifficulties} ladder=${ladder} modeId=${room.modeId || null} season=${seasonOf(roomVersion(room))} />` : null}
+          online=${online} readOnly=${true} difficulties=${protoDifficulties} ladder=${ladder} modeId=${room.modeId || null} season=${seasonOf(roomVersion(room))} official=${officialProto} />` : null}
     ${/* ★ 2026-11-21：深潜难度选择（整屏，和同盟模拟的 ProtocolSelect 同一套骨架，内容用深潜难度卡） */ null}
     ${echoDiffOpen ? html`<${Modal} open=${true} onClose=${() => setEchoDiffOpen(false)} class="proto proto--match" veilClass="proto-veil">
       <div class="proto__body" data-mode="deepecho" data-fit="full"
