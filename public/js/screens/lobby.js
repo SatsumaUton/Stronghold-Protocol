@@ -719,11 +719,11 @@ export const SIM_KIND_PREF = 'lobby.simKind';
  * ui/regulationLobby.js draws the switch and the slabs.
  * @param {{ sim: 'solo' | 'coop', onSim: (v: 'solo' | 'coop') => void, onOpen: (k: string) => void }} props
  */
-export function RegulationEntries({ sim, onSim, onOpen }) {
+export function RegulationEntries({ sim, onSim, onOpen, echoSlot = null, matchSlot = null }) {
   const solo = sim === 'solo';
   // (an alphabetic script sets the slabs' names smaller: 「Simulation」 is ~5.5em, the slab's name keeps ~4.3em)
   return html`<section class="hub-entries hub-entries--reg" aria-label=${t('模拟方式')} data-sim=${sim} data-script=${scriptOf(t('卫戍协议'))}>
-    <${RegSimSwitch} value=${sim} onChange=${onSim} labels=${{ solo: tc('simKind', '个人模拟'), coop: tc('simKind', '联合模拟'), group: t('模拟方式') }} />
+    <${RegSimSwitch} value=${sim} onChange=${onSim} leftSlot=${echoSlot} coopSlot=${matchSlot} labels=${{ solo: tc('simKind', '个人模拟'), coop: tc('simKind', '联合模拟'), group: t('模拟方式') }} />
     <div class="reg-slabs" key=${sim}>
       ${solo ? [
         html`<${RegSlab} key="fast" kind="fast" name=${t('极速模拟')} onClick=${() => onOpen('fast')} />`,
@@ -1679,7 +1679,8 @@ export function LobbyScreen() {
   const [dbOpen, setDbOpen] = useState(false);
   // 规程的官方大厅入口（RegulationEntries）不含本服的「深渊回响」——单独取出来，
   // 由下面的 official 分支补渲染，否则 0.4.1 的规程大厅会把这张卡吞掉。
-  const extraCards = MODE_CARDS.filter((c) => c.id === 'match' || c.id === 'deepecho');
+  // 本服的「多人匹配 / 深渊回响」在规程大厅改由 RegSimSwitch 的两个插槽渲染（见下面 official 分支），
+  // 经典大厅仍走 MODE_CARDS 列表，所以这里保留一份供经典分支使用。
   const [coarse] = useState(() => detectFeatures().coarse);
   const shortScreen = useMediaQuery(SHORT_SCREEN_QUERY);
   // 同盟人数：建房默认 4 人，具体人数到房间里的「实验性选项」再调。
@@ -2202,12 +2203,15 @@ export function LobbyScreen() {
         ${extras ? html`<${ProtocolDbPlate} compact=${true} look=${official ? 'regulation' : 'covenant'} onOpen=${() => setDbOpen(true)} />` : null}
       </aside>
       ${extras ? html`<${ThemeEntry} />` : null}
-      ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg} />
-        ${extraCards.length ? html`<section class="hub-entries hub-entries--extra" aria-label=${t('其他玩法')}>
-          ${extraCards.map((c) => html`<${RegSlab} key=${c.id}
-            kind=${c.id === 'deepecho' ? 'echo' : 'match'} name=${t(c.name)} title=${t(c.name)}
-            onClick=${() => openMode(c.id)} />`)}
-        </section>` : null}` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
+      ${official ? html`<${RegulationEntries} sim=${sim} onSim=${pickSim} onOpen=${openReg}
+        echoSlot=${html`<button type="button" class="reg-echo" data-testid="reg-echo" title=${t('深渊回响')} onClick=${() => openMode('deepecho')}>
+          <span class="reg-echo__mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><circle class="reg-echo__ring" cx="16" cy="16" r="13" /><circle class="reg-echo__line" cx="16" cy="16" r="8.5" /><circle class="reg-echo__ink" cx="16" cy="16" r="3" /></svg></span>
+          <span class="reg-echo__name">${t('深渊回响')}</span>
+        </button>`}
+        matchSlot=${html`<button type="button" class="reg-match" data-testid="reg-match" title=${t('多人匹配')} onClick=${() => openMode('match')}>
+          <span class="reg-match__mark" aria-hidden="true"><svg viewBox="0 0 32 32" focusable="false"><circle class="reg-match__ring" cx="14" cy="14" r="9" /><path class="reg-match__line" d="M21 21l7 7" /><circle class="reg-match__ink" cx="14" cy="14" r="2.6" /></svg></span>
+          <span class="reg-match__name">${t('多人匹配')}</span>
+        </button>`} />` : html`<section class="hub-entries" aria-label=${t('模拟方式')}>
         ${MODE_CARDS.map((c) => {
           const timedCard = c.id === 'solo';
           const timePoint = timedCard ? soloTimeMsgid('card', { timed: soloTimed, unlimited: soloFree }) : '';

@@ -180,7 +180,7 @@ const figure = (x) => html`<g transform=${`translate(${x} 0)`}><rect x="-3.2" y=
  * text, a figure (one / four) before each name. A radio group: ←/→ move the choice. [ASSUMED: the sizes]
  * @param {{ value: 'solo' | 'coop', onChange: (v: 'solo' | 'coop') => void, labels: { solo: string, coop: string, group: string } }} props
  */
-export function RegSimSwitch({ value, onChange, labels }) {
+export function RegSimSwitch({ value, onChange, labels, leftSlot = null, coopSlot = null }) {
   const opts = [['solo', labels.solo, [0]], ['coop', labels.coop, [-12, -4, 4, 12]]];
   const onKey = (e) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return;
@@ -190,11 +190,13 @@ export function RegSimSwitch({ value, onChange, labels }) {
     e.currentTarget.parentElement?.querySelector(`[data-sim="${next}"]`)?.focus();
   };
   return html`<div class="reg-switch" role="radiogroup" aria-label=${labels.group} data-testid="reg-sim-switch" data-value=${value}>
+    ${leftSlot ? html`<span class="reg-switch__extra">${leftSlot}</span>` : null}
     ${opts.map(([id, name, xs]) => html`<button key=${id} type="button" role="radio" class=${`reg-switch__opt${value === id ? ' is-on' : ''}`} data-sim=${id}
         aria-checked=${value === id ? 'true' : 'false'} tabIndex=${value === id ? 0 : -1} onClick=${() => onChange(id)} onKeyDown=${onKey}>
       <svg class="reg-switch__mark" viewBox="-16 0 32 25" aria-hidden="true" focusable="false">${xs.map(figure)}</svg>
       <span>${name}</span>
     </button>`)}
+  ${value === 'coop' && coopSlot ? html`<span class="reg-switch__coop">${coopSlot}</span>` : null}
   </div>`;
 }
 
