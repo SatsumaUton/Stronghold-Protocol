@@ -265,16 +265,26 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     actions=${html`
       <${Button} variant="secondary" onClick=${onClose}>${t('取消')}<//>
       ${!solo ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
-      ${/* ★ 2026-12-01：深潜房把「放弃深潜」和「离开房间」**拆成两个按钮**。
-             以前是同一个按钮按投票状态改含义，投票被否决后它又从「同意放弃」变回「放弃深潜」，
-             玩家第二次点下去以为还是放弃，实际走的是另一个分支 —— 见上面 giveUpClick 的注释。
-             按钮的**文案与含义**现在恒定：放弃就是放弃，离开就是离开。 */ null}
+      /* ★ 2026-12-02 更正（维护者：「深渊回响里弹窗有离开房间按钮，检查并修复」）：
+         2026-12-01 曾把「放弃深潜」与「离开房间」拆成两个按钮，想解决「同一按钮按投票状态改含义」
+         的困惑。但多出来的「离开房间」会**绕过放弃投票直接退房**（自己和队友都拿不到结算），
+         而深潜本来只有一条结束路径：放弃深潜（单人立刻结算 / 多人投票）。
+         现在深潜房**只有「放弃深潜」这一个红色按钮**：文案随投票在 发起 / 同意 / 撤回 之间切换，
+         但**含义恒定 —— 都留在对局里，绝不退房**。
+         非深潜对局保持上游 0.4.1 原样（一个「离开/放弃」按钮，见下面的 quit）。 */ null}
       ${echo ? html`<${Button} variant=${echoVote ? 'secondary' : 'danger'} icon=${echoVote ? 'back' : 'exit'} loading=${busy === 'giveup'}
         onClick=${giveUp}>${echoVote
         ? ((echoVote.agreed || []).includes(myId) ? t('撤回放弃 · 继续深潜') : t('同意放弃'))
         : (String(w.quit || '').includes('放弃') ? t(w.quit) : t('放弃深潜'))}<//>` : null}
-      <${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
-        onClick=${quit}>${echo ? t('离开房间') : t(w.quit)}<//>`}>
+      ${/* ★ 2026-12-02（维护者：「深渊回响里左上角离开，弹窗里有离开房间按钮，检查并修复」）：
+           「离开房间」是**我们 2026-12-01 自己加的**（上游 0.4.1 没有 echo 这个概念，
+           它只有「放弃深潜」那一个红色按钮）。加了之后在深潜房里出现两个红色按钮，
+           而「离开房间」会**绕过放弃投票直接退房** —— 自己和队友都拿不到结算。
+           深潜是跑团式玩法：**「放弃深潜」是结束这一局的唯一入口**，
+           「直接关掉页面」走 24 小时存档，才是正常的退出方式。
+           所以深潜房不再给「离开房间」；非深潜对局保持上游原样（一个「离开/放弃」按钮）。 */ null}
+      ${echo ? null : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+        onClick=${quit}>${t(w.quit)}<//>`}`}>
     <div class="exitm">
       ${solo
         ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
