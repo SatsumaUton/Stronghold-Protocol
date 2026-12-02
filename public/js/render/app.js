@@ -677,10 +677,7 @@ export async function createFieldView(host, options = {}) {
       b.resize(sz.width, sz.height, boardDpr());
       board3d = b;
       tiles.setExternal(true);
-    // ★ 2026-12-02：3D 建好后把 2D 棋盘画布藏起来。
-    //   enable3d 只靠 tiles.setExternal(true) 停止 2D 绘制；若那一步未生效，
-    //   2D 棋盘会继续画并完全盖住 3D（维护者：3D enabled=true 却仍看到金属风 2D）。
-    try { globalThis.__sp2dOpacity = canvas.style.opacity; canvas.style.opacity = '0'; } catch { /* ignore */ }
+    // ★ 2026-12-02 回滚：隐藏 2D 画布会让「3D 没真正建出来」时画面全空（干员看不见）。
       backdrop.visible = false;
       b.setArea(boardArea(viewKind(camKind, camOpts)));
       if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); }
@@ -706,7 +703,6 @@ export async function createFieldView(host, options = {}) {
     board3d = null;
     try { b?.destroy(); } catch { /* ignore */ }
     try { board3dCanvas?.remove(); } catch { /* ignore */ }
-    try { if (typeof globalThis.__sp2dOpacity === 'string') canvas.style.opacity = globalThis.__sp2dOpacity; } catch { /* ignore */ }
     board3dCanvas = null;
     if (!destroyed) {
       tiles.setExternal(false); backdrop.visible = true; tiles.project(cam, true);
