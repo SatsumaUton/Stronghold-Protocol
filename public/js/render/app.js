@@ -335,7 +335,6 @@ export async function createFieldView(host, options = {}) {
   }
   // three.js (~2 MB) is fetched only when the local-art manifest lists the board atlas (in parallel with the art)
   const artListed = want3d ? boardArtListed(assets).catch(() => false) : Promise.resolve(false);
-  let kickBoard3d = null;   // retryBoard 定义在更内层作用域，靠它把引用递出来
   // ★ 2026-12-02（维护者：iPhone 上 want3d=true 却始终是 2D 棋盘）：
   //   retryBoard() 只在 assets.onChange 与 visibilitychange 里被调用，
   //   而页面一进来就是可见状态（visibilitychange 不触发）、清单若早已加载完
@@ -343,16 +342,11 @@ export async function createFieldView(host, options = {}) {
   //   清单确认「有图集」之后，主动踢一次 3D。
   // ★ 2026-12-02：不再「只有成功才启动」——失败也踢一次，让 loadBoardPack 自己判断。
   //   （诊断显示 `图集清单: err` 时，3D 就是这样被整条跳过的。）
-  // ★ 2026-12-02：钩子（kickBoard3d）在更后面才赋值，而这里可能在它之前就回调
-  //   （createApp 中途有 await 会让出微任务）→ 轮询等它就绪，最多 ~4 秒。
-  const kickWhenReady = (n = 0) => {
-    if (typeof kickBoard3d === 'function') { kickBoard3d(); return; }
-    if (n < 40) setTimeout(() => kickWhenReady(n + 1), 100);
-  };
-  artListed.then(
-    (ok) => { globalThis.__sp3dListed = ok; kickWhenReady(); },
-    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); kickWhenReady(); },
-  );
+  // ★ 2026-12-02：**不再提前 kick** —— 上游用 boardReady 在同步初始化之后启动 3D，
+  //   那时关卡数据已就绪。提前启动会建出空的 3D 场景并占住 board3d，
+  //   使正确的启动路径失效（就是「3D 永远不显示地图、干员还被空画布盖住」的原因）。
+  artListed.then((ok) => { globalThis.__sp3dListed = ok; },
+    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); });
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
   // the manifest, and the optional local-art manifest in parallel: unit views pick an enemy's local-client model by it
@@ -748,7 +742,6 @@ export async function createFieldView(host, options = {}) {
   // Attach the board only after synchronous setup completes; enable3d also guards late arrivals.
   const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => (THREE && pack ? enable3d(THREE, pack) : false), () => false);
   let boardRetry = null;
-  kickBoard3d = retryBoard;   // 接上惰性钩子
   function retryBoard() {
     // ★ 2026-12-02：守卫与每一步都记录到 __sp3d，?boarddiag=1 时可读出断点。
     if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) {
