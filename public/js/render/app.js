@@ -313,8 +313,15 @@ export async function createFieldView(host, options = {}) {
         + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
       btn.addEventListener('click', async () => {
         try {
+          // ★ 2026-12-02：上面 rows 是**初始化时的快照**，画布/破图必须点击时重算。
+          const cvs2 = [...document.querySelectorAll('canvas')];
+          const live = '\n画布(实时) = ' + cvs2.length + ' 个'
+            + cvs2.map((c, i) => '\n  #' + i + ' ' + c.width + 'x' + c.height
+              + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height)
+              + ' z=' + (getComputedStyle(c).zIndex || 'auto') + ' op=' + getComputedStyle(c).opacity).join('')
+            + '\n3D 画布在 DOM(实时) = ' + (globalThis.__sp3dCv ? String(document.contains(globalThis.__sp3dCv)) : '(未创建)');
           const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
-          await navigator.clipboard.writeText(text + extra + '\nUA: ' + navigator.userAgent);
+          await navigator.clipboard.writeText(text + live + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
         } catch {
           btn.textContent = '复制失败：请长按上面的文字手动选择';
