@@ -328,7 +328,8 @@ export async function createFieldView(host, options = {}) {
             + '\n3D 画布在 DOM(实时) = ' + (globalThis.__sp3dCv ? String(document.contains(globalThis.__sp3dCv)) : '(未创建)')
             + '\nloadThree(实时) = ' + String(globalThis.__sp3dL3)
             + '\nloadBoardPack(实时) = ' + String(globalThis.__sp3dLP)
-            + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR));
+            + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR))
+            + '\nenable3d入口 = ' + String(JSON.stringify(globalThis.__sp3dEntry));
           const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
           await navigator.clipboard.writeText(text + live + extra + '\nUA: ' + navigator.userAgent);
           btn.textContent = '已复制，粘贴到对话里';
@@ -670,7 +671,13 @@ export async function createFieldView(host, options = {}) {
     }).catch(() => {});
   }
   function enable3d(THREE, pack) {
-    if (destroyed || board3d || !THREE || !pack) return false;
+  // ★ 2026-12-02：入口打点 —— 证明 enable3d 到底有没有被执行。
+  //   guard:true 表示进来了但被守卫挡回；否则继续往下走。
+  globalThis.__sp3dEntry = { called: true, gotTHREE: !!THREE, gotPack: !!pack, destroyed: !!destroyed, already: !!board3d };
+  if (destroyed || board3d || !THREE || !pack) {
+    globalThis.__sp3dEntry.guarded = true;
+    return false;
+  }
     recover.THREE = THREE; recover.pack = pack;
     try {
       try { if (getComputedStyle(host).position === 'static') host.style.position = 'relative'; } catch { /* ignore */ }
@@ -681,6 +688,7 @@ export async function createFieldView(host, options = {}) {
     //   待 3D 场景能真正渲染（stage 就绪后再 setStage）再启用层级提升。
       host.insertBefore(c3, canvas);
       board3dCanvas = c3;
+    globalThis.__sp3dEntry.canvas = true;
     globalThis.__sp3dCv = c3;
       const b = new BoardScene(THREE, pack, {
         canvas: c3, antialias: !lean && settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: !lean && settings.quality !== 'low',
@@ -688,7 +696,9 @@ export async function createFieldView(host, options = {}) {
       const sz = size();
       b.resize(sz.width, sz.height, boardDpr());
       board3d = b;
-      tiles.setExternal(true);
+      globalThis.__sp3dEntry.external = String(typeof tiles?.setExternal);
+    tiles.setExternal(true);
+    globalThis.__sp3dEntry.extCalled = !!globalThis.__spExt;
     // ★ 2026-12-02 回滚：隐藏 2D 画布会让「3D 没真正建出来」时画面全空（干员看不见）。
       backdrop.visible = false;
       b.setArea(boardArea(viewKind(camKind, camOpts)));
@@ -704,7 +714,8 @@ export async function createFieldView(host, options = {}) {
     } catch (err) {
       board3dError = String(err?.message || err);
     globalThis.__sp3dErr = board3dError.slice(0, 120);
-      console.warn('[render] 3D board unavailable, using the 2D board:', err);
+      if (globalThis.__sp3dEntry) globalThis.__sp3dEntry.error = String(err && err.message || err).slice(0, 110);
+    console.warn('[render] 3D board unavailable, using the 2D board:', err);
       disable3d();
       return false;
     }
