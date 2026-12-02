@@ -274,7 +274,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
   // 「盟约投影」：本局**你自己**拿到的那条（每人各自选，2026-11-07）。`echo` / `meId` 由调用方传入。
   const { record: b, count, thresholds: th, tier: reachedTier, stage: reachedStage, phased, layers, tempLayers, total } = bondDisplay(bondId, entry);
   if (!b) return null;
-  const cap = bondCountCap(th);
+    const cap = bondCountCap(th) ?? '-';
   // 「深渊回响」的排异：这条盟约当前不许上人（可被「开路」或到期解除，2026-11-05）
   const echoBannedNow = echoBanned === true;
   // A greyed regulation core must not use `off`: that sentence is the opposite of "its operators cannot appear".
@@ -338,7 +338,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
   const card = html`<div class=${cx('bpop', 'brackets', `bpop--${at}`, over && 'is-over', owner && 'is-other')} data-place=${at} data-owner=${owner || null}
       role="dialog" aria-modal=${modal || undefined} aria-label=${owner ? t('{owner} 的盟约：{name}', { owner, name: b.name }) : t('盟约：{name}', { name: b.name })}>
       ${modal ? html`<button type="button" class="bpop__close" aria-label=${t('关闭')} onClick=${onClose}><${Icon} name="close" /></button>` : null}
-    <header class="bpop__head">
+    <header class=${cx('bpop__head', active && 'is-active')}>
       <div class="bpop__disc">
         <${BondDisc} name=${b.name} icon=${bondIconUrl(data.get('assets'), bondId)} tier=${tier}
           members=${count} minCount=${th[0] ?? 0} active=${active} disabled=${modeOff || coreAbsent} phased=${phased} split=${true} showName=${false} />
