@@ -337,7 +337,7 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
     : t('{harmonyName}已激活：核心盟约激活人数 +{harmony}', { harmonyName, harmony });
   const card = html`<div class=${cx('bpop', 'brackets', `bpop--${at}`, over && 'is-over', owner && 'is-other')} data-place=${at} data-owner=${owner || null}
       role="dialog" aria-modal=${modal || undefined} aria-label=${owner ? t('{owner} 的盟约：{name}', { owner, name: b.name }) : t('盟约：{name}', { name: b.name })}>
-    <button type="button" class="bpop__close" aria-label=${t('关闭')} onClick=${onClose}><${Icon} name="close" /></button>
+      ${modal ? html`<button type="button" class="bpop__close" aria-label=${t('关闭')} onClick=${onClose}><${Icon} name="close" /></button>` : null}
     <header class="bpop__head">
       <div class="bpop__disc">
         <${BondDisc} name=${b.name} icon=${bondIconUrl(data.get('assets'), bondId)} tier=${tier}
@@ -369,10 +369,6 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
     <div class="bpop__tiers">
       ${th.map((n, i) => html`<span key=${i} class=${cx('bpop__tier', i < tier && 'is-on')}><b class="num">${n}</b><small>${b.maxCount != null ? t('名及以下') : tc('bond-threshold', '名')}</small></span>`)}
     </div>
-    ${hasNow ? html`<section class="bpop__sec bpop__sec--now">
-      <h4><span class="sw-sec__name"><i>[</i> ${t('当前效果')} <i>]</i></span> ${b.noStack ? null : html`<small class="num">${t('（{layers} 层）', { layers })}</small>`}</h4>
-      <${RichText} as="p" text=${formatBondEffect(b, layers)} class="bpop__desc" />
-    </section>` : null}
     ${isProjected ? html`<section class="bpop__sec bpop__proj" data-projection=${bondId}>
       <h4>${t('盟约投影')}</h4>
       <p class="bpop__desc">${t('你自己的全体干员都视为【{bond}】盟约成员（同名干员只算一个，按原版人数门槛激活）。', { bond: b.name })}${projEntry.desc ? html`<br />${projEntry.desc}` : null}</p>
