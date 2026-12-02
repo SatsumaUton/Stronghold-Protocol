@@ -2293,6 +2293,22 @@ function MatchScreen() {
       <${TeamPanel} pub=${pub} myId=${myId} watching=${watchingNow} bubbles=${bubbles} onWatch=${watchPlayer} cap=${gd.config?.lpCapPerRound ?? 10} uniteLocal=${uniteLocal}
         spMarks=${sp ? spMarks(sp, { solo }) : null}
         self=${Number.isFinite(priv?.lp) ? { lp: priv.lp, pending: liveLpNow.pending, unite: liveLpNow.unite, left: liveLpNow.left } : null}
+        ${/* ★ 2026-12-03（玩家：「新增『同盟盟约速查』…这个功能我没有看到」）：这一段是官方 0.4.1 的
+           「同盟盟约速查」浮窗接线（PR #922 / §37.347、§37.380、§37.384、§37.386），本服此前整段漏接 ——
+           teamPanel.js 的 BondsFlyout 在 `if (!onFlyToggle || …) return null` 处直接短路，
+           于是点队友头像什么都不出现。下面五个 prop 与上游 0.4.1 的 game.js 逐字对应：
+             flyOps      —— 每个座位的场上干员（含精英化），屏上战场优先（mergeFlyOps）
+             seatBonds   —— 每个座位的盟约圆盘
+             onBond      —— 点盟约徽打开盟约弹窗（from: 'fly'）
+             onFlyToggle —— 展开 / 收起时订阅（actions.peek → g.peek）；观战席不传，服务端会拒绝
+             onOp        —— 点干员打开干员详情（foreign 标记按对方视角显示）
+           五个缺一不可：没有 onFlyToggle 浮窗根本不渲染。 */ null}
+        flyOps=${flyOps} seatBonds=${flyBonds} onBond=${(id, ownerId) => openBond(id, ownerId, 'fly')} layersDisabled=${layersDisabled}
+        onFlyToggle=${spectator ? null : actions.peek} online=${conn.status === 'online'}
+        onOp=${(u, p) => {
+          const id = flyOpChessId(u);
+          if (id) setDetail({ kind: 'chess', id, foreign: p?.playerId !== myId, owner: p?.playerId ?? null, tap: ++cardTap.current });
+        }}
         observe=${cc ? { canObserve: (p) => observeTarget(p, pub, myId, { observing: watchingOther, ownDone: localDone }), observing: watchingOther, onBack: backHome } : null}
         onRosterOpen=${setTeamRosterOpen}
         badges=${teamBadges} />
