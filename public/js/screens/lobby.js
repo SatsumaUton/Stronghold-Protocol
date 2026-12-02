@@ -723,12 +723,14 @@ export function RegulationEntries({ sim, onSim, onOpen, echoSlot = null, matchSl
   const solo = sim === 'solo';
   // (an alphabetic script sets the slabs' names smaller: 「Simulation」 is ~5.5em, the slab's name keeps ~4.3em)
   return html`<section class="hub-entries hub-entries--reg" aria-label=${t('模拟方式')} data-sim=${sim} data-script=${scriptOf(t('卫戍协议'))}>
-    <${RegSimSwitch} value=${sim} onChange=${onSim} leftSlot=${echoSlot} coopSlot=${matchSlot} labels=${{ solo: tc('simKind', '个人模拟'), coop: tc('simKind', '联合模拟'), group: t('模拟方式') }} />
+    <${RegSimSwitch} value=${sim} onChange=${onSim} labels=${{ solo: tc('simKind', '个人模拟'), coop: tc('simKind', '联合模拟'), group: t('模拟方式') }} />
     <div class="reg-slabs" key=${sim}>
+      ${echoSlot}
       ${solo ? [
         html`<${RegSlab} key="fast" kind="fast" name=${t('极速模拟')} onClick=${() => onOpen('fast')} />`,
         html`<${RegSlab} key="solo" kind="solo" name=${t('独立模拟')} primary=${true} mode="solo" onClick=${() => onOpen('solo')} />`,
       ] : html`<${RegSlab} kind="ally" name=${t('同盟模拟')} primary=${true} mode="coop" onClick=${() => onOpen('ally')} />`}
+      ${solo ? null : matchSlot}
     </div>
   </section>`;
 }
