@@ -385,6 +385,7 @@ test('节点接口：list 只读、apply 写回；签名绑房号与 exp，且�
     assert.equal(list.body.tombstones.length, 1);
     assert.equal(list.body.tombstones[0].code, 'WKMN');
     assert.equal(list.body.tombstones[0].ok, true);
+    assert.equal(typeof list.body.hidden, 'number', '节点接口要转发被过滤的墓碑条数（后台据此说明）');
 
     // apply：签名绑房号
     const apply = await postJson(port, '/admin/room/rescue', { mode: 'apply', code: 'WKMN', exp }, { 'x-sp-admin-sig': sign('WKMN', exp) });

@@ -258,7 +258,8 @@ function handleAdminRoomRescue(req, res, health, log, trustProxy) {
           const out = await persister.rescueCandidates();
           if (!out.ok) { sendJson(req, res, 500, { ok: false, error: out.error || 'list_failed' }); resolve(); return; }
           log.info(`[http] tombstone list by admin: ${out.tombstones.length} record(s) from ${ip}`);
-          sendJson(req, res, 200, { ok: true, mode: 'list', code, kind: out.kind, now: out.now, tombstones: out.tombstones });
+          // `hidden`：本节点被过滤掉的其它墓碑条数（列表只列保存中的单人深渊回响房）。后台据此如实说明。
+          sendJson(req, res, 200, { ok: true, mode: 'list', code, kind: out.kind, now: out.now, tombstones: out.tombstones, hidden: out.hidden || 0 });
           resolve();
           return;
         }
