@@ -16307,7 +16307,180 @@
           "group": "雷神推进者/IV",
           "portrait": "https://assets.luobomiao.love/assets/char/skin/char_1047_halo2_striker_4.png",
           "portraitE2": "https://assets.luobomiao.love/assets/char/skin/char_1047_halo2_striker_4.png",
-          "avatar": "https://assets.luobomiao.love/assets/char/skin_avatar/char_1047_halo2_striker_4.png"
+          "avatar": "https://assets.luobomiao.love/assets/char/skin_avatar/char_1047_halo2_striker_4.png",
+          "spine": {
+            "front": {
+              "skel": "/assets/spine/op/char_1047_halo2/char_1047_halo2_striker_4/front/char_1047_halo2_striker_4.skel",
+              "atlas": "/assets/spine/op/char_1047_halo2/char_1047_halo2_striker_4/front/char_1047_halo2_striker_4.atlas",
+              "textures": [
+                "/assets/spine/op/char_1047_halo2/char_1047_halo2_striker_4/front/char_1047_halo2_striker_4.png"
+              ],
+              "pma": false,
+              "anims": {
+                "idle": "Idle",
+                "deploy": "Start",
+                "attack": {
+                  "begin": null,
+                  "loop": "Attack",
+                  "end": null
+                },
+                "attackDown": null,
+                "skill": {
+                  "begin": "Skill_1_Begin",
+                  "loop": "Skill_1_Loop",
+                  "end": "Skill_1_End",
+                  "index": 0,
+                  "idle": "Skill_1_Idle"
+                },
+                "die": "Die",
+                "move": null,
+                "stun": null,
+                "skills": {
+                  "0": {
+                    "begin": "Skill_1_Begin",
+                    "loop": "Skill_1_Loop",
+                    "end": "Skill_1_End",
+                    "index": 0,
+                    "idle": "Skill_1_Idle"
+                  },
+                  "1": {
+                    "begin": null,
+                    "loop": "Skill_2",
+                    "end": null,
+                    "index": 1,
+                    "idle": null
+                  },
+                  "2": {
+                    "begin": "Skill_3_Begin",
+                    "loop": "Skill_3_Loop",
+                    "end": "Skill_3_End",
+                    "index": 2,
+                    "idle": "Skill_3_Idle"
+                  }
+                }
+              },
+              "animations": {
+                "Attack": 1.9,
+                "Default": 0,
+                "Die": 1,
+                "Idle": 5.7,
+                "Skill_1_Begin": 0.2,
+                "Skill_1_End": 0.2,
+                "Skill_1_Idle": 1.9,
+                "Skill_1_Loop": 1.9,
+                "Skill_2": 1.9,
+                "Skill_3_Begin": 0.267,
+                "Skill_3_End": 0.2,
+                "Skill_3_Idle": 1.9,
+                "Skill_3_Loop": 1.2,
+                "Start": 1
+              },
+              "events": [
+                "OnAttack",
+                "OnStart"
+              ],
+              "hits": {
+                "Attack": [
+                  0.7
+                ],
+                "Skill_1_Loop": [
+                  0.567
+                ],
+                "Skill_2": [
+                  0.633
+                ],
+                "Skill_3_Loop": [
+                  0.4
+                ]
+              },
+              "bounds": null
+            },
+            "back": {
+              "skel": "/assets/spine/op/char_1047_halo2/char_1047_halo2_striker_4/back/char_1047_halo2_striker_4.skel",
+              "atlas": "/assets/spine/op/char_1047_halo2/char_1047_halo2_striker_4/back/char_1047_halo2_striker_4.atlas",
+              "textures": [
+                "/assets/spine/op/char_1047_halo2/char_1047_halo2_striker_4/back/char_1047_halo2_striker_4.png"
+              ],
+              "pma": false,
+              "anims": {
+                "idle": "Idle",
+                "deploy": "Start",
+                "attack": {
+                  "begin": null,
+                  "loop": "Attack",
+                  "end": null
+                },
+                "attackDown": null,
+                "skill": {
+                  "begin": "Skill_1_Begin",
+                  "loop": "Skill_1_Loop",
+                  "end": "Skill_1_End",
+                  "index": 0,
+                  "idle": "Skill_1_Idle"
+                },
+                "die": null,
+                "move": null,
+                "stun": null,
+                "skills": {
+                  "0": {
+                    "begin": "Skill_1_Begin",
+                    "loop": "Skill_1_Loop",
+                    "end": "Skill_1_End",
+                    "index": 0,
+                    "idle": "Skill_1_Idle"
+                  },
+                  "1": {
+                    "begin": null,
+                    "loop": "Skill_2",
+                    "end": null,
+                    "index": 1,
+                    "idle": null
+                  },
+                  "2": {
+                    "begin": "Skill_3_Begin",
+                    "loop": "Skill_3_Loop",
+                    "end": "Skill_3_End",
+                    "index": 2,
+                    "idle": "Skill_3_Idle"
+                  }
+                }
+              },
+              "animations": {
+                "Attack": 1.9,
+                "Default": 0,
+                "Idle": 5.7,
+                "Skill_1_Begin": 0.2,
+                "Skill_1_End": 0.2,
+                "Skill_1_Idle": 1.9,
+                "Skill_1_Loop": 1.9,
+                "Skill_2": 1.9,
+                "Skill_3_Begin": 0.267,
+                "Skill_3_End": 0.2,
+                "Skill_3_Idle": 1.9,
+                "Skill_3_Loop": 1.2,
+                "Start": 1
+              },
+              "events": [
+                "OnAttack",
+                "OnStart"
+              ],
+              "hits": {
+                "Attack": [
+                  0.7
+                ],
+                "Skill_1_Loop": [
+                  0.567
+                ],
+                "Skill_2": [
+                  0.633
+                ],
+                "Skill_3_Loop": [
+                  0.4
+                ]
+              },
+              "bounds": null
+            }
+          }
         }
       }
     },
