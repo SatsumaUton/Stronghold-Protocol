@@ -22,7 +22,7 @@
 
 import { snapshotMatch, restoreMatch, CHECKPOINT_PREP_END } from '../match/snapshot.js';
 import { createRngFromState } from '../sim/rng.js';
-import { restoreLobby, roomDoc, sessionDoc, soloHoldDoc, LOBBY_DOC_VERSION, SESSION_FIELDS } from './lobbyState.js';
+import { restoreLobby, roomDoc, sessionDoc, soloHoldDoc, LOBBY_DOC_VERSION, SESSION_FIELDS, rescueRoomFromTombstone, tombstoneRescueVerdict } from './lobbyState.js';
 import { TRANSIENT_FAILURES } from './store.js';
 
 /** Default interval between rounds of writes (ms). */
@@ -76,7 +76,7 @@ export class LobbyPersister {
     /** @type {Set<Promise<boolean>>} 正在写的墓碑（关闭时要等它们落完，见 tombstone / close） */
     this.pendingTombstones = new Set();
     this.counts = { captures: 0, captureSkips: 0, docWrites: 0, docFailures: 0, restoredSessions: 0, restoredRooms: 0,
-      restoredMatches: 0, droppedMatches: 0, deleted: 0, tombstones: 0 };
+      restoredMatches: 0, droppedMatches: 0, deleted: 0, tombstones: 0, tombstoneRescues: 0 };
     // every local match the lobby starts offers its safe points here (Lobby.startMatch: opts.onCheckpoint); a cluster
     // lobby rebuilds a lost node's matches from their checkpoints (ClusterLobby.recoverRemote)
     lobby.onCheckpoint = (room, ctx, match, reason) => this.capture(room, match, reason);
@@ -387,12 +387,22 @@ export class LobbyPersister {
   async restore() {
     const loaded = await this.readLobbyAtStartup();
     if (!loaded.ok) return { ok: false, reason: TRANSIENT_FAILURES.has(loaded.error) ? 'unavailable' : 'unreadable' };
-    if (!loaded.value) { this.log.info?.('[persist] no saved lobby: a fresh start'); return { ok: true, sessions: 0, rooms: 0, matches: 0 }; }
-    const doc = loaded.value;
-    if (doc.kind !== (this.cluster ? 'cluster' : 'local')) {
+    const kind = this.cluster ? 'cluster' : 'local';
+    /** 没有存档时的空文档（墓碑回填可能在里面放回房间，见 rescueSavedRuns）。 */
+    const fresh = !loaded.value;
+    let doc = loaded.value;
+    if (fresh) doc = { v: LOBBY_DOC_VERSION, kind, sessions: [], rooms: [] };
+    else if (doc.kind !== kind) {
       this.log.warn?.(`[persist] the saved lobby belongs to a ${doc.kind} server: nothing restored`);
       return { ok: false, reason: 'kind' };
     }
+    // ★ 2026-12-03（维护者：「让墓碑机制真的能救回被误删的房间」）：
+    //   墓碑以前只有人工脚本 `tools/restore-room.mjs` 会读 —— 误删之后没人跑脚本，存档就永远不见了。
+    //   现在读档之前先扫一遍本节点的墓碑，还在 24 小时保存窗口里的单人深潜房直接并回文档，
+    //   检查点也一起写回，然后走下面现成的恢复流程。`liveCodes` 保证不会顶掉现存的活房。
+    let rescued = 0;
+    try { rescued = await this.rescueSavedRuns(doc); } catch (e) { this.log.warn?.(`[persist] tombstone rescue failed (${e?.message || e})`); }
+    if (fresh && !rescued) { this.log.info?.('[persist] no saved lobby: a fresh start'); return { ok: true, sessions: 0, rooms: 0, matches: 0 }; }
     // every stored record is rewritten (restored) or deleted (not restored) by the first round
     for (const r of doc.sessions) if (typeof r?.playerId === 'string') this.sessionsStored.set(r.playerId, []);
     for (const r of doc.rooms) if (typeof r?.code === 'string') this.roomsStored.set(r.code, []);
@@ -447,6 +457,225 @@ export class LobbyPersister {
     } catch (e) { this.log.warn?.(`[persist] releaseRestoredRooms failed: ${e.message}`); }
     this.log.info?.(`[persist] restored ${result.sessions} session(s) (${result.expired} expired), ${result.rooms} room(s), ${matches} match(es)${this.cluster ? ' being placed' : ''}`);
     return { ...result, matches };
+  }
+
+  /**
+   * 启动读档时把「本节点墓碑里还在 24 小时保存窗口内的单人深潜房」并回文档（见 rescueRoomFromTombstone）。
+   *
+   * 只读本节点前缀（`store` 已经带 `sp:n<N>:`）：天然「只回填本节点」，不会去抢别的节点的存档。
+   * 判据全在 lobbyState 的纯函数里；这里只负责取墓碑、写回检查点、并进 `doc.rooms`。
+   * 会话不补：墓碑里的房间本来就没有会话（重启时会话也没回来），让 restoreLobby 照常按座位恢复。
+   *
+   * @param {any} doc 读回来的（或新建的）大厅文档，就地修改
+   * @returns {Promise<number>} 救回的房间数
+   */
+  async rescueSavedRuns(doc) {
+    if (!this.store || typeof this.store.listTombstones !== 'function' || typeof this.store.loadTombstone !== 'function') return 0;
+    const listed = await this.store.listTombstones();
+    if (!listed.ok || !Array.isArray(listed.value) || !listed.value.length) return 0;
+    const kind = this.cluster ? 'cluster' : 'local';
+    const now = this.now();
+    const liveCodes = new Set(Array.isArray(doc.rooms) ? doc.rooms.map((r) => r && r.code).filter(Boolean) : []);
+    // 文档里已经有的房间对应的账号：同一账号不再救第二间（与后台手动恢复同一条口径）。
+    const liveAccounts = new Set();
+    for (const r of Array.isArray(doc.rooms) ? doc.rooms : []) {
+      for (const s of Array.isArray(r && r.seats) ? r.seats : []) {
+        if (s && !s.isBot && !s.left && s.accountId != null) liveAccounts.add(String(s.accountId));
+      }
+    }
+    let rescued = 0;
+    for (const code of listed.value) {
+      try {
+        if (liveCodes.has(code)) continue;              // 文档里已经有这间房：以现存的为准
+        const loaded = await this.store.loadTombstone(code);
+        if (!loaded.ok || !loaded.value) continue;
+        const hit = rescueRoomFromTombstone({ tomb: loaded.value, kind, now, liveCodes, liveAccounts });
+        if (!hit) continue;
+        // 检查点先写回（房间文档的 `match` 引用要能找得到它，否则 restoreLocal 会判「missing」）
+        if (hit.checkpoint && typeof this.store.saveCheckpoint === 'function') {
+          const saved = await this.store.saveCheckpoint(hit.checkpoint.id, hit.checkpoint.json);
+          if (!saved) { this.log.warn?.(`[persist] ${code}: tombstone rescue skipped (checkpoint write failed)`); continue; }
+          // 重启后第一轮 flush 会删掉「文档不再提到」的检查点 —— 刚救回来的这个必须先摘掉，否则白救。
+          this.written.delete(hit.checkpoint.id);
+        }
+        doc.rooms.push(hit.room);
+        liveCodes.add(code);
+        const acct = Array.isArray(hit.room.seats)
+          ? (hit.room.seats.find((s) => s && !s.isBot) || {}).accountId : null;
+        if (acct != null) liveAccounts.add(String(acct));
+        rescued++;
+        const until = Number(hit.room.soloHold?.until) || 0;
+        this.log.info?.(`[persist] ${code} 从墓碑救回保存中的单人深潜房（保存窗口至 ${new Date(until).toISOString()}）`);
+      } catch (e) { this.log.warn?.(`[persist] tombstone ${code}: rescue failed (${e?.message || e})`); }
+    }
+    if (rescued) this.counts.tombstoneRescues = (this.counts.tombstoneRescues || 0) + rescued;
+    return rescued;
+  }
+
+  /**
+   * 本节点「还活着 / 存档里已经有」的房号。
+   *
+   * 两个来源：大厅内存里的、已经写进 Redis 的。只看内存会漏掉「刚被回收、下一轮 flush 才删文档」的房；
+   * 而「本进程写过、但 Redis 可能已删」的 `roomsStored` 只是记账，不能当成事实（Redis 写失败时会留下
+   * 空记录），所以这里不读它 —— 否则会把已经不在的房误判成「还活着」，拒绝掉该救的墓碑。
+   * @returns {Promise<{ memory: Set<string>, stored: Set<string>, all: Set<string> }>}
+   */
+  async liveRoomCodes() {
+    const memory = new Set(this.lobby.rooms ? [...this.lobby.rooms.keys()] : []);
+    const stored = new Set();
+    try {
+      const read = await this.store.hashRead('lobby:rooms');
+      if (read.ok && read.value) for (const code of read.value.keys()) stored.add(code);
+    } catch { /* 读不到就以内存为准 */ }
+    return { memory, stored, all: new Set([...memory, ...stored]) };
+  }
+
+  /**
+   * 大厅里已经有房间的账号 id（同一账号不再救第二间；与 `oneRoomPerAccount` 同一条口径）。
+   *
+   * 内存里的房间 + 已经写进 Redis 的房间文档都要算：误删之后玩家又建了一间房，那一间可能还没进内存
+   * （刚由别的进程写入 / 刚 flush），只看内存会漏掉，救回来就变成两间房。
+   * @returns {Promise<Set<string>>}
+   */
+  async liveAccountIds() {
+    const out = new Set();
+    const collect = (doc) => {
+      const seats = Array.isArray(doc && doc.seats) ? doc.seats : [];
+      for (const s of seats) {
+        if (s && !s.isBot && s.left !== true && s.accountId != null) out.add(String(s.accountId));
+      }
+    };
+    for (const room of this.lobby.rooms?.values?.() || []) {
+      if (!room || room.disposed) continue;
+      const humans = typeof room.activeHumans === 'function'
+        ? room.activeHumans()
+        : (Array.isArray(room.seats) ? room.seats.filter((s) => s && !s.isBot && !s.left) : []);
+      for (const s of humans) if (s && !s.isBot && !s.left && s.accountId != null) out.add(String(s.accountId));
+    }
+    try {
+      const read = await this.store.hashRead('lobby:rooms');
+      if (read.ok && read.value) for (const doc of read.value.values()) collect(doc);
+    } catch { /* 读不到就以内存为准 */ }
+    return out;
+  }
+  /** 一条墓碑 → 后台列表 / 接口回报的摘要（不含 room 全文，避免把整局存档丢给页面）。 */
+  tombstoneSummary(tomb, hit, code) {
+    const room = tomb && tomb.room && typeof tomb.room === 'object' ? tomb.room : null;
+    const seat = room && Array.isArray(room.seats) ? room.seats.find((s) => s && typeof s === 'object' && !s.isBot) : null;
+    const hold = room && room.soloHold && typeof room.soloHold === 'object' ? room.soloHold : null;
+    return {
+      code: String(code || (room && room.code) || ''),
+      at: Number(tomb && tomb.at) || 0,
+      reason: typeof (tomb && tomb.reason) === 'string' ? tomb.reason : null,
+      kind: typeof (tomb && tomb.kind) === 'string' ? tomb.kind : null,
+      ok: hit.ok === true,
+      why: hit.ok === true ? null : (hit.why || null),
+      hasCheckpoint: !!(tomb && tomb.checkpoint && typeof tomb.checkpoint.id === 'string'
+        && typeof tomb.checkpoint.json === 'string'),
+      room: room ? {
+        code: typeof room.code === 'string' ? room.code : null,
+        mode: typeof room.mode === 'string' ? room.mode : null,
+        variant: typeof room.variant === 'string' ? room.variant : null,
+        difficulty: typeof room.difficulty === 'string' ? room.difficulty : null,
+        matchCount: Number(room.matchCount) || 0,
+        round: Number(room.liveRound) || 0,
+        matchLive: room.matchLive === true,
+        name: seat && typeof seat.name === 'string' ? seat.name : '',
+        ...(hold ? { soloHold: {
+          since: Number(hold.since) || 0,
+          until: Number(hold.until) || 0,
+          windowMs: Number(hold.windowMs) || 0,
+        } } : {}),
+      } : null,
+    };
+  }
+
+  /**
+   * 后台「保存房恢复」的**只读**列表：本节点墓碑逐条给出判定。
+   *
+   * 判据复用 `lobbyState.tombstoneRescueVerdict`（启动回填 / 手动写回都调它），所以
+   * 「列表上显示能恢复」和「点下去真的能恢复」不会各写一套而跑偏。列表**不过滤**不能救的墓碑：
+   * 运维需要看到它为什么不能救（`why` 由界面翻译成中文）。
+   *
+   * @returns {Promise<{ ok: true, kind: string, now: number, tombstones: any[] }
+   *   | { ok: false, error: string }>}
+   */
+  async rescueCandidates() {
+    if (!this.store || typeof this.store.listTombstones !== 'function' || typeof this.store.loadTombstone !== 'function') {
+      return { ok: false, error: 'no_store' };
+    }
+    const listed = await this.store.listTombstones();
+    if (!listed.ok) return { ok: false, error: listed.error || 'list_failed' };
+    const kind = this.cluster ? 'cluster' : 'local';
+    const now = this.now();
+    const live = await this.liveRoomCodes();
+    const liveAccounts = await this.liveAccountIds();
+    const tombstones = [];
+    for (const code of listed.value || []) {
+      let loaded;
+      try { loaded = await this.store.loadTombstone(code); } catch { loaded = { ok: false }; }
+      if (!loaded || !loaded.ok || !loaded.value) continue;
+      const hit = tombstoneRescueVerdict({ tomb: loaded.value, kind, now, liveCodes: live.all, liveAccounts });
+      tombstones.push({
+        ...this.tombstoneSummary(loaded.value, hit, code),
+        // 列表要能区分三种「不救」：正活着、已写回等重启、真的过期/放弃。
+        live: live.memory.has(code) || live.stored.has(code),
+        saved: live.stored.has(code) && !live.memory.has(code),
+      });
+    }
+    return { ok: true, kind, now, tombstones };
+  }
+
+  /**
+   * 把一条墓碑**写回存档**（房间文档 + 检查点）。只写不重建：
+   * 与 `tools/restore-room.mjs` 完全同一条路径 —— 该节点下次重启时 `restoreLobby` 真正把房间接回来
+   * （有检查点就连这一局一起续上）。运行期不往 `lobby.rooms` 里塞半成品房间：`roomFrom` 是启动期路径，
+   * 它要求会话表，运行期硬塞只会得到一个没有座位、随后被 sweep 收掉的空壳。
+   *
+   * 判据、活房去重、账号去重与启动回填一模一样（`tombstoneRescueVerdict`）。
+   *
+   * @param {string} codeIn
+   * @returns {Promise<{ ok: true, code: string, kind: string, needsRestart: true, checkpoint: boolean,
+   *   room: any } | { ok: false, why: string }>}
+   */
+  async rescueTombstone(codeIn) {
+    if (!this.store || typeof this.store.loadTombstone !== 'function' || typeof this.store.hashUpdate !== 'function') {
+      return { ok: false, why: 'no_store' };
+    }
+    const code = String(codeIn || '').trim().toUpperCase();
+    if (!/^[A-Z]{4}$/.test(code)) return { ok: false, why: 'bad_code' };
+    const loaded = await this.store.loadTombstone(code);
+    if (!loaded.ok) return { ok: false, why: 'unreadable' };
+    if (!loaded.value) return { ok: false, why: 'no_tombstone' };
+    const kind = this.cluster ? 'cluster' : 'local';
+    const now = this.now();
+    const live = await this.liveRoomCodes();
+    const liveAccounts = await this.liveAccountIds();
+    const hit = tombstoneRescueVerdict({ tomb: loaded.value, kind, now, liveCodes: live.all, liveAccounts });
+    if (!hit.ok) return { ok: false, why: hit.why };
+    // 检查点先写：房间文档里的 `match` 引用要能在重启时找到它，否则 restoreLocal 会判 missing。
+    if (hit.checkpoint) {
+      const saved = await this.store.saveCheckpoint(hit.checkpoint.id, hit.checkpoint.json);
+      if (!saved) return { ok: false, why: 'checkpoint_write_failed' };
+    }
+    // 这间房刚被本进程回收过：`roomsStored` 还记着它，下一轮 flush 会把它当 goneRooms **再删一次**。
+    // 先等在飞的那轮 flush 跑完（它的 HDEL 是针对旧状态的），再忘掉这条记录 —— 之后起飞的 flush 就不会
+    // 再把我们刚写回的文档删掉。检查点同理：flush 会删「文档不再提到」的 written 检查点，
+    // 本进程写过的那个必须先摘掉，否则白写。
+    if (this.busy) { try { await this.busy; } catch { /* 在飞那轮成败都不影响本次写回 */ } }
+    // 等 flush 的这段时间里房间可能已经回来了（别的进程/同一账号建房）：再核一次，绝不做第二次写回。
+    const liveAfter = await this.liveRoomCodes();
+    if (liveAfter.all.has(code)) return { ok: false, why: 'live' };
+    this.roomsStored.delete(code);
+    if (hit.checkpoint) this.written.delete(hit.checkpoint.id);
+    const written = await this.store.hashUpdate('lobby:rooms', [[code, JSON.stringify(hit.room)]]);
+    if (!written) return { ok: false, why: 'room_write_failed' };
+    this.counts.tombstoneRescues = (this.counts.tombstoneRescues || 0) + 1;
+    this.log.info?.(`[persist] ${code} 墓碑已写回存档（后台恢复；重启该节点后生效）`);
+    return {
+      ok: true, code, kind, needsRestart: true, checkpoint: !!hit.checkpoint,
+      room: this.tombstoneSummary(loaded.value, hit, code).room,
+    };
   }
 
   /** Keep a restored alliance room but drop its interrupted match (restart → 返回同盟). */

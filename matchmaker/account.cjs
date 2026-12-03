@@ -179,6 +179,7 @@ const ADMIN_PERMISSIONS = [
   //   rooms.close  关闭整个房间（玩家被移出同盟）
   { key: 'rooms.abort', label: '结束对局', desc: '结束房间当前这一局，房间与座位保留', def: false },
   { key: 'rooms.close', label: '关闭房间', desc: '手动关闭任意房间（玩家会被移出同盟）', def: false },
+  { key: 'rooms.rescue', label: '恢复保存房', desc: '把被误回收的「深渊回响」单人保存房写回存档（需重启节点生效）', def: false },
   { key: 'rooms.watch', label: '隐身观战', desc: '不占观战席地进入任意房间观战', def: false },
   { key: 'rooms.maintenance', label: '维护开关', desc: '创建房间 / 开始游戏 / 匹配队友的维护开关', def: false },
   // ⚠ 权限按【管理后台的页签】分组，一个页签一项（维护者 2026-10-29 定的规则）：
@@ -213,7 +214,7 @@ const PERM_PRESETS = [
       'audit.view', 'rooms.view', 'rooms.watch', 'dash.settings'] },
   { id: 'ops', label: '管房间（可关房/结束对局）', desc: '结束对局、关闭房间、隐身观战、维护开关、看日志和节点状态；不能重启节点、不能封禁或改账号',
     keys: ['accounts.view', 'audit.view', 'nodes.view', 'storage.view',
-      'rooms.view', 'rooms.abort', 'rooms.close', 'rooms.watch', 'rooms.maintenance', 'dash.settings'] },
+      'rooms.view', 'rooms.abort', 'rooms.close', 'rooms.rescue', 'rooms.watch', 'rooms.maintenance', 'dash.settings'] },
   { id: 'all', label: '全部（除三项高风险）', desc: '上面全部；「删除账号」「修改权限」「重启节点」属高风险，任何预设都不含，必须手动勾', keys: null },
 ];
 /**
@@ -272,6 +273,71 @@ function adminCan(me, key) {
   if (me.role === 'owner') return true;
   return me.role === 'admin' && Array.isArray(me.perms) && me.perms.includes(key);
 }
+// ---------------- 「被异常销毁的深渊回响单人保存房」恢复（本服新增，独立模块） ----------------
+//
+// 房间早就不在 rooms.json 里，只剩节点 Redis 里的墓碑（`sp:nN:tomb:<房号>`，TTL 24 小时），
+// 所以不能像 close/abort 那样按房间目录找节点：列表要逐台问，写回时前端带上列表里的节点号。
+// 节点侧接口 /admin/room/rescue（server/http/routes.js），鉴权与 close 完全一致（watch-secret HMAC）。
+//
+// ⚠ 写回只把存档放回 Redis；房间真正回来要等该节点重启（恢复只在启动时做，见 tools/restore-room.mjs）。
+//   接口如实回 `needsRestart`，界面必须把这句话说出来。
+const RESCUE_LIST_CODE = 'LIST';
+const RESCUE_WHY_ZH = {
+  live: '房间还活着 / 存档里已经有它',
+  window_passed: '24 小时保存窗口已过',
+  account_has_room: '该账号已有另一间活房',
+  abandoned: '玩家已主动放弃（离开 / 换房）',
+  not_deepecho: '不是「深渊回响」单人房',
+  not_solo: '当时不是单人房',
+  no_room_doc: '墓碑里没有房间文档',
+  bad_tombstone: '墓碑内容损坏',
+  kind: '存档类型不一致（本地 / 集群）',
+  code_mismatch: '墓碑记录的房号与房间文档不一致',
+  no_persistence: '这台节点没有开启存档（SP_REDIS_URL）',
+  no_tombstone: '找不到这条墓碑（可能已经过期）',
+  unreadable: '墓碑读不出来',
+  no_secret: '缺少密钥文件（.secrets/watch-secret）',
+  node_not_ready: '该节点还没重启到最新代码，不支持保存房恢复（需要重启一次）',
+  timeout: '节点无响应',
+  bad_response: '节点返回了无法解析的内容',
+  room_write_failed: '写回房间文档失败（Redis 写入未确认）',
+  checkpoint_write_failed: '写回对局检查点失败（Redis 写入未确认）',
+};
+function rescueWhyZh(why) {
+  const s = String(why || '');
+  if (s.startsWith('intentional:')) return '维护者 / 玩家明确要求删除的房间，不再恢复';
+  return RESCUE_WHY_ZH[s] || s;
+}
+function nodeRescueCall(nodeN, mode, code) {
+  return new Promise((resolve) => {
+    const subject = mode === 'list' ? RESCUE_LIST_CODE : code;
+    let secret = '';
+    try { secret = fs.readFileSync(require('node:path').join(__dirname, '..', '.secrets', 'watch-secret'), 'utf8').trim(); } catch { /* 下面返回 503 */ }
+    if (!secret) return resolve({ status: 503, body: { ok: false, error: 'no_secret' } });
+    const exp = Date.now() + 60_000;
+    const sig = require('node:crypto').createHmac('sha256', secret).update(`${subject}.${exp}`).digest('base64url');
+    const payload = JSON.stringify(mode === 'list' ? { mode, exp } : { mode, code, exp });
+    const req2 = require('node:http').request({
+      host: '127.0.0.1', port: 3000 + nodeN, path: '/admin/room/rescue', method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), 'x-sp-admin-sig': sig },
+      timeout: 8000,
+    }, (r2) => {
+      let b = '';
+      r2.on('data', (c) => { b += c; });
+      r2.on('end', () => {
+        let j = null;
+        try { j = JSON.parse(b); } catch { /* 老代码的 405 HTML 页 */ }
+        if (!j && r2.statusCode === 405) j = { ok: false, error: 'node_not_ready' };
+        resolve({ status: r2.statusCode, body: j || { ok: false, error: 'bad_response' } });
+      });
+    });
+    req2.on('error', (e) => resolve({ status: 0, body: { ok: false, error: String(e && e.code || e) } }));
+    req2.on('timeout', () => { req2.destroy(); resolve({ status: 0, body: { ok: false, error: 'timeout' } }); });
+    req2.write(payload);
+    req2.end();
+  });
+}
+
 // 云端数据 schema：按域校验结构，并提供版本迁移入口（未来加字段时在此补 migrate）
 const PREF_SCHEMA_VERSION = 1;
 /**
@@ -1863,6 +1929,47 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const err = (out.body && out.body.error) || 'abort_failed';
       const status = err === 'no_room' ? 404 : err === 'no_match' ? 409 : out.status >= 400 ? out.status : 502;
       return sendJson(res, status, { ok: false, error: err, node: nodeN });
+    }
+    if (method === 'GET' && pathname === '/api/admin2/rooms/rescue') {
+      if (!adminCan(me3, 'rooms.rescue')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
+      const u0 = new URL(req.url, 'http://x');
+      const only = Number(u0.searchParams.get('node'));
+      const nodes = only >= 1 && only <= 30 ? [only] : Array.from({ length: 30 }, (_, i) => i + 1);
+      const results = await Promise.all(nodes.map((n) => nodeRescueCall(n, 'list', null)));
+      const tombstones = [];
+      const failed = [];
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        const r = results[i];
+        if (r.body && r.body.ok && Array.isArray(r.body.tombstones)) {
+          for (const t of r.body.tombstones) tombstones.push({ ...t, node: n });
+        } else if ((r.body && r.body.error) !== 'no_persistence') {
+          // 没开持久化的节点不算错误（它本来就没有墓碑）；老代码 405 / 无响应才要报出来
+          failed.push({ n, error: (r.body && r.body.error) || `HTTP ${r.status}` });
+        }
+      }
+      tombstones.sort((a, b) => (a.node - b.node) || String(a.code).localeCompare(String(b.code)));
+      return sendJson(res, 200, { ok: true, at: Date.now(), tombstones, nodes: failed });
+    }
+    // 写回一间「深渊回响」单人保存房（独立模块，区别于上面的 close/abort）。
+    // 只写存档，房间要等该节点重启后才真正回来（与 tools/restore-room.mjs 一致）。
+    if (method === 'POST' && pathname === '/api/admin2/rooms/rescue') {
+      if (!adminCan(me3, 'rooms.rescue')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
+      const body = await readBody(req, 4096).catch(() => ({}));
+      if (body && body.confirm !== true) return sendJson(res, 400, { ok: false, error: 'need_confirm' });
+      const code = String(body && body.code || '').trim().toUpperCase();
+      if (!/^[A-Z]{4}$/.test(code)) return sendJson(res, 400, { ok: false, error: 'bad_code' });
+      const nodeN = Number(body && body.node);
+      if (!(nodeN >= 1 && nodeN <= 30)) return sendJson(res, 400, { ok: false, error: 'bad_node' });
+      const out = await nodeRescueCall(nodeN, 'apply', code);
+      if (out.body && out.body.ok) {
+        await audit({ id: me3.admin_id, email: me3.email }, 'rescue-room', code, 'node-' + nodeN, ipOf(req));
+        return sendJson(res, 200, { ok: true, code, node: nodeN,
+          needsRestart: out.body.needsRestart !== false, checkpoint: !!out.body.checkpoint, room: out.body.room || null });
+      }
+      const err = (out.body && out.body.error) || 'rescue_failed';
+      const status = err === 'no_tombstone' || err === 'unreadable' ? 404 : out.status >= 400 ? out.status : 502;
+      return sendJson(res, status, { ok: false, code, node: nodeN, error: err, hint: rescueWhyZh(err) });
     }
     const mn = /^\/api\/admin2\/node\/([0-9]{1,2})\/restart$/.exec(pathname);
     if (mn && method === 'POST') {

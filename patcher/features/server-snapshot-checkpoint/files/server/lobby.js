@@ -962,6 +962,31 @@ export class Lobby {
     return !(seat.connected && !seat.left);     // 有人在玩 → 不是「保存中」
   }
 
+  /**
+   * 保存中的单人深潜房里，这个**座位**是不是由 24 小时保存窗口接管（而不是靠宽限期定时器）。
+   *
+   * ★ 2026-12-03（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
+   *   `savingSoloRoom` 只说「这是一间保存中的单人深潜房」，它**不看座位是不是已经离场**。
+   *   宽限期（`startGrace`）只该对「还会回来重连的普通房间」挂定时器：保存房的座位本来就该是
+   *   `connected:false`，给它挂 60 秒定时器等于给房间挂了个「60 秒后销毁」的开关
+   *   （`removeMember(..., {reason:'timeout'})` → 清座位 → `hasLiveHuman` 判空 → `disposeRoom('empty')`）。
+   *   现场（node-13/node-26）：重启 → `roomFrom` 把会话没回来的座位标 left / 或会话回来了但没连上 →
+   *   `restoreLobby` 挂 `startGrace` → 60 秒后房间连同 24 小时存档一起没。
+   *
+   * 只认**玩家座位**：观战席不属于这局存档，观战者离开照旧走宽限期清理。
+   * @param {Room} room @param {any} seat
+   */
+  savedSeatHolds(room, seat) {
+    try {
+      if (!room || room.disposed || !seat || seat.isBot) return false;
+      if (!this.savingSoloRoom(room)) return false;
+      // 必须真的是这间房的玩家座位（不是 spectators / hiddenSpectators）
+      if (typeof room.seatOf !== 'function' || room.seatOf(seat.playerId) !== seat) return false;
+      if (seat.left) return false;                       // 已经离场：交给常规流程
+      return !!this.savedRunHold(room, this.now());      // 窗口成立（savedRunHoldOf 已判 until > now）
+    } catch { return false; }
+  }
+
   /** 房间是否还在读档期（persister.restore 尚未跑完 / 尚未解除冻结）。 @param {Room} room */
   roomHoldsRestore(room) {
     if (!room || this.disposeHold === true) return false;
@@ -1919,9 +1944,49 @@ case 'room.list': return this.roomList(msg);
         ? msg('游客不能开始独立模拟，请先登录')
         : msg('游客不能创建同盟模拟房间，请先登录'));
     }
+    // ★ 2026-12-03（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
+    //   **必须排在最前面**，早于 `oneRoomPerAccount`（它会直接 disposeRoom(prior,'replaced')）、
+    //   也早于 `accountRoomConflict` / `dropStaleAccountSeats`（它们会清掉 `left:false, connected:false`
+    //   的同账号座位）。这三处都是「建房顺手把旧房收掉」，等走到下面那个原来的守卫位置时，
+    //   存档房早已连同座位和检查点一起没了 —— 重启后重连回来、座位是 `left:false, connected:false`，
+    //   `oneRoomPerAccount` 的 activeHumans() 正好看见它，于是静默删除，玩家只看到「返回房间」不见了。
+    //
+    //   语义与下面那段完全一致：有存档就先拒绝（detail = `saved-run:<房号>:<剩余分钟>`，
+    //   客户端据此弹「返回存档 / 放弃并新建」），只有 `discardSaved:true` 才放行。
+    if (!discardSaved) {
+      const saved = this.savedSoloRoomOf(session);
+      if (saved) {
+        const minutes = Math.max(0, Math.ceil(Number(saved.hold.leftMs) / 60000) || 0);
+        return fail(ERR.ROOM_STARTED, `saved-run:${saved.room.code}:${minutes}`);
+      }
+    } else {
+      // 玩家选择「放弃存档，直接新建」：把那间保存房当场按 abandoned 收掉，
+      // 不能让它在后台又留 24 小时（否则同一账号会同时挂着两间房）。
+      const saved = this.savedSoloRoomOf(session);
+      if (saved) {
+        // ★ 必须**先**把座位标成玩家主动放弃，再回收（顺序不能反：disposeRoom 会把 room 清空）。
+        //   墓碑回填（persister.restore 的自动救援）靠 `seatAbandoned` 排除「玩家已放弃」的房间；
+        //   只写 `disposeRoom` 而不标 leftReason 的话，那张墓碑看起来仍像「还在窗口里」，
+        //   重启时会被自动救回来 —— 玩家刚点的「放弃并新建」等于没生效。
+        try {
+          for (const seat of saved.room.seats || []) {
+            if (!seat || seat.isBot || seat.left) continue;
+            seat.left = true;
+            seat.leftReason = 'left';
+            seat.connected = false;
+          }
+        } catch { /* 标不上也要继续收房 */ }
+        try {
+          if (saved.room.match) this.callMatch(saved.room, 'finish', { victory: false, reason: 'abandoned' });
+        } catch { /* 结算失败不阻塞建房 */ }
+        try { this.disposeRoom(saved.room, 'expired'); } catch { /* ignore */ }
+        this.log?.info?.(`[lobby] ${saved.room.code} 玩家在建房时明确放弃了保存中的单人深潜`);
+      }
+    }
     // ★ 2026-12-02（玩家实测「同一账号同时开两间房」）：一个账号同一时间只能有一间房。
     //   本节点强制：已有房 → 没有对局就直接收掉（disposeRoom），有对局则拒绝（不能把别人正在打的局拆了）。
     //   跨节点的兜底在匹配器侧，下一步补。
+    //   ⚠ 存档守卫已经在上面，所以这里收掉的 prior 一定不是「保存中的单人深潜房」。
     const prior = this.oneRoomPerAccount(session);
     if (prior) {
       if (prior.match) return fail(ERR.BAD_MSG, msg('你已有一间正在进行对局的房间，请先结束或离开它'));
@@ -1992,24 +2057,9 @@ case 'room.list': return this.roomList(msg);
     //   新房一建，旧存档所在的那间房没了人、过了窗口就被回收（WKMN 就是这么丢的）。
     //   现在除非玩家**明确同意放弃**（`discardSaved: true`），否则拒绝并回一个可识别的 detail，
     //   客户端据此弹窗：「返回存档」还是「放弃并新建」。
-    if (!discardSaved) {
-      const saved = this.savedSoloRoomOf(session);
-      if (saved) {
-        const minutes = Math.max(0, Math.ceil(Number(saved.hold.leftMs) / 60000) || 0);
-        return fail(ERR.ROOM_STARTED, `saved-run:${saved.room.code}:${minutes}`);
-      }
-    } else {
-      // 玩家选择「放弃存档，直接新建」：把那间保存房当场按 abandoned 收掉，
-      // 不能让它在后台又留 24 小时（否则同一账号会同时挂着两间房）。
-      const saved = this.savedSoloRoomOf(session);
-      if (saved) {
-        try {
-          if (saved.room.match) this.callMatch(saved.room, 'finish', { victory: false, reason: 'abandoned' });
-        } catch { /* 结算失败不阻塞建房 */ }
-        try { this.disposeRoom(saved.room, 'expired'); } catch { /* ignore */ }
-        this.log?.info?.(`[lobby] ${saved.room.code} 玩家在建房时明确放弃了保存中的单人深潜`);
-      }
-    }
+    //   ⚠ 这段判定已经前移到 `oneRoomPerAccount` 之前（见上面「必须排在最前面」那段）——
+    //     放在这里太晚：先前的 disposeRoom(prior,'replaced') / dropStaleAccountSeats 已经把存档房收掉了，
+    //     守卫到了这里就只能看着一间空房，什么也拦不住（这正是重启后建房丢存档的原因）。
     // A test room exists only when the process switch allowed it. The check runs before the room is built.
     if (test === true && this.testEnabled !== true) return fail(ERR.TEST_DISABLED);
     // the official version (header "Official versions"): resolved above (before the deepecho checks)
@@ -4077,6 +4127,28 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     return info;
   }
 
+  /**
+   * ★ 2026-12-02（玩家：换到另一台已登录的设备，物资调配处显示的还是本机配置）：
+   * `session.diy` 是**按版本分键**的（`{ <slug>: { slotId: pick } }`，见 `diy()` 里的 `storeDiyFor`），
+   * 而客户端的 `diy` 是扁平的一版。`welcome` 要发的是**这台设备当前这一版**的那份，
+   * 所以这里给出该会话所在房间（没有房间时用默认版）对应的 slug。
+   * @param {any} session @returns {string}
+   */
+  diySlugOf(session) {
+    try {
+      const room = this.roomOf(session);
+      const id = room?.version || DEFAULT_VERSION;
+      return versionSlug(versionById(id) || { id, dir: '' });
+    } catch {
+      return versionSlug(versionById(DEFAULT_VERSION) || { id: DEFAULT_VERSION, dir: '' });
+    }
+  }
+
+  /** 该会话在 `slug` 这一版的自选编队 picks（扁平），供 welcome 下发。 @param {any} map @param {string} slug */
+  pickDiyFor(map, slug) {
+    return pickDiyFor(map, slug);
+  }
+
   // ---------------------------------------------------------------------------------------------------
   // Match wiring
   // ---------------------------------------------------------------------------------------------------
@@ -5265,6 +5337,26 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     if (this.freeSpectatorSeat(room, playerId)) return;
     const seat = room.seatOf(playerId);
     if (!seat || seat.isBot || seat.left || room.disposed) return;
+    // ★ 2026-12-03（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
+    //   「系统替他超时」不能吃掉保存中的单人深潜座位。座位一被清成 null，
+    //   savedRunHoldOf / soloHoldOf 就再也算不出窗口（它们都要求「还有 1 个真人座位」），
+    //   房间随即被 hasLiveHuman 判空、disposeRoom('empty')，24 小时存档一起没。
+    //   `startGrace` 的 60 秒宽限期是**唯一**会带 'timeout' 进来的地方，它已经改成不挂这个定时器；
+    //   这里再挡一道，防的是更早挂上、或者别的路径复用了同一个 reason。
+    //   ⚠ 只挡系统原因（timeout / expired）：玩家自己点「离开」或换房（'left' / 'switch'）必须照常松开座位，
+    //     否则他既走不掉、界面还一直显示他在房间里 —— 那等于把「放弃」变成「永远保留」。
+    if ((reason === 'timeout' || reason === 'expired') && !room.match) {
+      // 保存中的单人深潜房，`timeout` / `expired` 都不清座位。
+      // ⚠ `onExpire` 传的 'expired' 例外：那是**会话自己的重连窗口真的过完了**（普通房 15 分钟、
+      //   单人深潜 24 小时），这时窗口本来就已结束，座位该松。区分靠 savedRunHold ——
+      //   它是「还在 24 小时保存窗口里」的唯一判据，窗口过了就返回 null，这里自然放行。
+      try {
+        if (this.savedSeatHolds(room, seat)) {
+          this.log?.info?.(`[lobby] ${room.code} 保存中的单人深潜：${playerId} 超时但不清座位（窗口内，等玩家回来读档）`);
+          return;
+        }
+      } catch { /* 判据出错时按原来的流程走 */ }
+    }
     if (room.match) {
       seat.left = true;
       seat.connected = false;
@@ -5384,6 +5476,19 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
   startGrace(room, seat) {
     const playerId = seat.playerId;
     this.clearGrace(playerId);
+    // ★ 2026-12-03（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
+    //   **保存中的单人深潜房不挂宽限期定时器。** 这个定时器到点会 `removeMember(..., {reason:'timeout'})`，
+    //   而无对局分支会把座位清成 null —— 座位正是「这局存档属于谁、还剩多久」的唯一线索，
+    //   清掉之后 savedRunHoldOf 立刻返回 null、hasLiveHuman 判空、房间被 disposeRoom('empty')。
+    //   重启（restoreLobby 对读回来的房间挨个 startGrace）和「对局结束后 onMatchEnd 再挂一次」都会走到这里，
+    //   于是 24 小时保存被 60 秒宽限期偷偷接管。保存房的人不在是**设计如此**，
+    //   该由 24 小时窗口 / savedRunHold / sweepOldRooms 收口，不该由宽限期踢人。
+    try {
+      if (this.savedSeatHolds(room, seat)) {
+        this.log?.debug?.(`[lobby] ${room.code} 保存中的单人深潜：不给座位 ${playerId} 挂宽限期`);
+        return;
+      }
+    } catch { /* 判据出错时按原来的宽限期走 */ }
     const t = setTimeout(() => {
       this.graceTimers.delete(playerId);
       if (room.disposed || room.match) return;

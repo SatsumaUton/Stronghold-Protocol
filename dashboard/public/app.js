@@ -515,6 +515,155 @@ async function closeRoom(code, node, { humans = 0, running = false, btn = null }
   }
 }
 
+/**
+ * 「被异常销毁的深渊回响单人保存房」恢复 —— 独立模块（不在上面的房间列表里）。
+ *
+ * 列表来自各节点墓碑（`sp:nN:tomb:<房号>`，TTL 24h），房间号早已不在 rooms.json 里，
+ * 所以这里必须逐台节点问，不能按房间目录找。判定在服务端（lobbyState.tombstoneRescueVerdict）
+ * 与启动自动回填共用一套，界面只负责翻译 `why`。
+ *
+ * ⚠ 恢复只写回存档（房间文档 + 检查点），房间真正回来要等该节点重启一次；按钮文案必须说清楚，
+ *   否则运维会以为点完玩家就回去了。
+ */
+const RESCUE_WHY = {
+  live: '房间还活着 / 存档里已经有它',
+  saved: '已写回，等节点重启',
+  window_passed: '24 小时保存窗口已过',
+  account_has_room: '该账号已有另一间活房',
+  abandoned: '玩家已主动放弃（离开 / 换房）',
+  not_deepecho: '不是「深渊回响」单人房',
+  not_solo: '当时不是单人房',
+  no_room_doc: '墓碑里没有房间文档',
+  bad_tombstone: '墓碑内容损坏',
+  kind: '存档类型不一致（本地 / 集群）',
+  code_mismatch: '墓碑记录的房号与房间文档不一致',
+  no_checkpoint: '无对局检查点（房间能回，这一局不能续）',
+};
+function rescueWhyText(t) {
+  if (t.ok) return '可恢复';
+  const why = String(t.why || '');
+  if (why.startsWith('intentional:')) return '明确要求删除（' + why.slice('intentional:'.length) + '）';
+  return RESCUE_WHY[why] || (why || '不能恢复');
+}
+function rescueReasonText(reason) {
+  return ({
+    empty: '空房回收', expired: '24 小时窗口到期', 'node-restarted': '节点重启',
+    shutdown: '进程退出', 'admin-closed': '管理员关房', replaced: '被新房替换', switched: '玩家换房',
+  })[reason] || (reason || '—');
+}
+
+let rescueCache = { at: 0, tombstones: [] };
+
+function updateRescue(out) {
+  rescueCache = { at: Date.now(), tombstones: (out && out.tombstones) || [] };
+  renderRescueTable(out);
+}
+
+function renderRescueTable(out = null) {
+  const body = $('rescue-body');
+  const state = $('rescue-state');
+  const dot = $('rescue-dot');
+  if (!body) return;
+  const rows = rescueCache.tombstones;
+  const recoverable = rows.filter((t) => t.ok).length;
+  if (state) {
+    const at = rescueCache.at ? new Date(rescueCache.at).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+    state.textContent = rows.length
+      ? `${rows.length} 条墓碑 · ${recoverable} 条可恢复${at ? ' · ' + at + ' 扫描' : ''}`
+      : (rescueCache.at ? '没有墓碑（窗口内的保存房都还活着）' : '尚未扫描');
+  }
+  if (dot) {
+    dot.style.background = rows.length ? (recoverable ? '#b79cff' : '#7e9295') : '#4ed8af';
+  }
+  if (out && Array.isArray(out.nodes)) {
+    const bad = out.nodes.filter((x) => !x.ok && x.error && x.error !== 'no_persistence');
+    const hint = $('rescue-hint');
+    if (hint) {
+      hint.textContent = bad.length
+        ? `有 ${bad.length} 台节点没回答（${bad.slice(0, 3).map((x) => 'node-' + x.n + ':' + x.error).join(' · ')}${bad.length > 3 ? ' …' : ''}）`
+        : '被异常回收的「深渊回响」单人保存房（24 小时墓碑）。恢复只写回存档，需重启对应节点后生效。';
+    }
+  }
+  body.innerHTML = rows.length ? rows.map((t) => {
+    const hold = t.room && t.room.soloHold ? t.room.soloHold : null;
+    const until = hold ? Number(hold.until) : 0;
+    const left = until ? until - Date.now() : 0;
+    const windowText = until
+      ? (left > 0 ? '剩 ' + Math.max(1, Math.ceil(left / 3600000)) + ' 小时' : '已过期')
+      : '—';
+    const verdict = t.ok
+      ? '<span class="rescue-verdict is-ok">可恢复</span>'
+      : (t.saved ? '<span class="rescue-verdict is-ok">已写回 · 等重启</span>'
+        : '<span class="rescue-verdict is-no" title="' + esc(rescueWhyText(t)) + '">' + esc(rescueWhyText(t)) + '</span>');
+    const btn = t.ok
+      ? '<button class="rescue-restore" data-restore="' + esc(t.code) + '" data-node="' + Number(t.node) + '"'
+        + ' data-until="' + (until || 0) + '">恢复</button>'
+      : '<span class="rescue-empty">—</span>';
+    const name = t.room && t.room.name ? esc(t.room.name) : '<span class="rescue-empty">—</span>';
+    return '<tr><td><span class="rescue-code">' + esc(t.code) + '</span></td>'
+      + '<td title="node-' + Number(t.node) + '"><span class="room-node">' + esc(NAMES[Number(t.node) - 1] || ('节点 ' + t.node)) + '</span></td>'
+      + '<td>' + name + '</td>'
+      + '<td><span class="muted">' + esc(t.at ? new Date(t.at).toLocaleString('zh-CN', { hour12: false }) : '—') + '</span></td>'
+      + '<td><span class="rescue-reason">' + esc(rescueReasonText(t.reason)) + '</span></td>'
+      + '<td><span class="rescue-reason">' + esc(windowText) + '</span></td>'
+      + '<td>' + (t.hasCheckpoint ? '有' : '<span class="rescue-empty">无</span>') + '</td>'
+      + '<td>' + verdict + '</td>'
+      + '<td>' + btn + '</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="rescue-empty">没有墓碑。窗口内的保存房都还活着，或已经被自动救回。</td></tr>';
+  body.querySelectorAll('[data-restore]').forEach((b) => {
+    b.onclick = () => rescueSavedRoom(b.dataset.restore, Number(b.dataset.node), { btn: b });
+  });
+}
+
+async function loadRescue(node = null) {
+  const btn = $('rescue-refresh');
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '扫描中…'; }
+  try {
+    const qs = node ? `?node=${encodeURIComponent(node)}` : '';
+    const r = await fetch('/api/rooms/rescue' + qs, { cache: 'no-store' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.hint || j.error || `HTTP ${r.status}`);
+    updateRescue(j);
+  } catch (e) {
+    toast('扫描保存房失败：' + (e && e.message ? e.message : e), 6000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+  }
+}
+
+/** 写回一间保存房（只写存档；玩家要等该节点重启后才会真正回到房间）。 */
+async function rescueSavedRoom(code, node, { btn = null } = {}) {
+  let msg = `把保存房 ${code}（node-${node}）写回存档？`;
+  msg += '\n\n房间文档和对局检查点会写回该节点的 Redis。';
+  msg += '\n\n⚠ 真正回到游戏需要**重启 node-' + node + '**（重启只在该节点没有对局时做，见运维区「可以重启的节点」）。';
+  msg += '\n\n重启后玩家在大厅点「恢复对局」即可继续这一局。';
+  if (!confirm(msg)) return;
+  const label = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '写回中…'; }
+  try {
+    const r = await fetch('/api/rooms/rescue', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code, node, confirm: true }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.ok) {
+      toast(`已写回 ${code} 的存档${j.checkpoint ? '（含对局检查点）' : '（无检查点）'} · 重启 node-${node} 后生效`, 6000);
+    } else {
+      const zh = j.hint || {
+        bad_code: '房间号无效', bad_node: '节点号无效', no_secret: '缺少密钥文件',
+        node_not_ready: '节点需要重启才能用这个功能', timeout: '节点无响应',
+      }[j.error] || j.error || `HTTP ${r.status}`;
+      toast(`恢复失败：${zh}`, 6000);
+    }
+  } catch (e) {
+    toast('恢复失败：' + (e && e.message ? e.message : e), 6000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = label; }
+    loadRescue(node);
+  }
+}
+
 async function protectionAction(action, ip, btn) {
   const label = btn ? btn.textContent : '';  if (btn) { btn.disabled = true; btn.textContent = '执行中…'; }
   try {
@@ -647,6 +796,20 @@ $('consistency-check').onclick = async (e) => {
 $('logs-close').onclick = closeLogs;
 $('logs').onclick = (e) => { if (e.target.id === 'logs') closeLogs(); };
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLogs(); });
+
+// 保存房恢复：独立模块，按需加载（进「匹配与房间」页签时扫一次，之后手动刷新）
+$('rescue-refresh').onclick = () => loadRescue();
+let rescueAutoLoaded = false;
+function rescueOnShown() {
+  const bar = $('rescue-bar');
+  if (!bar || bar.classList.contains('tab-hidden')) return;
+  // 第一次进这个页签扫一次；之后回到该页签时，缓存超过 1 分钟就再扫一次（列表是只读的，扫了没副作用）。
+  if (rescueAutoLoaded && Date.now() - rescueCache.at < 60_000) return;
+  rescueAutoLoaded = true;
+  loadRescue();
+}
+window.addEventListener('dash:tab', (e) => { if (e.detail === 'match') rescueOnShown(); });
+setTimeout(rescueOnShown, 800);
 
 let timer = setInterval(() => { if ($('auto').checked) refresh(); }, 3000);
 $('auto').onchange = () => { if ($('auto').checked) refresh(); };

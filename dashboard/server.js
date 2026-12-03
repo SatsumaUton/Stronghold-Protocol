@@ -866,16 +866,17 @@ async function opsRestartAll(opts = {}) {
  * 读不到任何一项时返回 ok:true（宁可发出去让它自然报 405，也不要凭空拦住维护者），
  * 但能判断出来的时候要说清楚 —— 否则维护者只会看到一个 405 和一句「关闭失败」。
  * @param {number} n
+ * @param {string} [what] 能力名（提示语用；默认「关闭房间接口」）
  * @returns {{ ok: boolean, why?: string }}
  */
-function roomCloseCapable(n) {
+function roomCloseCapable(n, what = '关闭房间接口') {
   let mtime = 0;
   try { mtime = fs.statSync(path.join(BASE, `node-${n}`, 'server', 'http', 'routes.js')).mtimeMs; } catch { return { ok: true }; }
   const proc = processStarts().get(n);
   if (!proc) return { ok: true };                 // 查不到启动时间就不拦
   if (proc >= mtime) return { ok: true };
   return { ok: false, why: `node-${n} 的进程启动于 ${new Date(proc).toLocaleString('zh-CN', { hour12: false })}，`
-    + `早于关闭房间接口的上线时间（${new Date(mtime).toLocaleString('zh-CN', { hour12: false })}）。`
+    + `早于${what}的上线时间（${new Date(mtime).toLocaleString('zh-CN', { hour12: false })}）。`
     + '这台节点需要重启一次才能用这个功能。' };
 }
 
@@ -990,6 +991,133 @@ function closeRoom(codeIn, nodeIn) { return adminRoomAction('close', codeIn, nod
 
 /** 只结束当前这一局，房间和座位都留下，玩家可以缓一下再重新开局。 */
 function abortMatch(codeIn, nodeIn) { return adminRoomAction('abort', codeIn, nodeIn); }
+
+// ===================================================================
+// 「被异常销毁的深渊回响单人保存房」恢复（独立模块，和上面的房间列表无关）
+//
+// 数据只存在节点的墓碑里（`sp:nN:tomb:<房号>`，TTL 24 小时），房间号早已不在 rooms.json 里，
+// 所以这里**不能**像 close/abort 那样按房间目录找节点 —— 列表要逐台节点问，写回时前端带上列表里的节点号。
+// 节点侧接口是 /admin/room/rescue（server/http/routes.js），鉴权与 close 完全一致。
+//
+// ⚠ 写回只把存档放回 Redis；房间真正回来要等该节点重启（恢复只在启动时做，见 tools/restore-room.mjs）。
+//   界面必须把这句话说出来，不能让人以为点完按钮玩家就已经回去了。
+// ===================================================================
+const RESCUE_LIST_CODE = 'LIST';           // list 模式没有房号：用合法哨兵参与签名
+
+function adminSecretOfNode() {
+  try { return fs.readFileSync(path.join(BASE, '.secrets', 'watch-secret'), 'utf8').trim(); } catch { return ''; }
+}
+
+/**
+ * 向一台节点发 /admin/room/rescue（list 或 apply）。
+ * @param {'list'|'apply'} mode @param {string} [code] @param {number} nodeN
+ * @returns {Promise<{ ok: boolean, status: number, body: any, node: number }>}
+ */
+function nodeRescueRequest(mode, code, nodeN) {  return new Promise((resolve) => {
+    const subject = mode === 'list' ? RESCUE_LIST_CODE : code;
+    const secret = adminSecretOfNode();
+    if (!secret) return resolve({ ok: false, status: 503, body: { ok: false, error: 'no_secret' }, node: nodeN });
+    // 列表是只读的：老节点回 405 也无所谓（如实记一笔即可），不必为 30 台节点去读 pm2 进程启动时间。
+    if (mode !== 'list') {
+      const cap = roomCloseCapable(nodeN, '保存房恢复接口');
+      if (!cap.ok) return resolve({ ok: false, status: 409, body: { ok: false, error: 'node_not_ready', hint: cap.why }, node: nodeN });
+    }
+    const exp = Date.now() + 60_000;
+    const sig = crypto.createHmac('sha256', secret).update(`${subject}.${exp}`).digest('base64url');
+    const payload = JSON.stringify(mode === 'list' ? { mode, exp } : { mode, code, exp });
+    const req = http.request({
+      host: '127.0.0.1', port: 3000 + nodeN, path: '/admin/room/rescue', method: 'POST', timeout: 8000,
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload), 'x-sp-admin-sig': sig },
+    }, (r) => {
+      let b = '';
+      r.on('data', (c) => { b += c; });
+      r.on('end', () => {
+        let j = null;
+        try { j = JSON.parse(b); } catch { /* 非 JSON（老代码的 405 HTML 页） */ }
+        if (!j && r.statusCode === 405) j = { ok: false, error: 'node_not_ready' };
+        resolve({ ok: !!(j && j.ok), status: r.statusCode || 502, body: j || { ok: false, error: 'bad_response' }, node: nodeN });
+      });
+    });
+    req.on('error', (e) => resolve({ ok: false, status: 0, body: { ok: false, error: String((e && e.code) || e) }, node: nodeN }));
+    req.on('timeout', () => { req.destroy(); resolve({ ok: false, status: 0, body: { ok: false, error: 'timeout' }, node: nodeN }); });
+    req.write(payload);
+    req.end();
+  });
+}
+
+/**
+ * 列出墓碑里的保存房。`nodeIn` 给了就只问那台，否则逐台问 1–30 并合并。
+ * 只读操作，不会改动任何东西 —— 刷新列表时可以随便点。
+ * @param {number|string|null} [nodeIn]
+ * @returns {Promise<{ ok: true, at: number, tombstones: any[], nodes: { n: number, ok: boolean, error?: string, hint?: string }[] }>}
+ */
+async function rescueRoomsList(nodeIn = null) {
+  const only = Number(nodeIn);
+  const nodes = only >= 1 && only <= 30
+    ? [only]
+    : Array.from({ length: NODES }, (_, i) => i + 1);
+  const results = await Promise.all(nodes.map((n) => nodeRescueRequest('list', null, n)));
+  const tombstones = [];
+  const perNode = [];
+  for (const r of results) {
+    if (r.ok && Array.isArray(r.body.tombstones)) {
+      perNode.push({ n: r.node, ok: true });
+      for (const t of r.body.tombstones) tombstones.push({ ...t, node: r.node });
+    } else {
+      // 老节点没有这个接口（回 405 HTML）、节点没开持久化（回 no_persistence）：如实记下，但不挡其它节点
+      const error = (r.body && r.body.error) || (r.status === 405 ? 'node_not_ready' : `HTTP ${r.status}`);
+      perNode.push({ n: r.node, ok: false, error, ...(r.body && r.body.hint ? { hint: r.body.hint } : {}) });
+    }
+  }
+  tombstones.sort((a, b) => (a.node - b.node) || String(a.code).localeCompare(String(b.code)));
+  return { ok: true, at: Date.now(), tombstones, nodes: perNode };
+}
+
+/**
+ * 把一间墓碑保存房写回该节点的存档（房间文档 + 检查点）。
+ * @param {string} codeIn @param {number} nodeIn
+ * @returns {Promise<{ ok: boolean, code?: string, node?: number, needsRestart?: boolean, checkpoint?: boolean, room?: any,
+ *   status?: number, error?: string, hint?: string }>}
+ */
+async function rescueRoom(codeIn, nodeIn) {
+  const code = String(codeIn || '').trim().toUpperCase();
+  if (!/^[A-Z]{4}$/.test(code)) return { ok: false, status: 400, error: 'bad_code' };
+  const nodeN = Number(nodeIn);
+  if (!(nodeN >= 1 && nodeN <= 30)) return { ok: false, status: 400, error: 'bad_node' };
+  const r = await nodeRescueRequest('apply', code, nodeN);
+  if (r.ok) {
+    return { ok: true, code, node: nodeN, needsRestart: r.body.needsRestart !== false,
+      checkpoint: !!r.body.checkpoint, room: r.body.room || null };
+  }
+  const why = (r.body && r.body.error) || 'rescue_failed';
+  return { ok: false, status: r.status || 502, error: why, node: nodeN,
+    hint: (r.body && r.body.hint) || explainRescueError(r.status, r.body, nodeN, why) };
+}
+
+/** 把节点的拒绝原因翻译成人能看懂的话（`why` 来自 lobbyState.tombstoneRescueVerdict）。 */
+function explainRescueError(status, body, nodeN, whyIn) {
+  const why = whyIn || (body && body.error) || '';
+  if (status === 405) return `node-${nodeN} 还没重启到最新代码，不支持保存房恢复（该节点需要重启一次）`;
+  if (status === 0) return `node-${nodeN} 无响应`;
+  if (why === 'no_persistence') return '这台节点没有开启存档（SP_REDIS_URL），没有墓碑可恢复';
+  if (why === 'no_tombstone' || why === 'unreadable') return '找不到这条墓碑（可能已经过期，或本来就没写成功）';
+  if (why === 'live') return '这间房现在还在（或存档里已经有它），以现存的为准，不覆盖';
+  if (why === 'window_passed') return '24 小时保存窗口已经过了，不再恢复';
+  if (why === 'account_has_room') return '这个账号已经有另一间活房，恢复会变成两间房';
+  if (why === 'abandoned') return '玩家已经主动放弃（离开 / 换房），不再恢复';
+  if (why === 'not_deepecho') return '不是「深渊回响」单人房，没有 24 小时保存';
+  if (why === 'not_solo') return '不是单人房（这间房当时有多个真人）';
+  if (why && why.startsWith('intentional:')) return '这是维护者 / 玩家明确要求删除的房间，自动恢复不会翻掉这个决定';
+  if (why === 'kind') return '墓碑与这台节点的存档类型（本地 / 集群）不一致';
+  if (why === 'code_mismatch') return '墓碑记录的房号与房间文档不一致，不敢写回';
+  if (why === 'no_room_doc' || why === 'bad_tombstone') return '墓碑内容不完整，救不回来';
+  if (why === 'bad_code') return '房间号无效';
+  if (why === 'bad_node') return '节点号无效';
+  if (why === 'no_secret') return '缺少密钥文件（.secrets/watch-secret）';
+  if (why === 'rescue_failed' || why === 'room_write_failed' || why === 'checkpoint_write_failed') return '写回存档失败（Redis 写入未确认）';
+  return why || `恢复失败（HTTP ${status}）`;
+}
+
 
 /** 立即同步 nginx 的开放列表 = 跑一次 tools/sync-open-nodes.ps1 -Apply。
  *
@@ -1517,6 +1645,31 @@ const server = http.createServer(async (req, res) => {
       if (payload.confirm !== true) return sendJson(res, 400, { error: '需要 confirm:true' });
       const result = await abortMatch(payload.code, payload.node);
       refresh();
+      return sendJson(res, result.ok ? 200 : (result.status || 500), result);
+    });
+    return;
+  }
+
+  // 保存房恢复（独立模块）：列表只读，GET /api/rooms/rescue?node=N（不给 node 就逐台合并）
+  // 状态里的房间列表按 rooms.json 走，墓碑房早已不在那里 —— 所以必须能在前端直接指定节点。
+  if (pathname === '/api/rooms/rescue' && req.method === 'GET') {
+    if (!authorized(req)) return sendJson(res, 401, { error: 'unauthorized' });
+    const nodeParam = url.searchParams.get('node');
+    rescueRoomsList(nodeParam).then((out) => sendJson(res, 200, out))
+      .catch((e) => sendJson(res, 500, { ok: false, error: 'rescue_list_failed', hint: String((e && e.message) || e) }));
+    return;
+  }
+  // 写回一间保存房：POST /api/rooms/rescue { code, node, confirm:true }
+  // ⚠ 只写回存档，房间要等该节点重启后才真正回来（与 tools/restore-room.mjs 一致）。
+  if (pathname === '/api/rooms/rescue' && req.method === 'POST') {
+    if (!authorized(req)) return sendJson(res, 401, { error: 'unauthorized' });
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 4096) req.destroy(); });
+    req.on('end', async () => {
+      let payload = {};
+      try { payload = JSON.parse(body || '{}'); } catch { return sendJson(res, 400, { error: 'bad json' }); }
+      if (payload.confirm !== true) return sendJson(res, 400, { error: '需要 confirm:true' });
+      const result = await rescueRoom(payload.code, payload.node);
       return sendJson(res, result.ok ? 200 : (result.status || 500), result);
     });
     return;

@@ -216,6 +216,74 @@ function handleAdminRoomAbort(req, res, health, log, trustProxy) {
 }
 
 /**
+ * 本服：POST /admin/room/rescue { mode, code, exp } + 头 x-sp-admin-sig
+ *
+ * 「被异常销毁的深渊回响单人保存房」恢复：墓碑（`tomb:<房号>`）里还留着被回收那一刻的房间文档和
+ * 对局检查点。`mode:'list'` 列出本节点墓碑与判定，`mode:'apply'` 把其中一间写回存档。
+ * **单独一个接口 / 独立模块**：不进房间列表，也不走 close/abort 的路径（那两间是活房）。
+ *
+ * 签名与 close / abort 完全一致（loopback + 60 秒 HMAC）。`list` 模式没有房号可签，用一个
+ * 合法哨兵 `LIST` 参与签名；它只读，不会碰到任何房。
+ *
+ * ⚠ 写回后**必须重启该节点**才生效：恢复只在启动时做（`persister.restore` → `restoreLobby`），
+ *   和 `tools/restore-room.mjs` 的提示一模一样。接口如实回报 `needsRestart:true`，不假装已经回到游戏。
+ */
+function handleAdminRoomRescue(req, res, health, log, trustProxy) {
+  return new Promise((resolve) => {
+    const ip = clientAddress(req, trustProxy).ip;
+    if (!isLocalIp(ip)) { sendJson(req, res, 403, { ok: false, error: 'forbidden' }); resolve(); return; }
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 4096) req.destroy(); });
+    req.on('end', async () => {
+      let payload;
+      try { payload = JSON.parse(body || '{}'); } catch { sendJson(req, res, 400, { ok: false, error: 'bad_json' }); resolve(); return; }
+      const mode = payload.mode === 'list' ? 'list' : 'apply';
+      const code = mode === 'list' ? 'LIST' : String(payload.code || '').toUpperCase();
+      const exp = Number(payload.exp);
+      const sig = String(req.headers['x-sp-admin-sig'] || '');
+      // 房号与 store / lobbyState 的 ROOM_RE 同一条口径：4 个大写字母（`LIST` 是 list 模式的哨兵）。
+      if (!/^[A-Z]{4}$/.test(code)) { sendJson(req, res, 400, { ok: false, error: 'bad_code' }); resolve(); return; }
+      if (!Number.isFinite(exp) || exp < Date.now() || exp > Date.now() + 300_000) {
+        sendJson(req, res, 400, { ok: false, error: 'bad_exp' }); resolve(); return;
+      }
+      if (!verifyAdminSig(code, exp, sig)) { sendJson(req, res, 403, { ok: false, error: 'bad_sig' }); resolve(); return; }
+      // 能力只从 lobby 暴露的持久化句柄取（server/index.js 的 `lobby.persistence`）—— 路由不直接 import store。
+      const lobby = health && health.lobby;
+      const persister = lobby && lobby.persistence && lobby.persistence.persister;
+      if (!persister || typeof persister.rescueCandidates !== 'function') {
+        sendJson(req, res, 503, { ok: false, error: 'no_persistence' }); resolve(); return;
+      }
+      try {
+        if (mode === 'list') {
+          const out = await persister.rescueCandidates();
+          if (!out.ok) { sendJson(req, res, 500, { ok: false, error: out.error || 'list_failed' }); resolve(); return; }
+          log.info(`[http] tombstone list by admin: ${out.tombstones.length} record(s) from ${ip}`);
+          sendJson(req, res, 200, { ok: true, mode: 'list', code, kind: out.kind, now: out.now, tombstones: out.tombstones });
+          resolve();
+          return;
+        }
+        const out = await persister.rescueTombstone(code);
+        if (!out.ok) {
+          const status = out.why === 'no_tombstone' || out.why === 'unreadable' ? 404 : 409;
+          log.info(`[http] tombstone ${code} rescue refused (${out.why}) from ${ip}`);
+          sendJson(req, res, status, { ok: false, code, error: out.why });
+          resolve();
+          return;
+        }
+        log.info(`[http] tombstone ${code} written back for restore by admin from ${ip}`);
+        sendJson(req, res, 200, { ok: true, mode: 'apply', code, kind: out.kind,
+          needsRestart: out.needsRestart, checkpoint: out.checkpoint, room: out.room });
+      } catch (e) {
+        log.error('[http] admin rescue failed', e);
+        sendJson(req, res, 500, { ok: false, error: 'rescue_failed' });
+      }
+      resolve();
+    });
+    req.on('error', () => { resolve(); });
+  });
+}
+
+/**
  * @param {{ serveStatic: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse,
  *             rawPath: string, query: string) => Promise<void>,
  *           health: Parameters<typeof healthReport>[0], log: object, trustProxy?: 'auto' | boolean,
@@ -245,6 +313,12 @@ export function createRequestHandler({ serveStatic, health, log, trustProxy = 'a
     }
     if (parts.rawPath === '/admin/room/abort' && req.method === 'POST') {
       await handleAdminRoomAbort(req, res, health, log, trustProxy);
+      return;
+    }
+    // 本服：被误删的「深渊回响」单人保存房恢复（独立模块，不在房间列表里，见 lobbyState.tombstoneRescueVerdict）。
+    //   POST /admin/room/rescue  { mode:'list'|'apply', code, exp }   头 x-sp-admin-sig
+    if (parts.rawPath === '/admin/room/rescue' && req.method === 'POST') {
+      await handleAdminRoomRescue(req, res, health, log, trustProxy);
       return;
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {

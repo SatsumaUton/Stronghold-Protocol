@@ -83,6 +83,25 @@
 #rooms-bar .rooms-table thead th:nth-child(6),#rooms-bar .rooms-table thead th:nth-child(8),#rooms-bar .rooms-table thead th:nth-child(9),#rooms-bar .rooms-table thead th:nth-child(10){text-align:center}
 #rooms-bar .rooms-table tbody td:nth-child(6),#rooms-bar .rooms-table tbody td:nth-child(8),#rooms-bar .rooms-table tbody td:nth-child(9),#rooms-bar .rooms-table tbody td:nth-child(10){text-align:center}
 @media(max-width:760px){#rooms-bar .rooms-table{min-width:980px}}
+/* 保存房恢复：独立 section（不在房间列表里）。配色跟「深渊回响」的紫色保持一致。 */
+#rescue-bar .ngx-info{flex-wrap:wrap}
+#rescue-bar .rooms-table-wrap{margin-top:10px;border:1px solid var(--line);border-radius:12px;overflow:auto;background:rgba(8,14,18,.35)}
+#rescue-bar .rescue-table{width:100%;min-width:980px;border-collapse:separate;border-spacing:0;font-size:13px}
+#rescue-bar .rescue-table thead th{position:sticky;top:0;z-index:1;padding:10px 12px;background:#0c171b;color:var(--muted);font-size:11px;font-weight:600;letter-spacing:.08em;text-align:left;white-space:nowrap;border-bottom:1px solid var(--line)}
+#rescue-bar .rescue-table tbody td{padding:10px 12px;border-top:1px solid rgba(120,160,165,.12);vertical-align:middle}
+#rescue-bar .rescue-table tbody tr:first-child td{border-top:0}
+#rescue-bar .rescue-table tbody tr:hover{background:rgba(183,156,255,.06)}
+#rescue-bar .rescue-code{display:inline-flex;align-items:center;padding:2px 7px;border:1px solid rgba(183,156,255,.45);border-radius:6px;background:rgba(183,156,255,.1);color:#d6c4ff;font:600 12px/1.4 ui-monospace,Consolas,monospace;letter-spacing:.08em}
+#rescue-bar .room-node{white-space:nowrap;color:#d8e8e5}
+#rescue-bar .rescue-reason{color:#9fb4b8;font-size:12px}
+#rescue-bar .rescue-verdict{font-size:12px;white-space:nowrap}
+#rescue-bar .rescue-verdict.is-ok{color:#7ff0cf}
+#rescue-bar .rescue-verdict.is-no{color:#ff9caa}
+#rescue-bar .rescue-restore{padding:4px 10px;border:1px solid rgba(183,156,255,.45);border-radius:7px;background:rgba(183,156,255,.1);color:#d6c4ff;font-size:12px;cursor:pointer;white-space:nowrap}
+#rescue-bar .rescue-restore:hover{background:rgba(183,156,255,.2)}
+#rescue-bar .rescue-restore:disabled{opacity:.45;cursor:default}
+#rescue-bar .rescue-empty{color:#667b7e}
+#rescue-bar .rescue-note{margin-top:8px;font-size:12px;color:#8fa4a6}
 </style>
 </head>
 <body>
@@ -163,6 +182,24 @@
     </table>
   </div>
   <div id="roomsPager" class="rooms-pager"></div>
+</section>
+
+<section class="ngx" id="rescue-bar" data-group="match" style="flex-direction:column;align-items:stretch">
+  <div class="ngx-info">
+    <span class="dot" id="rescue-dot"></span>
+    <b>保存房恢复</b>
+    <span id="rescue-state">尚未扫描</span>
+    <span class="muted" id="rescue-hint">被异常回收的「深渊回响」单人保存房（24 小时墓碑）。恢复只写回存档，需重启对应节点后生效。</span>
+    <button id="rescue-refresh" style="margin-left:auto">扫描全部节点</button>
+  </div>
+  <div class="rooms-table-wrap">
+    <table class="rooms-table rescue-table">
+      <thead><tr>
+        <th>房间号</th><th>节点</th><th>玩家</th><th>回收时间</th><th>回收原因</th><th>保存窗口</th><th>检查点</th><th>判定</th><th>操作</th>
+      </tr></thead>
+      <tbody id="rescue-body"></tbody>
+    </table>
+  </div>
 </section>
 
 <section class="ngx" id="ab-bar" data-group="ops">
@@ -401,7 +438,7 @@
 (function () {
   const groups = {
     overview: ['grid', 'trendCard'],
-    match: ['mm-bar', 'rooms-bar'],
+    match: ['mm-bar', 'rooms-bar', 'rescue-bar'],
     settings: ['ttl-bar', 'gate-bar', 'ann-bar', 'ann-board-bar'],
     ops: ['ngx-bar', 'ab-bar', 'consistency-bar', 'ops-bar'],
   };
@@ -416,6 +453,8 @@
       }
     }
     try { localStorage.setItem('dash.tab', g); } catch (e) { /* ignore */ }
+    // 让页面自己的模块（如「保存房恢复」）知道当前是哪个页签，按需加载数据
+    try { window.dispatchEvent(new CustomEvent('dash:tab', { detail: g })); } catch (e) { /* ignore */ }
   }
   buttons.forEach((b) => { b.onclick = () => show(b.dataset.g); });
   let g = 'overview';

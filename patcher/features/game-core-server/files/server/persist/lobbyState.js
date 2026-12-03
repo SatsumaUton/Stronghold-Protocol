@@ -24,7 +24,7 @@ import { Session } from '../net.js';
 // SOLO_RECONNECT_FALLBACK_SEC：单人房「24 小时保存」的兜底时长（官方 singleReconnectTime 缺失时用它）。
 // 这里已经 import 了 Room，同一个模块再多取一个常量不会新增依赖边。
 import { Room } from '../lobby.js';
-import { savedRunHoldOf, soloHoldOf } from '../soloHold.js';
+import { savedRunHoldOf, soloHoldOf, seatAbandoned } from '../soloHold.js';
 import { experimentalOptions, isExperimental } from '../../shared/experimental.js';
 import { DIFFICULTIES, ROOM_CODE_LEN } from '../../shared/constants.js';
 
@@ -62,6 +62,17 @@ const SEAT_FIELDS = ['seat', 'playerId', 'name', 'isBot', 'ready', 'left', 'conn
 
 /** 座位永久离场的原因（room.state / Redis / 控制台同一套词）。 */
 export const LEFT_REASONS = Object.freeze(['afk', 'kicked', 'left', 'expired', 'timeout', 'switch']);
+
+/**
+ * 这些回收原因是**有人明确要删**，墓碑自动救援不能把它们翻回来（维护者 2026-12-03）：
+ *   * `admin-closed` —— 管理后台/接口关房，是维护者的决定；
+ *   * `replaced`     —— 同一账号已经建了新房（`oneRoomPerAccount` 收掉旧房），救回来等于凭空多一间；
+ *   * `switched`     —— 玩家自己换房/离开，旧房他不要了。
+ * 其余（`empty` / `expired` / `node-restarted` / `shutdown` …）都是系统回收，才允许墓碑救援。
+ * 注意 `expired` 在这里**不算**明确删除：窗口到期是系统判断，而救援的判据已经要求
+ * `room.soloHold.until > now` —— 窗口真的过了就救不回来，窗口还在就说明这是误判。
+ */
+export const INTENTIONAL_DISPOSALS = Object.freeze(new Set(['admin-closed', 'replaced', 'switched']));
 
 /** A room the document can carry: not disposed, no gameplay plugins. */
 export function persistableRoom(room) {
@@ -236,6 +247,76 @@ export function soloLikeRoomDoc(r) {
   if (String(r.variant) !== 'deepecho') return false;
   const humans = (Array.isArray(r.seats) ? r.seats : []).filter((s) => plain(s) && !s.isBot && !s.left);
   return humans.length <= 1;
+}
+
+/**
+ * 墓碑（`sp:tomb:<房号>`）里能不能救回一间「保存中的单人深潜房」。
+ *
+ * ★ 2026-12-03（维护者：「让墓碑机制真的能救回被误删的房间」）：
+ *   墓碑以前只给人工脚本 `tools/restore-room.mjs` 用 —— 误删之后没人跑脚本，存档就永远不见了。
+ *   现在启动读档时自动扫本节点的墓碑，符合条件的一起写回文档。
+ *
+ * 判据刻意很窄（宁可不救，也不能把玩家已经放弃的房又捡回来）：
+ *   * 墓碑与当前服务同一种（`tomb.kind === kind`，本地 / 集群不能串）；
+ *   * 房号不在本节点当前活房 / 文档里（活房优先，不覆盖）；
+ *   * 房间是「深渊回响」单人深潜（`mode:'coop'` + `variant:'deepecho'`）；
+ *   * 恰好 1 个真人座位，且不是玩家自己放弃的（`seatAbandoned`：left / switch）；
+ *   * 墓碑里的 `room.soloHold.until > now` —— 这就是权威证据：写墓碑那一刻它确实还在 24 小时窗口里。
+ *     不去「模拟重算」窗口：重算要用 `lastHumanLeftAt` 等时间戳，而墓碑里的房间文档可能已被回收流程改过；
+ *   * 回收原因不是**有人明确要删**（`INTENTIONAL_DISPOSALS`：管理员关房 / 换房 / 被新房替换）——
+ *     自动救援只该撤销「误删」，不能把维护者按按钮做的决定在下次重启时悄悄翻掉。
+ *
+ * @param {{ tomb?: any, kind?: string, now?: number, liveCodes?: Set<string> | string[] | null,
+ *   liveAccounts?: Set<string> | string[] | null }} args
+ *   `liveAccounts`: 大厅里已经有房间的账号 —— 同一个账号名下有存活房间时不再救（否则凭空多一间，
+ *   `oneRoomPerAccount` 下次建房又会收掉其中一间）。不传就不检查这一条。
+ * @returns {{ room: any, checkpoint: { id: string, json: string } | null } | null}
+ */
+export function rescueRoomFromTombstone({ tomb, kind = 'local', now = Date.now(), liveCodes = null, liveAccounts = null } = {}) {
+  const hit = tombstoneRescueVerdict({ tomb, kind, now, liveCodes, liveAccounts });
+  return hit.ok ? { room: hit.room, checkpoint: hit.checkpoint } : null;
+}
+
+/**
+ * 墓碑能不能救，以及**为什么不能**（后台「保存房恢复」界面要说清楚，不能只给一个空列表）。
+ *
+ * 判据的唯一实现：`rescueRoomFromTombstone` 直接调它，控制台/管理后台的列表也调它 ——
+ * 于是「列表上显示可恢复」和「点下去真的能恢复」永远是同一套判据，不会两边各写一份而跑偏。
+ * `why` 是机器可读的原因码（界面负责翻译成中文）：
+ *   bad_tombstone / kind / code_mismatch / intentional:<reason> / no_room_doc / live / not_deepecho /
+ *   window_passed / no_seats / not_solo / abandoned / account_has_room
+ * @param {{ tomb?: any, kind?: string, now?: number, liveCodes?: Set<string> | string[] | null,
+ *   liveAccounts?: Set<string> | string[] | null }} args
+ * @returns {{ ok: boolean, why: string | null, room?: any, checkpoint?: { id: string, json: string } | null }}
+ */
+export function tombstoneRescueVerdict({ tomb, kind = 'local', now = Date.now(), liveCodes = null, liveAccounts = null } = {}) {
+  const no = (why) => ({ ok: false, why });
+  if (!plain(tomb) || tomb.v !== 1) return no('bad_tombstone');
+  if (tomb.kind !== kind) return no('kind');            // 本地存档不能被集群墓碑顶掉（反之亦然）
+  // 明确要删的不救：`admin-closed`（维护者关房）、`replaced`（同一账号已建了新房）、
+  // `switched`（玩家自己换房）。这三条与新房间/管理动作直接冲突，救回来反而制造另一间房。
+  if (INTENTIONAL_DISPOSALS.has(tomb.reason)) return no(`intentional:${tomb.reason}`);
+  const r = tomb.room;
+  if (!plain(r) || !ROOM_RE.test(String(r.code || ''))) return no('no_room_doc');
+  // 墓碑上记的房号必须就是房间文档里的房号：写回时字段名取自 tomb.code，两者不一致会造出一间
+  // 「房号是 A、文档里是 B」的房，重启时谁都认不出来。
+  if (typeof tomb.code === 'string' && tomb.code && tomb.code !== r.code) return no('code_mismatch');
+  const live = liveCodes instanceof Set ? liveCodes : new Set(Array.isArray(liveCodes) ? liveCodes : []);
+  if (live.has(r.code)) return no('live');              // 活房 / 文档里已经有它：以现存的为准
+  if (r.mode !== 'coop' || r.variant !== 'deepecho') return no('not_deepecho');
+  if (!plain(r.soloHold) || !(Number(r.soloHold.until) > Number(now))) return no('window_passed');
+  if (!Array.isArray(r.seats)) return no('no_seats');
+  const humans = r.seats.filter((s) => plain(s) && !s.isBot);
+  if (humans.length !== 1) return no('not_solo');       // 多人局没有「保存单人房」
+  if (seatAbandoned(humans[0])) return no('abandoned'); // 玩家明确放弃 / 换房：不该救
+  // 同一个账号已经有活房（例如误删之后他又建了一间）：救回来就是两间房，下次建房还会收掉一间。
+  // 没有 accountId 的老座位/游客座位没法比对，跳过这一条（其余判据已经足够窄）。
+  const acct = humans[0].accountId != null ? String(humans[0].accountId) : '';
+  const accts = liveAccounts instanceof Set ? liveAccounts : new Set(Array.isArray(liveAccounts) ? liveAccounts : []);
+  if (acct && accts.size && accts.has(acct)) return no('account_has_room');
+  const cp = plain(tomb.checkpoint) && typeof tomb.checkpoint.id === 'string'
+    && typeof tomb.checkpoint.json === 'string' ? { id: tomb.checkpoint.id, json: tomb.checkpoint.json } : null;
+  return { ok: true, why: null, room: r, checkpoint: cp };
 }
 
 /**
