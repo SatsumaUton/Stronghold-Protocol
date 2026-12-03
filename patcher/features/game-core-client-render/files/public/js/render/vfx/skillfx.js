@@ -944,6 +944,17 @@ export class SkillFx {
     // the projectile its ability fires (index v3: abilities[].projectileKey, a use's projectileKey), else the naming guess
     // ownMode 时即使本次是近战 / kind 为 'none'，技能模式的投射物也要返回（地面范围特效挂在它的 onReached 上）
     const projectile = fits && (ranged || ownMode) ? fx.projectile || skillProjectile(this.w.idx, st.plan) : null;
+    // 0.4.1（合并时整段丢失）：FX_BINDINGS `onAttack` —— 折桠 S2 被挡下的那一击已经点名敌人，plan 里没有 *Attack
+    // 能力，所以这一击不是一行。缺 prefab 就什么都不加（空组会吞掉模式自带的 hit 与通用火花，见 wiring._landed `own`）。
+    // 治疗不是这一击。
+    const strike = FX_BINDINGS[lc(st.plan.skillId)]?.onAttack;
+    if (strike?.onAttack && !heal && Array.isArray(strike.keys) && strike.keys.length) {
+      const key = lc(strike.keys[0]);
+      if (key && this.w.ofx.lib.has(key)) {
+        const row = { key, at: 'target', role: 'hit', loop: false };
+        fx.hit = fx.hit.length ? fx.hit.map((g) => [...g, row]) : [[row]];
+      }
+    }
     if (!replace && !fx.cast.length && !fx.hit.length && !st.U.tHit.length) return null;
     return { U: st.U, fx, replace, projectile, shot: replace ? fx.shot : null, buffs: st.U.tHit, late: forced };
   }
@@ -1434,7 +1445,19 @@ export class SkillFx {
   _covered(kind, extra) {
     for (const field of ['src', 'id']) {
       const U = extra[field] != null ? this.units.get(extra[field]) : null;
-      if (U && U.v && coverOf(U.skillId, kind) && this._lasts(U) && this._planDrawn(U)) return true;
+      if (U && U.v && coverOf(U.skillId, kind) && this._lasts(U) && this._planDrawn(U)) {
+        // 「深渊回响」余 S3 的火墙（2026-12-03，玩家：余 S3 没有特效）：
+        //   官方画法是 YuS3EffectBehaviour 铺出来的整面墙（render/vfx/yuwall.js），而 FX_COVER 一旦成立就会把
+        //   2D 的火墙压掉。只要官方墙因为缺 prefab / 缺场地矩形 / 控制器还没加载而**没铺出来**，就会变成
+        //   「技能开了、什么也没有」。这里要求官方墙真的在画：没有就放行 2D 火墙（宁可多一条保底，不要全空）。
+        //   开启那一帧给官方墙一个机会（fx 与 skill 事件同帧到达，顺序不固定）。
+        if (kind === 'firewall') {
+          const live = [...(this.w.walls || [])].some((w) => w && w.alive && w.owner === U.v && w.started
+            && Array.isArray(w.parts) && w.parts.some((p) => p.h && p.h.alive !== false));
+          if (!live && !(U.startFrame === this.frame && this._on(U))) return false;
+        }
+        return true;
+      }
       if (U && U.v && U.ewin && enemyCoverOf(U.key, U.ewin.plan?.skillId, kind) && this._ewinDraws(U.ewin)) return true;
     }
     return false;
@@ -1490,8 +1513,20 @@ export class SkillFx {
   _bound(U, bind, x, y, extra) {
     if (bind.flight) return this._flyKit(bind, x, y, extra);
     if (bind.landing) { this.kitFlights.get(extra.flame)?.stop(); this.kitFlights.delete(extra.flame); }
-    const keys = bindingEffects(this.w.idx, bind).filter((k) => this.w.ofx.lib.has(k));
-    if (!keys.length) return false;
+    let keys;
+    if (Array.isArray(bind.slots) && bind.slots.some(Boolean)) {
+      // 0.4.1: one facing's prefab (号角's overload switch: UP `_back`, else `_front`). A missing chosen prefab plays
+      // nothing — **not** the other facing, and not the procedural cue either (the kit asked for a specific effect).
+      const chosen = lc(slotKey({ slots: bind.slots, directionType: bind.directionType || 5, key: bind.slots.find(Boolean) }, U.v?.dir));
+      if (!chosen || !this.w.ofx.lib.has(chosen)) return false;
+      keys = [chosen];
+    } else {
+      const listed = bindingEffects(this.w.idx, bind);
+      keys = listed.filter((k) => this.w.ofx.lib.has(k));
+      // hits-only (流明 S1): no area keys installed. A binding whose area keys are simply not installed must not fall
+      // through to its ticks (旅骨: a missing range leaves the procedural zone and flies no trail).
+      if (!keys.length) return listed.length ? false : this._boundHits(U, bind, x, y, extra);
+    }
     // `each` (煌 S3's cut): one oneshot on every unit id the fx names. None drawn → the procedural fx stays.
     // ⚠ 0.4.1 这块是**独立**的一块并带 Array.isArray 守卫；合并时它被错塞进 at === 'target' 分支、还多出一份重复的 drift，
     //   于是 extra[bind.each] 为 undefined 时抛 "not iterable"，而且那个假的 at-target 分支会提前 return。
