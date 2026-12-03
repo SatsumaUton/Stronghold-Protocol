@@ -1048,8 +1048,11 @@ function nodeRescueRequest(mode, code, nodeN) {  return new Promise((resolve) =>
 /**
  * 列出墓碑里的保存房。`nodeIn` 给了就只问那台，否则逐台问 1–30 并合并。
  * 只读操作，不会改动任何东西 —— 刷新列表时可以随便点。
+ *
+ * 节点侧已经只返回「保存中的单人深渊回响房」（`LobbyPersister.rescueCandidates`），
+ * 这里只做合并；`hidden` 汇总各节点被隐藏的其它墓碑条数，界面上如实说明。
  * @param {number|string|null} [nodeIn]
- * @returns {Promise<{ ok: true, at: number, tombstones: any[], nodes: { n: number, ok: boolean, error?: string, hint?: string }[] }>}
+ * @returns {Promise<{ ok: true, at: number, tombstones: any[], hidden: number, nodes: { n: number, ok: boolean, error?: string, hint?: string }[] }>}
  */
 async function rescueRoomsList(nodeIn = null) {
   const only = Number(nodeIn);
@@ -1059,9 +1062,11 @@ async function rescueRoomsList(nodeIn = null) {
   const results = await Promise.all(nodes.map((n) => nodeRescueRequest('list', null, n)));
   const tombstones = [];
   const perNode = [];
+  let hidden = 0;
   for (const r of results) {
     if (r.ok && Array.isArray(r.body.tombstones)) {
       perNode.push({ n: r.node, ok: true });
+      hidden += Number(r.body.hidden) || 0;
       for (const t of r.body.tombstones) tombstones.push({ ...t, node: r.node });
     } else {
       // 老节点没有这个接口（回 405 HTML）、节点没开持久化（回 no_persistence）：如实记下，但不挡其它节点
@@ -1070,7 +1075,7 @@ async function rescueRoomsList(nodeIn = null) {
     }
   }
   tombstones.sort((a, b) => (a.node - b.node) || String(a.code).localeCompare(String(b.code)));
-  return { ok: true, at: Date.now(), tombstones, nodes: perNode };
+  return { ok: true, at: Date.now(), tombstones, hidden, nodes: perNode };
 }
 
 /**

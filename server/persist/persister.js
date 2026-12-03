@@ -22,7 +22,7 @@
 
 import { snapshotMatch, restoreMatch, CHECKPOINT_PREP_END } from '../match/snapshot.js';
 import { createRngFromState } from '../sim/rng.js';
-import { restoreLobby, roomDoc, sessionDoc, soloHoldDoc, LOBBY_DOC_VERSION, SESSION_FIELDS, rescueRoomFromTombstone, tombstoneRescueVerdict } from './lobbyState.js';
+import { restoreLobby, roomDoc, sessionDoc, soloHoldDoc, LOBBY_DOC_VERSION, SESSION_FIELDS, rescueRoomFromTombstone, tombstoneRescueVerdict, isSavedSoloDeepechoRoomDoc, INTENTIONAL_DISPOSALS } from './lobbyState.js';
 import { TRANSIENT_FAILURES } from './store.js';
 
 /** Default interval between rounds of writes (ms). */
@@ -594,10 +594,15 @@ export class LobbyPersister {
    * 后台「保存房恢复」的**只读**列表：本节点墓碑逐条给出判定。
    *
    * 判据复用 `lobbyState.tombstoneRescueVerdict`（启动回填 / 手动写回都调它），所以
-   * 「列表上显示能恢复」和「点下去真的能恢复」不会各写一套而跑偏。列表**不过滤**不能救的墓碑：
-   * 运维需要看到它为什么不能救（`why` 由界面翻译成中文）。
+   * 「列表上显示能恢复」和「点下去真的能恢复」不会各写一套而跑偏。
    *
-   * @returns {Promise<{ ok: true, kind: string, now: number, tombstones: any[] }
+   * ⚠ 2026-12-04（维护者：「只显示符合条件的单人深渊回响房间，不显示其他的房间」）：
+   *   列表**只列保存中的单人深渊回响房**（`lobbyState.isSavedSoloDeepechoRoomDoc`）。以前不过滤，
+   *   一个节点几十条普通房 / 多人房 / 过期墓碑全混在表里，真正要救的那条反而找不着。
+   *   被隐藏的条数仍然回报（`hidden`），运维看得出「扫了多少、为什么没显示」，不是悄悄吞掉。
+   *   房间身份之外的失败原因（活房 / 同账号已有房）仍然显示 —— 它们是这张表要说明的状态。
+   *
+   * @returns {Promise<{ ok: true, kind: string, now: number, tombstones: any[], hidden: number }
    *   | { ok: false, error: string }>}
    */
   async rescueCandidates() {
@@ -611,19 +616,25 @@ export class LobbyPersister {
     const live = await this.liveRoomCodes();
     const liveAccounts = await this.liveAccountIds();
     const tombstones = [];
+    let hidden = 0;
     for (const code of listed.value || []) {
       let loaded;
       try { loaded = await this.store.loadTombstone(code); } catch { loaded = { ok: false }; }
       if (!loaded || !loaded.ok || !loaded.value) continue;
-      const hit = tombstoneRescueVerdict({ tomb: loaded.value, kind, now, liveCodes: live.all, liveAccounts });
+      const tomb = loaded.value;
+      // 只列「保存中的单人深渊回响房」：普通房 / 多人房 / 已过期 / 维护者明确关掉、玩家自己换房 / 换房替换
+      // 都不是这张表的对象，只计数。判据与墓碑救援的房间身份完全同一套。
+      if (!isSavedSoloDeepechoRoomDoc(tomb.room, now)) { hidden++; continue; }
+      if (INTENTIONAL_DISPOSALS.has(tomb.reason)) { hidden++; continue; }
+      const hit = tombstoneRescueVerdict({ tomb, kind, now, liveCodes: live.all, liveAccounts });
       tombstones.push({
-        ...this.tombstoneSummary(loaded.value, hit, code),
+        ...this.tombstoneSummary(tomb, hit, code),
         // 列表要能区分三种「不救」：正活着、已写回等重启、真的过期/放弃。
         live: live.memory.has(code) || live.stored.has(code),
         saved: live.stored.has(code) && !live.memory.has(code),
       });
     }
-    return { ok: true, kind, now, tombstones };
+    return { ok: true, kind, now, tombstones, hidden };
   }
 
   /**

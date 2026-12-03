@@ -1938,10 +1938,12 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const results = await Promise.all(nodes.map((n) => nodeRescueCall(n, 'list', null)));
       const tombstones = [];
       const failed = [];
+      let hidden = 0;
       for (let i = 0; i < nodes.length; i++) {
         const n = nodes[i];
         const r = results[i];
         if (r.body && r.body.ok && Array.isArray(r.body.tombstones)) {
+          hidden += Number(r.body.hidden) || 0;
           for (const t of r.body.tombstones) tombstones.push({ ...t, node: n });
         } else if ((r.body && r.body.error) !== 'no_persistence') {
           // 没开持久化的节点不算错误（它本来就没有墓碑）；老代码 405 / 无响应才要报出来
@@ -1949,7 +1951,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         }
       }
       tombstones.sort((a, b) => (a.node - b.node) || String(a.code).localeCompare(String(b.code)));
-      return sendJson(res, 200, { ok: true, at: Date.now(), tombstones, nodes: failed });
+      return sendJson(res, 200, { ok: true, at: Date.now(), tombstones, hidden, nodes: failed });
     }
     // 写回一间「深渊回响」单人保存房（独立模块，区别于上面的 close/abort）。
     // 只写存档，房间要等该节点重启后才真正回来（与 tools/restore-room.mjs 一致）。

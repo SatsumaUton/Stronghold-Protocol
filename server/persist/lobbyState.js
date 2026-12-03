@@ -278,6 +278,33 @@ export function rescueRoomFromTombstone({ tomb, kind = 'local', now = Date.now()
 }
 
 /**
+ * 一间墓碑里的房间是不是「保存中的单人深渊回响房」—— 后台「保存房恢复」列表**只列这种**。
+ *
+ * 维护者 2026-12-04：「只显示符合条件的单人深渊回响房间，不显示其他的房间。」
+ * 以前列表不过滤，一个节点几十条普通房 / 多人房 / 已过期墓碑全混在表里，真正能救的那条反而找不着。
+ *
+ * 判据与 `tombstoneRescueVerdict` 的「房间身份」部分完全相同，只是**不含**活房 / 同账号
+ * 这两条状态判断 —— 那些仍然是这张表要显示的原因（`live` / `account_has_room`，例如刚写回
+ * 等重启的那间）。这里只管「它是不是一间该出现在这张表里的房」：
+ *   * 房间文档完整、房号合法；
+ *   * `mode: 'coop'` + `variant: 'deepecho'`（单人深潜）；
+ *   * 恰好 1 个非 AI 座位，且不是玩家明确放弃 / 换房；
+ *   * `soloHold.until > now` —— 24 小时保存窗口还在（过期的已经不是「保存房」）。
+ * @param {any} room 房间文档
+ * @param {number} [now]
+ * @returns {boolean}
+ */
+export function isSavedSoloDeepechoRoomDoc(room, now = Date.now()) {
+  if (!plain(room) || !ROOM_RE.test(String(room.code || ''))) return false;
+  if (room.mode !== 'coop' || room.variant !== 'deepecho') return false;
+  if (!plain(room.soloHold) || !(Number(room.soloHold.until) > Number(now))) return false;
+  if (!Array.isArray(room.seats)) return false;
+  const humans = room.seats.filter((s) => plain(s) && !s.isBot);
+  if (humans.length !== 1) return false;
+  return !seatAbandoned(humans[0]);
+}
+
+/**
  * 墓碑能不能救，以及**为什么不能**（后台「保存房恢复」界面要说清楚，不能只给一个空列表）。
  *
  * 判据的唯一实现：`rescueRoomFromTombstone` 直接调它，控制台/管理后台的列表也调它 ——

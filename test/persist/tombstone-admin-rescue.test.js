@@ -116,7 +116,7 @@ async function setup({ now = T0 + HOUR, rooms = [] } = {}) {
 // ---------------------------------------------------------------------------------------------------
 // 判定 / 列表：与启动回填共用 lobbyState.tombstoneRescueVerdict
 // ---------------------------------------------------------------------------------------------------
-test('列表：窗口内的单人深潜可恢复；过期 / 明确删除 / 活房 / 同账号已有房都给出原因', async () => {
+test('列表：只显示保存中的单人深渊回响房（其他墓碑只计数、不显示）', async () => {
   const now = T0 + HOUR;
   const { store, persister } = await setup({ now });
   const tomb = (room, extra = {}) => ({ v: 1, code: room.code, kind: 'local', at: now - HOUR, reason: 'empty', room, checkpoint: null, ...extra });
@@ -126,6 +126,10 @@ test('列表：窗口内的单人深潜可恢复；过期 / 明确删除 / 活�
   await store.saveTombstone('ADMN', tomb(savedRoomDoc({ code: 'ADMN', since: now - HOUR }), { reason: 'admin-closed' }));
   await store.saveTombstone('LIVE', tomb(savedRoomDoc({ code: 'LIVE', since: now - HOUR })));
   await store.saveTombstone('ACCT', tomb(savedRoomDoc({ code: 'ACCT', accountId: 'acc_live', since: now - HOUR })));
+  // 其他房间：普通房（非深潜）/ 多人深潜。以前这些会淹没列表。
+  await store.saveTombstone('NORM', tomb({ ...savedRoomDoc({ code: 'NORM', since: now - HOUR }), variant: null }));
+  await store.saveTombstone('MULT', tomb({ ...savedRoomDoc({ code: 'MULT', since: now - HOUR }),
+    seats: [savedRoomDoc({ since: now - HOUR }).seats[0], { seat: 1, playerId: 'p_13', name: '13', isBot: false, connected: false, left: false }, null, null] }));
 
   // LIVE 仍在大厅里；ACCT 的账号 acc_live 另有活房
   persister.lobby.rooms.set('LIVE', liveRoomDoc('LIVE', null));
@@ -134,12 +138,11 @@ test('列表：窗口内的单人深潜可恢复；过期 / 明确删除 / 活�
   const out = await persister.rescueCandidates();
   assert.equal(out.ok, true);
   const byCode = Object.fromEntries(out.tombstones.map((t) => [t.code, t]));
+  // 只显示保存中的单人深渊回响房：WKMN（可恢复）/ LIVE（活房）/ ACCT（同账号已有房）
+  assert.deepEqual(Object.keys(byCode).sort(), ['ACCT', 'LIVE', 'WKMN'],
+    '普通房 / 多人房 / 已过期 / 明确删除的墓碑不得出现在列表里');
   assert.equal(byCode.WKMN.ok, true, '窗口内的单人深潜必须可恢复');
   assert.equal(byCode.WKMN.why, null);
-  assert.equal(byCode.OLDR.ok, false);
-  assert.equal(byCode.OLDR.why, 'window_passed');
-  assert.equal(byCode.ADMN.ok, false);
-  assert.equal(byCode.ADMN.why, 'intentional:admin-closed', '管理员明确关的房不救');
   assert.equal(byCode.LIVE.ok, false);
   assert.equal(byCode.LIVE.why, 'live', '活房优先，墓碑不覆盖它');
   assert.equal(byCode.LIVE.live, true, '列表要标出「还活着」');
@@ -147,6 +150,18 @@ test('列表：窗口内的单人深潜可恢复；过期 / 明确删除 / 活�
   assert.equal(byCode.ACCT.why, 'account_has_room', '同账号已有活房时不再救第二间');
   assert.equal(byCode.ACCT.room.name, '12', '列表要能显示是谁的房');
   assert.equal(byCode.WKMN.room.soloHold.until, savedRoomDoc({ since: now - HOUR }).soloHold.until);
+  assert.equal(out.hidden, 4, 'OLDR / ADMN / NORM / MULT 只计数（运维看得出扫了多少）');
+});
+
+test('列表：空的时候 hidden 仍然如实回报，不会被悄悄吞掉', async () => {
+  const now = T0 + HOUR;
+  const { store, persister } = await setup({ now });
+  await store.saveTombstone('NORM', { v: 1, code: 'NORM', kind: 'local', at: now, reason: 'empty',
+    room: { ...savedRoomDoc({ code: 'NORM', since: now - HOUR }), variant: null }, checkpoint: null });
+  const out = await persister.rescueCandidates();
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.tombstones, [], '普通房不显示');
+  assert.equal(out.hidden, 1, '被隐藏的条数要回报');
 });
 
 test('列表是只读的：扫描不会写回存档 / 检查点（刷新列表可以随便点）', async () => {

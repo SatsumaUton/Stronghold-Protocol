@@ -552,10 +552,10 @@ function rescueReasonText(reason) {
   })[reason] || (reason || '—');
 }
 
-let rescueCache = { at: 0, tombstones: [] };
+let rescueCache = { at: 0, tombstones: [], hidden: 0 };
 
 function updateRescue(out) {
-  rescueCache = { at: Date.now(), tombstones: (out && out.tombstones) || [] };
+  rescueCache = { at: Date.now(), tombstones: (out && out.tombstones) || [], hidden: Number(out && out.hidden) || 0 };
   renderRescueTable(out);
 }
 
@@ -566,11 +566,15 @@ function renderRescueTable(out = null) {
   if (!body) return;
   const rows = rescueCache.tombstones;
   const recoverable = rows.filter((t) => t.ok).length;
+  const hidden = Number(rescueCache.hidden) || 0;
   if (state) {
     const at = rescueCache.at ? new Date(rescueCache.at).toLocaleTimeString('zh-CN', { hour12: false }) : '';
     state.textContent = rows.length
-      ? `${rows.length} 条墓碑 · ${recoverable} 条可恢复${at ? ' · ' + at + ' 扫描' : ''}`
-      : (rescueCache.at ? '没有墓碑（窗口内的保存房都还活着）' : '尚未扫描');
+      ? `${rows.length} 间保存中的单人深渊回响 · ${recoverable} 间可恢复${at ? ' · ' + at + ' 扫描' : ''}`
+        + (hidden ? ` · 另隐去 ${hidden} 条其他墓碑` : '')
+      : (rescueCache.at
+        ? (hidden ? `没有保存中的单人深渊回响房（已隐去 ${hidden} 条其他墓碑）` : '没有保存中的单人深渊回响房')
+        : '尚未扫描');
   }
   if (dot) {
     dot.style.background = rows.length ? (recoverable ? '#b79cff' : '#7e9295') : '#4ed8af';
@@ -581,7 +585,7 @@ function renderRescueTable(out = null) {
     if (hint) {
       hint.textContent = bad.length
         ? `有 ${bad.length} 台节点没回答（${bad.slice(0, 3).map((x) => 'node-' + x.n + ':' + x.error).join(' · ')}${bad.length > 3 ? ' …' : ''}）`
-        : '被异常回收的「深渊回响」单人保存房（24 小时墓碑）。恢复只写回存档，需重启对应节点后生效。';
+        : '只列出「深渊回响」保存中的单人房（24 小时窗口）。恢复只写回存档，需重启对应节点后生效。';
     }
   }
   body.innerHTML = rows.length ? rows.map((t) => {
@@ -609,7 +613,7 @@ function renderRescueTable(out = null) {
       + '<td>' + (t.hasCheckpoint ? '有' : '<span class="rescue-empty">无</span>') + '</td>'
       + '<td>' + verdict + '</td>'
       + '<td>' + btn + '</td></tr>';
-  }).join('') : '<tr><td colspan="9" class="rescue-empty">没有墓碑。窗口内的保存房都还活着，或已经被自动救回。</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="rescue-empty">没有保存中的单人深渊回响房。窗口内的保存房都还活着，或已经被自动救回。</td></tr>';
   body.querySelectorAll('[data-restore]').forEach((b) => {
     b.onclick = () => rescueSavedRoom(b.dataset.restore, Number(b.dataset.node), { btn: b });
   });
