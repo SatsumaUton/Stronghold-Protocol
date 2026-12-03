@@ -942,9 +942,12 @@ export class Match {
   }
 
   /**
-   * Who may pay for a rescue after this round's settlement — the reference version's computation, shared by every
-   * mode (maintainer 2026-11-07): only a 联防 settle, and only a helper who actually stood on that 联防 field and
-   * leaked nothing in this round (their own battle and the 联防 alike). 各自行动 rounds have no rescue at all.
+   * The helpers of this round's 联防 that stood on the field and leaked nothing (their own battle and the 联防 alike).
+   *
+   * ⚠ 2026-12-04: this is **no longer** the rescue roster. The maintainer widened the rescue rule to 「任一存活队友
+   * 可救」 (both modes, same as 深潜 used to be), so paying for a rescue depends only on being an alive human teammate
+   * with enough LP — `revivalDonorEligible`. This computation now feeds only the relay's bookkeeping
+   * (`_uniteRelay.eligible`), i.e. the record of who cleared the 联防 cleanly.
    */
   _revivalHelpers(plan, uniteResult) {
     const eligible = new Set();
@@ -969,9 +972,19 @@ export class Match {
       && this.sched.now() < state.deadline);
   }
 
+  /**
+   * Who may pay for a rescue — 维护者 2026-12-04：**任一存活队友**可救（普通房与深潜同一套）。
+   *
+   * 以前这里还要求「本轮实际出场、且这一轮没漏怪的 helper」（参考版口径，`_revivalHelpers` 的结果）。维护者把
+   * 规则放宽了：只要①是真人队友②还活着③没退出④付得起 10 点（≥ 11），谁都能救。普通房的「每人每局只能被救
+   * 一次」不受影响（`revivalTargetEligible`）。
+   *
+   * 不变的那条边界：救援**窗口仍然只在联防结算后开**（`_revival.round === this.round` 且 `windowOpen`），
+   * 各自行动的回合没有救援 —— 否则一个和战斗毫无关系的回合也能救人。
+   */
   revivalDonorEligible(ps) {
     return !!(ps && !ps.isBot && !ps.left && ps.alive && Number.isFinite(ps.lp) && ps.lp >= REVIVAL_MIN_DONOR_LP
-      && this._revival?.round === this.round && this._revival.eligible.has(ps.playerId));
+      && this._revival?.round === this.round);
   }
 
   revivalTargetEligible(ps) { return !!(ps && ps.pendingDeath && !ps.alive && !ps.left && (this.revivalUnlimited || !ps.revived)); }
@@ -991,11 +1004,9 @@ export class Match {
     //   于是提示「都不足 11」—— 而玩家在界面上看到的是**别人**的血量，自然会觉得提示不对。
     //
     //   现在：直接按「除死者之外、真正能付款的人」来判断，一个人都没有才说 donor-lp。
-    const helperIds = this._revival?.round === this.round && this._revival.eligible
-      ? this._revival.eligible
-      : new Set();
+    //   2026-12-04 维护者放宽成「任一存活队友可救」后，这里也不需要再看 eligible 名单。
     const helpers = this.order.filter((p) => p !== ps && this.players.get(p.playerId) === p
-      && !p.isBot && !p.left && p.alive && helperIds.has(p.playerId));
+      && !p.isBot && !p.left && p.alive);
     if (!helpers.length) return 'no-helper';
     const canPay = helpers.some((p) => Number.isFinite(p.lp) && p.lp >= REVIVAL_MIN_DONOR_LP);
     // 还有能付款的队友：这次死亡不是「没人付得起」造成的（窗口过期 / 阶段结束）。

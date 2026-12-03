@@ -116,11 +116,17 @@ export class MatchSettle {
       }
       ps.recompute();
     }
+    // `_revivalHelpers` 现在只喂接力联防的记账（`_uniteRelay.eligible`）—— 救援资格已按维护者 2026-12-04 的
+    // 「任一存活队友可救」放宽（`Match.revivalDonorEligible`），不再读这份名单；窗口仍只在联防结算后开。
     this._revival = { round: this.round, eligible: revivalEligible, windowOpen: false, deadline: 0 };
     const canRescue = this.revivalEnabled && this.teamLp == null && this.order.some((ps) => this.revivalDonorEligible(ps));
+    // 「深渊回响」救援不限次数（`revivalUnlimited`）：救过的人再倒，仍然要进入待救援，不能在这里被 `!ps.revived`
+    // 直接淘汰 —— 否则 settle 的延缓与下面 reviveTargetEligible 各说一套：窗口会为「已救过的人」开，他却已经被 finalize。
+    // 普通房间保持原版：每名玩家每局只能被救一次。
+    const canTarget = (ps) => !!(canRescue && ps.alive && !ps.left && (this.revivalUnlimited || !ps.revived));
     for (const ps of alive) {
       if (ps.lp <= 0) {
-        if (canRescue && ps.alive && !ps.revived && !ps.left) this._deferDeath(ps);
+        if (canTarget(ps)) this._deferDeath(ps);
         else this._finalizeDeath(ps);
       }
     }

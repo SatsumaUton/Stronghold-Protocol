@@ -1151,6 +1151,21 @@ down — a split or a summon adds nothing (spawns.js tags a runtime spawn `unite
 leaker's own capsule / row (`ui/hud.js uniteRemaining`) and the leakers' team rows (`ui/teamPanel.js rowLp`
 `uniteLocal`, the battle runner's `state().uniteLeft`) — else this value. The settled loss stays min(10, survivors).
 
+**Rescue (救援).** After a 联防 settlement books a seat at 0 LP, a 15 s window opens
+(`REVIVAL_WINDOW_SECONDS`, `Match.revivalWindowOpen`; only at SETTLE, never in 各自行动 rounds). Any **living human
+teammate with > 10 LP** may pay `REVIVAL_COST` 10 to cancel one death (`Match.revivalDonorEligible`, `Match.revive`):
+the target returns at 1 LP with its board, equipment and every other state intact, and the payer loses 10. Ordinary
+rooms give each seat **one** rescue per match (`revivalTargetEligible` checks `revived`); 深渊回响 lifts that count
+(`revivalUnlimited`, 2026-11-06 — the real limit is the donor's own LP, so a seat can come back repeatedly).
+**The maintainer widened the payer rule on 2026-12-04 to 「任一存活队友可救」** (both modes, owner decision, not
+[ASSUMED] — it is this server's deliberate deviation from the reference roster): it was the
+reference version's stricter roster — a helper who actually stood on that 联防 field and leaked nothing this round
+(`_revivalHelpers`) — and that computation now feeds only the relay's bookkeeping (`_uniteRelay.eligible`), never the
+rescue permission. The window itself did not move: `revivalDonorEligible` deliberately ignores `windowOpen`, because
+`settle()` must ask it *before* the window opens to decide whether to open one at all. The client's
+`ui/revival.js revivalReason` only explains the button; the server re-checks every predicate.
+
+
 ---
 
 ## 5. Views (DESIGN §8.2 / §8.3) and deviations

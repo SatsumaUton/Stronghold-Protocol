@@ -3101,7 +3101,6 @@
   "只能复活已经死亡的队友": "Only a dead teammate can be revived",
   "只有存活玩家可以提供救援": "Only a living player can rescue",
   "至少需要 11 点生命值（支付 10 点）": "Needs at least 11 life (paying 10)",
-  "仅限本轮未漏怪且实际参与联防的队友": "Only teammates who leaked nothing this round and actually joined the defence",
   "救援剩余": "Rescue window",
   "联防救援窗口": "Joint-defense rescue window",
   "等待联防结算后的救援窗口": "Wait for the rescue window after joint-defense settlement",
@@ -3739,5 +3738,7 @@
   "多人深渊回响只能放弃深潜": "A co-op Deep Echo can only end by giving up",
   "和队友一起的深潜没有单人存档，要结束只能发起「放弃深潜」并由所有存活玩家同意。": "A co-op dive has no solo save; ending it requires starting 放弃深潜 and every surviving player agreeing.",
   "托管": "Autopilot",
-  "该博士已掉线，由 AI 托管其席位": "This Doctor is offline; the AI runs their seat"
+  "该博士已掉线，由 AI 托管其席位": "This Doctor is offline; the AI runs their seat",
+  "只有存活且够 11 点生命的队友可以提供救援": "Only a living teammate with at least 11 LP can pay for a rescue",
+  "任一存活队友且至少 11 生命，可支付 10 点救援": "Any living teammate with at least 11 LP can pay 10 LP to rescue"
 }

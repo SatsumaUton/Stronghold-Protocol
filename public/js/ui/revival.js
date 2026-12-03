@@ -37,8 +37,9 @@ export function revivalReason(pub, myId, targetId, online = true, now = serverNo
   if (pub.phase !== PHASE.SETTLE || !rule.windowOpen || !(rule.deadline > now)) return t('等待联防结算后的救援窗口');
   if (!me?.alive || me.left || me.isBot) return t('只有存活玩家可以提供救援');
   if (!(me.lp >= 11)) return t('至少需要 11 点生命值（支付 10 点）');
-  // 救援资格由服务端按参考版计算（联防结算后、本轮未漏怪的 helper）
-  if (!rule.eligible?.includes(myId)) return t('仅限本轮未漏怪且实际参与联防的队友');
+  // 救援资格由服务端计算：维护者 2026-12-04 放宽成「任一存活队友可救」（普通房与深潜同一套）。
+  // 这条只用来解释按钮；服务端每次都会重算，客户端说什么都不构成授权。
+  if (!rule.eligible?.includes(myId)) return t('只有存活且够 11 点生命的队友可以提供救援');
   return null;
 }
 
@@ -47,7 +48,7 @@ export function RevivalNotice({ pub }) {
   return html`<div class="team-rescue" role="status">
     <strong><${Icon} name="plus" /> ${t('联防救援窗口')}</strong>
     <${Countdown} deadline=${pub.revival.deadline} size="sm" gauge=${false} label=${t('救援剩余')} />
-    <small>${t('符合资格且至少 11 生命，可支付 10 点救援')}</small>
+    <small>${t('任一存活队友且至少 11 生命，可支付 10 点救援')}</small>
   </div>`;
 }
 

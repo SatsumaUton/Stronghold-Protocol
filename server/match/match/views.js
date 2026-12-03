@@ -136,8 +136,9 @@ export class MatchViews {
         matchId: this.battlePrefix,
         windowOpen: this.revivalWindowOpen(),
         deadline: this.revivalWindowOpen() ? this._revival.deadline : 0,
-        // 救援资格走参考版计算（2026-11-07 起所有模式一致）：只有联防结算后、本轮未漏怪的 helper 在 eligible 里
-        // 「深渊回响」只保留不限次数（unlimited，2026-11-06）
+        // 维护者 2026-12-04：救援资格放宽成「任一存活队友可救」（普通房与深潜同一套口径）。
+        // 这里下发的是**此刻真正能付款的人**（服务端重算，客户端只用来解释按钮为什么可点）。
+        // 不变的是窗口本身：仍然只在联防结算后开。unlimited 仍只对深渊回响（2026-11-06）。
         unlimited: this.revivalUnlimited === true,
         eligible: this.revivalWindowOpen() ? this.order.filter((ps) => this.revivalDonorEligible(ps)).map((ps) => ps.playerId) : [],
       } : { enabled: false },
