@@ -57,12 +57,19 @@ if (-not (Test-Path -LiteralPath $tmp) -or (Get-Item -LiteralPath $tmp).Length -
   exit 0
 }
 try {
-  # pm2 jlist 有大小写重复的键（username / USERNAME），5.1 的 ConvertFrom-Json 会拒绝
-  $raw = Get-Content -LiteralPath $tmp -Raw
-  $raw = $raw -replace '"username"\s*:', '"user_name_lc":'
-  $raw = $raw -replace '"USERNAME"\s*:', '"user_name_uc":'
-  $raw = $raw -replace '"USERPROFILE"\s*:', '"user_profile_uc":'
-  $pm = $raw | ConvertFrom-Json
+  #⚠ 2026-12-04：同 rolling-restart.ps1 —— 写死键名的 -replace 清单已失效
+  #   （pm2 新增 Path/PATH 之后每轮都抛异常）。改走 deploy/_pm2-probe.cjs，
+  #   用 JSON.parse（接受重复键）只取本脚本要的那几个环境变量。
+  $pm2Probe = Join-Path $root 'deploy\_pm2-probe.cjs'
+  $nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+  if (-not $nodeExe) {
+    foreach ($cand in @("$env:ProgramFiles\nodejs\node.exe", "${env:ProgramFiles(x86)}\nodejs\node.exe")) {
+      if ($cand -and (Test-Path -LiteralPath $cand)) { $nodeExe = $cand; break }
+    }
+  }
+  $probeOut = & $nodeExe $pm2Probe $tmp 'SP_BOT_STRATEGY' 'SP_SHUTDOWN_TIMEOUT_MS' 2>$null
+  if (-not $probeOut) { throw 'probe produced no output' }
+  $pm = [string]$probeOut | ConvertFrom-Json
 } catch {
   Write-Log ('pm2 json unreadable -> skip: ' + $_.Exception.Message)
   exit 0

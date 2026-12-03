@@ -29,11 +29,18 @@ foreach ($n in 1..30) {
 }
 
 # ---- 2) 读上次的状态 ----
+# ⚠ 2026-12-04：这里原来用 ConvertFrom-Json -AsHashtable —— 那是 PowerShell **7** 的参数，
+#   计划任务跑的是 WindowsPowerShell 5.1，整段永远抛异常（被 catch 吞成「第一次跑」）。
+#   于是 $prev 永远是空的 → $restarted 永远为空 → 本日志里 5000+ 行**一次 RESTART DETECTED
+#   都没有**，重启巡检等于什么都没在巡检。
+#   5.1 的 ConvertFrom-Json 返回 PSCustomObject，没有 .Keys，改用 PSObject.Properties 遍历。
 $prev = @{}
 if (Test-Path -LiteralPath $stateFile) {
   try {
-    $raw = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json -AsHashtable
-    if ($raw.uptime) { foreach ($k in $raw.uptime.Keys) { $prev[$k] = [int]$raw.uptime[$k] } }
+    $raw = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    if ($raw -and $raw.uptime) {
+      foreach ($p in $raw.uptime.PSObject.Properties) { $prev[$p.Name] = [int]$p.Value }
+    }
   } catch { /* 状态文件坏了就当第一次跑 */ }
 }
 
@@ -59,8 +66,17 @@ if ($restarted.Count -gt 0) {
   try {
     $tmp = Join-Path $env:TEMP 'sp-restart-watch-jlist.json'
     $null = & cmd.exe /c ('""' + $pm2 + '" jlist > "' + $tmp + '" 2>nul"')
-    $j = Get-Content -LiteralPath $tmp -Raw | ConvertFrom-Json -AsHashtable
-    $cnt = ($j | ForEach-Object { '{0}={1}' -f $_.name, $_.pm2_env.restart_time }) -join ' '
+    # ⚠ 2026-12-04：原来用 ConvertFrom-Json -AsHashtable —— 那是 PowerShell 7 的参数，
+    #   计划任务跑的是 5.1，于是这一段永远抛异常，日志只剩
+    #   "(could not read pm2 restarts)"（整个 restart-watch.log 里一次都没记过重启计数）。
+    #   改走 deploy/_pm2-probe.cjs（Node 的 JSON.parse 接受 pm2 的大小写重复键）。
+    $probe = Join-Path $root 'deploy\_pm2-probe.cjs'
+    $nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+    if (-not $nodeExe) { $nodeExe = 'node' }
+    $probeOut = & $nodeExe $probe $tmp 2>$null
+    if (-not $probeOut) { throw 'probe produced no output' }
+    $j = [string]$probeOut | ConvertFrom-Json
+    $cnt = ($j | ForEach-Object { '{0}={1}' -f $_.name, $_.restartTime }) -join ' '
     Write-WatchLog ('  pm2 restarts: ' + $cnt)
   } catch { Write-WatchLog '  (could not read pm2 restarts)' }
 } elseif ($dead.Count -gt 0) {

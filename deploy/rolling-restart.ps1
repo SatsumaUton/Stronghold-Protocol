@@ -123,6 +123,24 @@ if ($oldStamp -and $fingerprint -and $oldStamp.fingerprint -eq $fingerprint -and
 }
 
 # ---- 2) 每个节点的进程启动时间 ----
+# ⚠ 2026-12-04：这里原来用一串 `-replace` 把大小写重复的键名（username/USERNAME、
+#   USERPROFILE）改写掉再 ConvertFrom-Json，因为 Windows PowerShell 5.1 会拒绝
+#   「只差大小写的键」，而 -AsHashtable 只有 PowerShell 7 才有。
+#   问题在于那是一份**写死的键名清单**：pm2 后来多出了一对 `Path` / `PATH`，
+#   整段于是每轮都抛异常 → 日志只剩 "pm2 json unreadable -> skip"，
+#   空闲节点永远等不到重启（这正是「改了 server/ 却迟迟不生效」的根因）。
+#   现在改由 deploy/_pm2-probe.cjs 用 JSON.parse 解析一次（它接受重复键，取后者，
+#   而本脚本要读的字段都不是碰撞键），并把 node.exe 的定位提前到这里。
+$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $nodeExe) {
+  foreach ($cand in @("$env:ProgramFiles\nodejs\node.exe", "${env:ProgramFiles(x86)}\nodejs\node.exe")) {
+    if ($cand -and (Test-Path -LiteralPath $cand)) { $nodeExe = $cand; break }
+  }
+}
+if (-not $nodeExe) { Write-Log 'cannot locate node.exe -> skip'; exit 0 }
+$pm2Probe = Join-Path $root 'deploy\_pm2-probe.cjs'
+if (-not (Test-Path -LiteralPath $pm2Probe)) { Write-Log 'deploy/_pm2-probe.cjs missing -> skip'; exit 0 }
+
 $tmp = Join-Path $env:TEMP 'sp-rolling.json'
 if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
 $null = & cmd.exe /c ('""' + $pm2 + '" jlist > "' + $tmp + '" 2>nul"')
@@ -132,23 +150,14 @@ if (-not (Test-Path -LiteralPath $tmp) -or (Get-Item -LiteralPath $tmp).Length -
 }
 $started = @{}
 try {
-  # ⚠ 两个坑，都是 2026-10-28 踩到的：
-  #   ① pm2 的 jlist 里同时有 username / USERNAME 两个键，ConvertFrom-Json 会抛
-  #      「无法转换 JSON 字符串，因为它包含具有不同大小写的键」。
-  #   ② `-AsHashtable` 是 PowerShell **7** 的参数。本脚本由计划任务以 SYSTEM 运行时用的是
-  #      `WindowsPowerShell\v1.0\powershell.exe`（5.1），传它会报
-  #      「找不到与参数名称 AsHashtable 匹配的参数」。
-  #   所以先把重复的大小写键名改写掉，再用 5.1 也能解析的普通 ConvertFrom-Json。
-  $raw = Get-Content -LiteralPath $tmp -Raw
-  $raw = $raw -replace '"username"\s*:', '"user_name_lc":'
-  $raw = $raw -replace '"USERNAME"\s*:', '"user_name_uc":'
-  $raw = $raw -replace '"USERPROFILE"\s*:', '"user_profile_uc":'
-  $j = $raw | ConvertFrom-Json
+  $probeOut = & $nodeExe $pm2Probe $tmp 2>$null
+  if (-not $probeOut) { throw 'probe produced no output' }
+  $j = [string]$probeOut | ConvertFrom-Json
   foreach ($a in @($j)) {
     $name = [string]$a.name
     if (-not ($name -match '^node-(\d+)$')) { continue }
     $n = [int]$Matches[1]
-    $up = $a.pm2_env.pm_uptime
+    $up = $a.uptime
     if ($up) { $started[$n] = [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$up).LocalDateTime }
   }
 } catch {
@@ -248,14 +257,7 @@ foreach ($n in $health.Keys) {
   break   # 取任一节点的列表即可，30 个节点配置相同
 }
 
-# node 的位置：优先 PATH（计划任务的 SYSTEM 环境通常已含），再退回常见安装目录。
-# 不在代码里写死本机绝对路径（仓库是公开的，见 MAINTENANCE §十-7）。
-$nodeExe = (Get-Command node -ErrorAction SilentlyContinue).Source
-if (-not $nodeExe) {
-  foreach ($cand in @("$env:ProgramFiles\nodejs\node.exe", "${env:ProgramFiles(x86)}\nodejs\node.exe")) {
-    if ($cand -and (Test-Path -LiteralPath $cand)) { $nodeExe = $cand; break }
-  }
-}
+# node.exe 的位置已在第 2 步解析 pm2 状态前取好（$nodeExe）。
 $majorityBuild = $null
 $majorityN = 0
 $buildSource = 'runtime'
