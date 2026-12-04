@@ -9552,7 +9552,7 @@ docs-consistency + docs-paths 32/32
 
 **检查范围**：大厅版本、匹配池、公开同盟、跨节点公开列表、断点续玩（重启读档 / 账号恢复 / 24 小时单人深潜）、深渊回响的创建 / 匹配 / 公开深潜 / 排行榜 / 对局记录。
 
-**结论**：通用版本设施（`VERSIONS`、welcome、房间内容集、版本宿主、`room.create` / `room.list`、断点续玩存档）都以版本 id 为参数，V3_1_1 不需要枚举或白名单；`LOBBY_DEFAULT_VERSION` 已是 V3_1_1，`ECHO_VERSIONS` 已含 V3_1_1。但仍有 3 处「只有第二期下半」的旧假设：
+**结论**：通用版本设施（`VERSIONS`、welcome、房间内容集、版本宿主、`room.create` / `room.list`、断点续玩存档）都以版本 id 为参数，V3_1_1 不需要枚举或白名单；`LOBBY_DEFAULT_VERSION` 已是 V3_1_1，`ECHO_VERSIONS` 已含 V3_1_1。但仍有 4 处「只有第二期下半」的旧假设：
 
 | 位置 | 问题 | 修复 |
 |---|---|---|
@@ -9572,4 +9572,17 @@ docs-consistency + docs-paths 32/32
 **测试**：`quick-match` 26（新增版本池、匹配房、公开同盟 / 公开深潜列表 4 条）、`lobby-versions` 30、`stats-echo-record` / `versions` / `echo-*` / `dive-*` 相关 195、`persist/version-content-restore`（新增 V3_1_1 深潜读档）、观战一批 48，全绿；建房单测用 `SP_GATE_IGNORE=1`。
 
 > 部署：`server/lobby.js` 与 `public/js/*` 需 sync-nodes 分发；server 变更要**重启空闲节点**才生效（node-1 带对局时按 §9.9 等它结束）。
+
+
+### 9.72 本服功能的第三期下半核对：AI 协作（2026-12-05）
+
+按「本服自己加的功能」逐项核对版本适配时发现的一处：**AI 协作（观战者申请接替 AI 席位）**。
+
+- 服务端 `server/aiTakeover.js` 早已支持官方版本房：`hostView()` 为版本宿主时走 `aiHandoverView` / `acceptAiHandover`（`server/match/host/proxy.js`），`test/ai-takeover-version.test.js` 覆盖了非默认版本房；`public/js/screens/room.js` 的 `aiTakeoverOption` 也写着 any official version。
+- 但前端 `public/js/ui/aiTakeover.js` 仍然按 `roomVersion(room) !== DEFAULT_VERSION` 把整个「AI 协作」入口藏掉：V3_1 / V3_1_1 房里的观战者看不到申请按钮，服务端能力一直用不上。
+- 修复：去掉客户端的版本门；`room.content?.vanilla === false`（插件内容集）与单人房仍不显示（服务端同样拒绝）。服务端的权限、投票、阶段、托管校验不变。
+
+**其余本服功能核对**：自选编队（按版本 slug 存）、名片干员 / 跨周期名片、皮肤与语音、账号 / 恢复对局、公开同盟、匹配池、24 小时单人深潜保存、统计 / 回放、管理员工具、5–20 人实验房、鸭爵叠加、观战 / 隐身观战、房间码跳节点、维护开关、公告 / 称号、安卓与资源站入口都以版本 id / 房间版本 / 数据驱动；`DEFAULT_VERSION` 只保留「默认数据目录」这一语义。老玩家的一次性大厅版本迁移 `migrateLobbyVersionOnce` 用的是 `LOBBY_DEFAULT_VERSION`（现为 V3_1_1），不需要另改。
+
+**测试**：`test/ai-takeover-version.test.js` 增加源码断言（无客户端版本门、插件房仍拒绝）。该文件的服务端版本宿主用例与 `lobby-integration` 一样需要账号身份（本服「游客不能建房」），在当前测试环境会以 `游客不能创建同盟模拟房间` 失败，非本次逻辑回归。
 
