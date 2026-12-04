@@ -2029,7 +2029,7 @@ case 'room.list': return this.roomList(msg);
     const version = variant ? (askedVersion ?? echoDefault) : (askedVersion ?? this.defaultVersion());
     // ★ 2026-11-20（维护者：规程版本也要支持深渊回响）：允许的版本由 shared/versions.js 的 ECHO_VERSIONS 决定
     if (variant && !echoVersionSupported(version)) {
-      return fail(ERR.VERSION_UNSUPPORTED, msg('「深渊回响」只支持「第二期下半」与「规程·序列Ⅰ」'));
+      return fail(ERR.VERSION_UNSUPPORTED, msg('「深渊回响」只支持「第二期下半」与「规程」（第三期上半 / 第三期下半）'));
     }
 
     // 深潜只开放 险境(NORMAL) / 绝境(HARD) / 终极(ABYSS) 三档：标准模拟(FUNNY)的强度曲线
@@ -3263,7 +3263,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     // 维护者 2026-11-08：「深潜房里那个版本标签也不该显示」—— 界面不再给入口，服务端也必须堵住。
     // ★ 2026-11-20（维护者：规程版本也要支持深渊回响）：允许的版本由 shared/versions.js 的 ECHO_VERSIONS 决定
     if (room.variant === 'deepecho' && !echoVersionSupported(version)) {
-      return fail(ERR.VERSION_UNSUPPORTED, msg('「深渊回响」只支持「第二期下半」与「规程·序列Ⅰ」'));
+      return fail(ERR.VERSION_UNSUPPORTED, msg('「深渊回响」只支持「第二期下半」与「规程」（第三期上半 / 第三期下半）'));
     }
     if (!this.versionEnabled(version)) return fail(ERR.VERSION_UNKNOWN);
     if (!this.offered(version, room.mode).length) return fail(ERR.VERSION_UNSUPPORTED, `${version} has no ${room.mode} rooms`);
