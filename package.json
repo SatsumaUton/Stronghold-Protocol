@@ -25,7 +25,13 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
+    "test": "node tools/test-run.mjs",
+    "test:guards": "node --test test/ci.test.js test/ci-shards.test.js test/test-run.test.js",
+    "golden": "node tools/golden.mjs",
+    "golden:update": "node tools/golden.mjs --update",
     "vendor": "node tools/vendor.mjs",
+    "build-data": "node tools/build-data.mjs",
+    "build:roster": "node tools/build-card-roster.mjs",
     "assets": "node tools/vendor.mjs && node tools/fetch-assets.mjs",
     "postinstall": "node tools/vendor.mjs",
     "setup": "node tools/setup.mjs",
@@ -41,9 +47,7 @@
     "check:named-imports": "node tools/check-named-imports.mjs",
     "check:vendor": "node tools/check-vendor-singleton.mjs",
     "check:css-gaps": "node tools/audit-css-gaps.mjs",
-    "check:upstream": "node tools/check-named-imports.mjs --quiet && node tools/check-vendor-singleton.mjs --strict && node tools/audit-css-gaps.mjs --strict",
-    "golden": "node tools/golden.mjs",
-    "golden:update": "node tools/golden.mjs --update"
+    "check:upstream": "node tools/check-named-imports.mjs --quiet && node tools/check-vendor-singleton.mjs --strict && node tools/audit-css-gaps.mjs --strict"
   },
   "engines": {
     "node": ">=22"

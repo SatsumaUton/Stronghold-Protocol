@@ -9541,3 +9541,9 @@ docs-consistency + docs-paths 32/32
 
 `test/ui/seat-art.test.js` 20/20（新增莫菲丝 E2 用例；自选池记录的断言改为「有精二图才带 assets」）。同一批 `diy-ui` / `diy-check` / `diy-slot-shown` / `diy-kitted-fallback` / `bandDraft` / `loadout*` / `shop-diy` / `standin-ui` / `card-sync` / `skin-picker` / `assetUrls` 全绿。
 
+### 9.70 合并遗漏：package.json 脚本与 CI 工作流（2026-12-05）
+
+- **0.4.1 合并**把本服的 `package.json` 换成了上游版本，丢了 `test` / `test:guards` / `golden` / `golden:update` / `build-data` / `build:roster`；0.4.2 合并只补回 `golden*`。现在按本服此前最后一版（`b0e941dca`）的顺序补齐六个。`test/card-roster.test.js` 与 `test/package-player.test.js` 由此恢复通过。
+- **`.github/workflows/ci.yml`** 在 0.4.2 合并里漏掉了上游改动（20 分钟超时、node 24 guards 车道、独立 golden job、`npm run test` 的 shard 注释）。取上游 0.4.2 版本（与合成树 `3180640e3` 逐字节一致），`test/ci.test.js` 15/15。
+- 仍未对齐的既有项：`data/ci-shards.json` 里 `test/content/echo-counter-023.test.js` 是私有仓库 / 已删除的测试，公开树里报「weighs files that are not test files」（`test/ci-shards.test.js`）；需在私有测量环境重测后再更新，本次不动。
+
