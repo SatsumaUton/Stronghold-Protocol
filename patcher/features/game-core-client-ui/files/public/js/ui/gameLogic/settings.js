@@ -65,7 +65,14 @@ export const TEXT_SIZES = Object.freeze(['sm', 'md', 'lg', 'xl']);
  *  numbered cells and the plate named 干员调配 (screens/lobby.js), and 干员调配 opens on its list by default. Off by
  *  default: the official look. Only an explicit true turns it on.
  */
-export const DEFAULT_SETTINGS = Object.freeze({ bgm: 0.6, sfx: 0.8, voice: 0.8, voiceLang: 'cn', voiceNative: false, voiceOverrides: Object.freeze({}), muted: false, damageNumbers: true, officialDamageNumbers: false, ammoEnergyCount: false, fullscreenWakeLock: false, bondTimers: false, combatMetrics: false, prepDeployFold: true, confirmDestroy: true, quality: 'high', officialFx: 'auto', otherSkins: true, textSize: 'sm', uiTheme: '', themeMotion: true, keys: DEFAULT_HOTKEYS });
+// ★ 2026-12-02：本服合并时漏了上游 DEFAULT_SETTINGS 里这几个键。
+//   （watchDuringBattle / arknightsCursor / shopSkillIcon / shopMarkStandIn /
+//    shopMarkProgress / shopFoldRewardHint / classicUi，以及 confirmDestroy 是上游没有、本服独有的）。
+//   sanitizeSettings 一直有处理它们，缺的只是默认值——后果是「默认值表与真实设置对象不同形」：
+//   test/ui/cursor.test.js 断言 arknightsCursor 默认 false 就红了，
+//   也让「只改一个设置」的浅比较容易漏判。现按上游顺序补齐。
+//   0.4.2：上游新增 themeOwnUi: true（自制界面跟随主题，默认开）；confirmDestroy 仍为本服独有。
+export const DEFAULT_SETTINGS = Object.freeze({ bgm: 0.6, sfx: 0.8, voice: 0.8, voiceLang: 'cn', voiceNative: false, voiceOverrides: Object.freeze({}), muted: false, damageNumbers: true, officialDamageNumbers: false, ammoEnergyCount: false, fullscreenWakeLock: false, bondTimers: false, combatMetrics: false, watchDuringBattle: false, prepDeployFold: true, confirmDestroy: true, quality: 'high', officialFx: 'auto', otherSkins: true, textSize: 'sm', uiTheme: '', themeMotion: true, themeOwnUi: true, arknightsCursor: false, keys: DEFAULT_HOTKEYS, shopSkillIcon: false, shopMarkStandIn: true, shopMarkProgress: true, shopFoldRewardHint: false, classicUi: false });
 const QUALITIES = ['high', 'medium', 'low'];
 /** The values of 设置「官方特效」 (render/vfx/tier.js OFFICIAL_FX). Display order in the dialog is low / medium / high. */
 export const OFFICIAL_FX_MODES = Object.freeze(['auto', 'off', 'lite', 'full']);
@@ -85,7 +92,7 @@ function ammoEnergyCountOf(r) {
  * Sanitize persisted settings. Retired keys `ammoCount` and `mysticEnergy` are read here and never returned.
  * @param {any} raw
  * @returns {{ bgm: number, sfx: number, voice: number, voiceLang: 'cn'|'jp'|'en'|'kr', voiceNative: boolean, voiceOverrides: Record<string, string>, muted: boolean, damageNumbers: boolean, officialDamageNumbers: boolean, ammoEnergyCount: boolean, fullscreenWakeLock: boolean, bondTimers: boolean, combatMetrics: boolean, prepDeployFold: boolean, confirmDestroy: boolean, quality: 'high'|'medium'|'low', officialFx: 'auto'|'off'|'lite'|'full', otherSkins: boolean,
- *   textSize: 'sm'|'md'|'lg'|'xl', keys: Record<'buy'|'refresh'|'freeze'|'levelUp'|'retreat'|'sell'|'destroy'|'ready', string> }}
+ *   textSize: 'sm'|'md'|'lg'|'xl', uiTheme: string, themeMotion: boolean, themeOwnUi: boolean, classicUi: boolean, keys: Record<'buy'|'refresh'|'freeze'|'levelUp'|'retreat'|'sell'|'destroy'|'ready', string> }}
  */
 const THEME_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
@@ -123,6 +130,8 @@ export function sanitizeSettings(raw) {
     uiTheme: uiThemeOf(r.uiTheme),
     // 主题动画: the official packs' looping tweens and clips (ui/prefab); off draws them still
     themeMotion: r.themeMotion !== false,
+    // 自制界面跟随主题 (§37.455): derived colours and own_* pictures inside a match. Off keeps explicit tokens only.
+    themeOwnUi: r.themeOwnUi !== false,
     // 卡面标记 (the canvas shop's DOM overlay): on unless the player switches a group off
     shopSkillIcon: r.shopSkillIcon === true,
     shopMarkStandIn: r.shopMarkStandIn !== false,

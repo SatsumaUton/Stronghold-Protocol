@@ -2431,10 +2431,6 @@ case 'room.list': return this.roomList(msg);
       ...(session.accountId ? { accountId: String(session.accountId) } : {}),
       ...(session.token ? { token: String(session.token) } : {}),
     });
-    if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
-    if (room.spectators.length >= (room.maxSpectators ?? MAX_SPECTATORS)) return fail(ERR.ROOM_FULL, 'no free spectator seat');
-    if (cur) this.removeMember(cur, session.playerId);
-    room.spectators.push({ playerId: session.playerId, name: session.name, connected: session.connected });
     session.roomCode = room.code;
     session.notice = null;
     session.pendingResult = null;

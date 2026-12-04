@@ -127,6 +127,15 @@ export function boardPreference(opt) {
 }
 
 /**
+ * Whether the 3D board should be used. A low-power device (pure touch, ≤ 4 GB or ≤ 4 cores) falls back to the 2D
+ * atlas only while the choice is automatic ('auto'); an explicit '3d' is never downgraded by lowPower, and '2d'
+ * always wins. `gl3d` is the caller's WebGL2 probe result (render/app.js glStrict || glLax).
+ */
+export function want3dFor(boardPref, lowPower, gl3d) {
+  return boardPref !== '2d' && !(lowPower && boardPref === 'auto') && !!gl3d;
+}
+
+/**
  * A battle device box (render/units.js DeviceView `ctx.createBox(spec)`: `{ mesh, spec, update(cam, b), destroy() }`)
  * that follows the board layer: the 3D scene's crate mesh while `board()` returns a BoardScene, else the Pixi box of
  * the 2D board. A board switch mid-battle (lost WebGL context → 2D, or back to 3D) swaps the inner box on the next

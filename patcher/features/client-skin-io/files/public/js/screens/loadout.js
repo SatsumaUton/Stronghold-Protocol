@@ -61,6 +61,7 @@ import {
 } from '../ui/loadoutModel.js';
 import { loadoutStore, openLoadout, closeLoadout, setEntries, setOpsMap, applyLoadoutEntries, setNotOwned, applyOwnershipImport, setDiyPicks, applyDiyImport, importedEntries, importedNotOwned } from '../ui/loadoutSync.js';
 import { OperatorVoice } from '../ui/operatorVoice.js';
+import { useCover } from '../ui/cover.js';
 // 皮肤 (docs/SKINS.md): a self-contained section — everything it does lives in ui/skinPicker.js, so this screen keeps
 // one import and one line in its detail body
 import { SkinSection } from '../ui/skinPicker.js';
@@ -697,6 +698,9 @@ function nearestCard(deck, id, inset = 0, key = 'chess') {
 
 /** The overlay screen. */
 function LoadoutScreen({ st }) {
+  // the overlay fills the screen: what it covers (the lobby, the room, the briefing) is not drawn (ui/cover.js, §37.413)
+  const loRef = useRef(null);
+  useCover(true, 'full', loRef);
   const ready = useData('chess', 'bonds', 'assets', 'local', 'backups', 'garrisons', 'effects', 'config'); // config: the version family (自选编队's look, §37.405)
   const phase = useStore((s) => s.match?.public?.phase || null);
   const inMatch = useStore((s) => !!s.room?.inMatch);
@@ -783,11 +787,18 @@ function LoadoutScreen({ st }) {
   const nNotOwned = notOwnedCount(st.notOwned, ownRoster);
   // 自选编队 (0.2.0 DIY): the stored picks, those the server would keep (the kit list of the last welcome)
   const nDiy = diyCount(st.diy);
-  const diyLegal = ready ? sanitizeDiyPicks(st.diy, diyData(), st.diyKitted || []) : {};
+  // ★ 2026-12-02（维护者）：sanitizeDiyPicks 只要有一条不合规就整体返回 {}，
+  //   于是「保存成功但面板整块空白」—— 玩家完全不知道为什么。
+  //   diyLegal 仍是**校验过的集合**（bad 标记与上报都靠它）；另记 diyDropped，
+  //   显示层据此回落到原始 picks 并给出提示，不再静默丢弃。
+  const diySaved = st.diy || {};
+  const diyLegal = ready ? sanitizeDiyPicks(diySaved, diyData(), st.diyKitted || []) : {};
+  const diyDropped = ready && Object.keys(diySaved).length > 0 && Object.keys(diyLegal).length === 0;
+  const diyShown = diyDropped ? diySaved : diyLegal;   // 显示用：宁可标「不合法」，也不整块消失
   const setDiySlot = (slotId, pick) => setDiyPicks(setPick(loadoutStore.get().diy, slotId, pick));
   // the official look's deck: the saved picks as their own cards (composed once per roster, language and data set)
-  const diyKey = JSON.stringify(diyLegal);
-  const diyCards = useMemo(() => (officialDiy && view === 'deck' ? diyDeckPicks(diyLegal, diyData()) : null),
+  const diyKey = JSON.stringify(diyShown);
+  const diyCards = useMemo(() => (officialDiy && view === 'deck' ? diyDeckPicks(diyShown, diyData()) : null),
     [officialDiy, view, diyKey, data.locale(), data.contentId()]);
   const diySelCard = diySel && diyCards ? diyCards.find((d) => d.slotId === diySel) || null : null;
   // a picked 自选 card that left the deck (cleared, another look) takes its drawer with it
@@ -980,8 +991,10 @@ function LoadoutScreen({ st }) {
       if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && loadoutStore.get().tab !== 'ownership' && loadoutStore.get().tab !== 'diy') {
         const ids = filterRoster(rosterOf(data.list('chess')), loadoutStore.get().filters, loadoutStore.get().entries, getChess, getBond, loadoutStore.get().ops, potentialEditable).map((c) => c.chessId);
         if (!ids.length) return;
-        const cur = Math.max(0, ids.indexOf(loadoutStore.get().sel));
-        const next = ids[(cur + (e.key === 'ArrowRight' ? 1 : -1) + ids.length) % ids.length];
+        const cur = ids.indexOf(loadoutStore.get().sel);
+        const step = e.key === 'ArrowRight' ? 1 : -1;
+        // a selection the filters hide (still shown in the panel) enters the list at its first / last operator
+        const next = cur < 0 ? ids[step > 0 ? 0 : ids.length - 1] : ids[(cur + step + ids.length) % ids.length];
         ui.current.setDiySel?.(null); // a 自选 card's panel gives way to the roster's next / previous operator (§37.405)
         loadoutStore.set({ sel: next });
         e.preventDefault();
@@ -1083,7 +1096,7 @@ function LoadoutScreen({ st }) {
     notOwned=${!!base && (st.notOwned || []).includes(base.chessId)} />`;
 
   return html`<${Fragment}>
-  <div class=${cx('lo', deck && 'lo--deck', deckIdx && (folded ? 'has-idx-folded' : 'has-idx'), deck && drawerOn && 'has-drawer')} role="dialog" aria-modal="true" aria-label=${t('干员调配')}>
+  <div ref=${loRef} class=${cx('lo', deck && 'lo--deck', deckIdx && (folded ? 'has-idx-folded' : 'has-idx'), deck && drawerOn && 'has-drawer')} role="dialog" aria-modal="true" aria-label=${t('干员调配')}>
     <div class="lo__bg" aria-hidden="true"></div>
     <header class=${cx('lo-top', deck && 'lo-top--deck', deck && tab === 'loadout' && 'lo-top--official')} inert=${diyPicking}>
       <div class="lo-top__left">
@@ -1188,7 +1201,7 @@ function LoadoutScreen({ st }) {
       : tab === 'ownership'
       ? html`<p class=${cx('lo-note', ownLocked && 'is-locked')}><${Icon} name="info" />${ownText}</p>`
       : deck ? null
-      : html`<p class=${cx('lo-note', locked && 'is-locked')}><${Icon} name="info" />${locked ? lockedText : fromText}</p>`}
+      : html`<p class=${cx('lo-note', (locked || diyDropped) && 'is-locked')}><${Icon} name="info" />${tab === 'diy' && diyDropped ? t('已保存的自选编队不在本版可选范围内，因此没有生效，请重新选择') : locked ? lockedText : fromText}</p>`}
     ${!ready ? html`<div class="lo-loading"><${Spinner} size="sm" />${t('正在载入干员数据（打开页面后仅载入一次）…')}</div>`
       : lost.length ? html`<${DataMissing} files=${lost} />` : tab === 'diy' && officialDiy
       ? html`<${DiyOverview} m=${m} picks=${st.diy || {}} legal=${diyLegal} ops=${st.ops} onOpen=${setDiyTier} inert=${diyPicking}
@@ -1293,10 +1306,6 @@ export function LoadoutHost() {
     if (shouldAutoClose(st, phase, inMatch, wasInMatch.current, ready)) closeLoadout();
     wasInMatch.current = inMatch;
   }, [phase, inMatch, st.open, ready]);
-  useEffect(() => {
-    if (st.open) document.documentElement.classList.add('sp-loadout-open');
-    else document.documentElement.classList.remove('sp-loadout-open');
-  }, [st.open]);
   if (!st.open) return null;
   return html`<${LoadoutScreen} st=${st} />`;
 }

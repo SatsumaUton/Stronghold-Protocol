@@ -222,11 +222,17 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     await actions.echoGiveUp();
   };
   const quit = async () => {
+    // ★ 2026-12-02：以前没有 try/finally —— quitMatch 抛出非 NOT_IN_ROOM / WRONG_PHASE
+    //   的错误码（观战者离开时会这样）时，setBusy(null) 不执行，按钮永久停在 loading，
+    //   玩家看到的就是「点了没反应、退不出去」。现在无论成败都收尾。
     setBusy('quit');
-    // 深潜房里「离开房间」是退出，不是放弃 —— 只有非深潜对局才走这里
-    await quitMatch();
-    setBusy(null);
-    onClose();
+    try {
+      await quitMatch();
+    } catch { /* 服务端拒绝也要放人走：本地已写 matchExitAt，页面会回大厅 */ }
+    finally {
+      setBusy(null);
+      onClose();
+    }
   };
   const giveUp = async () => {
     setBusy('giveup');
@@ -265,22 +271,44 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     actions=${html`
       <${Button} variant="secondary" onClick=${onClose}>${t('取消')}<//>
       ${!solo ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
-      ${/* ★ 2026-12-01：深潜房把「放弃深潜」和「离开房间」**拆成两个按钮**。
-             以前是同一个按钮按投票状态改含义，投票被否决后它又从「同意放弃」变回「放弃深潜」，
-             玩家第二次点下去以为还是放弃，实际走的是另一个分支 —— 见上面 giveUpClick 的注释。
-             按钮的**文案与含义**现在恒定：放弃就是放弃，离开就是离开。 */ null}
+      ${/* ★ 2026-12-02 更正（维护者：「深渊回响里弹窗有离开房间按钮，检查并修复」）：
+         2026-12-01 曾把「放弃深潜」与「离开房间」拆成两个按钮，想解决「同一按钮按投票状态改含义」
+         的困惑。但多出来的「离开房间」会**绕过放弃投票直接退房**（自己和队友都拿不到结算），
+         而深潜本来只有一条结束路径：放弃深潜（单人立刻结算 / 多人投票）。
+         现在深潜房**只有「放弃深潜」这一个红色按钮**：文案随投票在 发起 / 同意 / 撤回 之间切换，
+         但**含义恒定 —— 都留在对局里，绝不退房**。
+         非深潜对局保持上游 0.4.1 原样（一个「离开/放弃」按钮，见下面的 quit）。 */ null}
       ${echo ? html`<${Button} variant=${echoVote ? 'secondary' : 'danger'} icon=${echoVote ? 'back' : 'exit'} loading=${busy === 'giveup'}
         onClick=${giveUp}>${echoVote
         ? ((echoVote.agreed || []).includes(myId) ? t('撤回放弃 · 继续深潜') : t('同意放弃'))
         : (String(w.quit || '').includes('放弃') ? t(w.quit) : t('放弃深潜'))}<//>` : null}
-      <${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
-        onClick=${quit}>${echo ? t('离开房间') : t(w.quit)}<//>`}>
+      ${/* ★ 2026-12-02（维护者：「深渊回响里左上角离开，弹窗里有离开房间按钮，检查并修复」）：
+           「离开房间」是**我们 2026-12-01 自己加的**（上游 0.4.1 没有 echo 这个概念，
+           它只有「放弃深潜」那一个红色按钮）。加了之后在深潜房里出现两个红色按钮，
+           而「离开房间」会**绕过放弃投票直接退房** —— 自己和队友都拿不到结算。
+           深潜是跑团式玩法：**「放弃深潜」是结束这一局的唯一入口**，
+           「直接关掉页面」走 24 小时存档，才是正常的退出方式。
+           所以深潜房不再给「离开房间」；非深潜对局保持上游原样（一个「离开/放弃」按钮）。 */ null}
+      ${echo
+        ? (solo ? html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+            onClick=${quit}>${t('离开房间（保留存档）')}<//>` : null)
+        : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+            onClick=${quit}>${t(w.quit)}<//>`}`}>
     <div class="exitm">
       ${solo
         ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
         : html`<p>${tParts('{away}：由 AI 托管你的席位（自动部署、准备与选择），随时可以返回。', { away: html`<b class="t-ice">${t('暂离')}</b>` })}</p>
                <p>${quitLine}</p>`}
-      ${(solo || loneHuman) ? html`<div class="exitm__save" role="note">
+      ${echo && solo ? html`<div class="exitm__save" role="note">
+      <b class="exitm__save-t">${t('离开房间不会丢掉这次深潜')}</b>
+      <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：直接离开房间或关掉页面，下次进「深渊回响」可以接着打。')}</span>
+      <span class="exitm__save-hard">${t('只有点「放弃深潜」才会结算并结束这次深潜。')}</span>
+    </div>` : null}
+    ${echo && !solo ? html`<div class="exitm__save" role="note">
+      <b class="exitm__save-t">${t('多人深渊回响只能放弃深潜')}</b>
+      <span class="exitm__save-d">${t('和队友一起的深潜没有单人存档，要结束只能发起「放弃深潜」并由所有存活玩家同意。')}</span>
+    </div>` : null}
+    ${(solo || loneHuman) && !echo ? html`<div class="exitm__save" role="note">
         <b class="exitm__save-t">${t('想留着这局？直接关掉页面就行')}</b>
         <span class="exitm__save-d">${t('24 小时内用同一浏览器打开本站会自动回到这一局；换设备就在大厅右上角点「恢复对局」。')}</span>
         <span class="exitm__save-hard">${t('这 24 小时从你关掉页面那一刻开始算，中途去玩别的对局也照样走，到点就会自动放弃 —— 大厅里会一直显示还剩多久。')}</span>
@@ -320,10 +348,6 @@ export function StepHeader({ step, of, title, micro, pub, total, onExit, extra =
       <div class=${`stephead__mode${extra ? ' has-extra' : ''}`}>
         ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
         ${pub?.test ? html`<${TestMark} />` : null}
-      </div>
-      <div class=${`stephead__mode${extra ? ' has-extra' : ''}`}>
-        ${pub?.difficulty ? html`<${DifficultyTag} difficulty=${pub.difficulty} name=${ladderName(pub)} />` : null}
-        ${pub?.test ? html`<${TestMark} />` : null}
         ${extra}
       </div>
       <i class="stephead__sep" aria-hidden="true"></i>
@@ -331,7 +355,6 @@ export function StepHeader({ step, of, title, micro, pub, total, onExit, extra =
       <${MicroLabel} tone="mint" class="stephead__micro">${micro}</${MicroLabel}>
     </div>
     <div class="stephead__right">
-      ${extra}
       ${status ? html`<div class="stephead__status">${status}</div><i class="stephead__sep" aria-hidden="true"></i>` : null}
       <${GuideButton} class="stephead__guide" variant="secondary" />
       <${Countdown} deadline=${pub?.deadline} total=${total ?? undefined} size="md" />

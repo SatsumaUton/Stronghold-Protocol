@@ -107,13 +107,17 @@
   position: absolute; left: 0; right: 0; top: 0;
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start;
   padding: .2rem .3rem 0 .26rem; gap: .2rem; pointer-events: none;
-  /* ★ 2026-12-01（维护者：「手机的 buff 栏是不是有遮挡住其他的按钮」）：
-     顶栏（以及它右侧那一列倒计时 / 暂停 / 2 倍速 / 准备就绪 / 效果图标）必须**永远压在
-     buff 栏之上**。以前 `.gtop` 是 z-index auto(0)、`.echo-buffbar` 是 2 ——
-     两者一旦重叠（窄屏把它们挤到一起时），圆片反而画在按钮上面，而且圆片是
-     pointer-events: auto，点上去被它吃掉，按钮就「点不动」了。
-     给顶栏一个比 buff 栏高的层级，命中测试和绘制顺序都以按钮为准。 */
-  z-index: 6;
+  /* ★ 2026-12-03 撤掉 z-index: 6（玩家：盟约栏被主题包压在下面，原版不是这样）：
+     这里一度加过 `z-index: 6`（理由见下），但它让整个顶栏——**包括主题包的 prefab 装饰**
+     （可露希尔的三台电视、乌萨斯的顶栏板）——变成一个 z-index 6 的层叠上下文，
+     于是原版那条「把盟约栏放到主题包之上」的规则 `game-reghud.css`
+     `.gtop--pf ~ .gm__bonds { z-index: 2 }` 就失效了：兄弟之间比较的是 .gtop(6) 与
+     .gm__bonds(2)，盟约栏反过来被装饰盖住，BONDS 与「部署干员以激活盟约」看不清。
+     官方 0.4.1 的 `.gtop` 是 z-index auto，盟约栏靠 .gm__bonds 自己的 2 与 DOM 顺序取胜。
+     当初加 6 是为了「顶栏压在 buff 栏之上」，但那件事已经由 `game-panels.css` 把
+     `.echo-buffbar` 挪到盟约栏下沿之下（top: 2.3rem）解决，两栏纵向不再重叠，
+     不需要再用层级去抢。若将来又出现 buff 栏盖住顶栏按钮，请抬高**具体控件**
+     （.gtop__left / .gtop__center / .gtop__right 里的按钮），不要抬高 .gtop 本身。 */
 }
 /* 三个栏位都要能收缩：窄屏上 `minmax(0,1fr)` 允许被压到 0，但子元素如果自带 min-width
    就会溢出到隔壁栏、盖住别人的按钮（手机布局「挤压后点不到」的成因之一）。 */
@@ -210,18 +214,17 @@
   .gtop__band { grid-template-columns: minmax(.9rem, auto) auto minmax(.9rem, auto); }
   .gtop__half { padding: 0 .08rem; }
   .gtop__left { gap: .08rem; }
-}
   .gtop__decotxt { display: none; }}
 /* the two official 🔍 buttons (ui/hud.js CheckBtn): btn_check_player (mint, left) and btn_check_enemy (amber, right);
    sprites are 35×29 (plain) / 61×29 (with chevrons) → .555rem / .967rem × .46rem */
 .gtop__iconbtn {
   display: flex; align-items: center; justify-content: center; gap: .04rem; min-width: .46rem; height: .46rem; padding: 0 .1rem;
-  background: rgba(78, 216, 175, .06); border: 2px solid var(--mint-600); border-radius: .06rem; color: #fff;
+  background: rgba(78, 216, 175, .06); background: color-mix(in srgb, var(--mint-500) 6%, transparent); border: 2px solid var(--mint-600); border-radius: .06rem; color: #fff;
   font-family: var(--font-num); font-weight: 700;
   transition: background var(--t-fast), color var(--t-fast), border-color var(--t-fast), filter var(--t-fast), opacity var(--t-fast);
 }
 .gtop__iconbtn .icon { width: .24rem; height: .24rem; }
-.gtop__iconbtn:hover, .gtop__iconbtn.is-on { background: var(--mint-a20); color: var(--mint-400); border-color: var(--mint-500); }
+.gtop__iconbtn:hover, .gtop__iconbtn.is-on { background-color: var(--mint-a20); color: var(--mint-400); border-color: var(--mint-500); }
 .gtop__iconbtn.is-on:not(.has-sprite) { opacity: .6; }
 .gtop__iconbtn .enemybtn__chev { color: #fff; }
 .gtop__right { display: flex; flex-direction: column; align-items: flex-end; gap: .1rem; justify-self: end; }
@@ -237,7 +240,7 @@
 }
 .pausebtn__glyph { width: .3rem; height: .3rem; fill: currentColor; }
 .pausebtn:hover:not(:disabled) { background: rgba(255, 255, 255, .14); border-color: #fff; }
-.pausebtn.is-on { background: var(--mint-500); border-color: var(--mint-400); color: var(--text-on-mint); box-shadow: 0 0 .22rem rgba(23, 249, 183, .45); }
+.pausebtn.is-on { background: var(--mint-500); border-color: var(--mint-400); color: var(--text-on-mint); box-shadow: 0 0 .22rem rgba(23, 249, 183, .45); box-shadow: 0 0 .22rem color-mix(in srgb, var(--mint-glow) 45%, transparent); }
 .pausebtn.is-busy { opacity: .6; }
 
 /* boss-round overtime warning (ui/hud.js OvertimeWarning; red DOT look: official icon_warn / blood_icon + bg_lose_hp) */
@@ -403,7 +406,7 @@
 @keyframes capfx-out { to { transform: translateY(-100%); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .capfx { display: none; }
-  .gtop__cap .capsule > * { animation: none; visibility: visible; }}
+  .gtop__cap .capsule > * { animation: none; visibility: inherit; }} /* inherit, not visible: a covered screen stays hidden (ui/cover.js) */
 .bossbar { position: relative; flex: 1; min-width: 2.2rem; height: .2rem; background: rgba(0, 0, 0, .6); border: 1px solid rgba(255, 122, 51, .5); overflow: hidden; }
 .bossbar__fill { position: absolute; inset: 0 auto 0 0; background: linear-gradient(90deg, #b8340d, var(--orange-hi)); box-shadow: 0 0 .1rem rgba(255, 110, 40, .8); transition: width 300ms var(--ease-out); }
 .bossbar__txt { position: absolute; inset: 0; display: grid; place-items: center; font-size: .14rem; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
@@ -446,8 +449,8 @@
 }
 .enemybtn .icon { width: .24rem; height: .24rem; }
 .enemybtn__chev { font-size: .18rem; letter-spacing: -.12em; margin-left: .02rem; }
-.enemybtn:hover:not(.is-grey) { background: rgba(246, 163, 41, .2); box-shadow: 0 0 .16rem rgba(246, 163, 41, .35); }
-.enemybtn.is-grey { border-color: rgba(246, 163, 41, .32); color: rgba(255, 255, 255, .35); background: rgba(20, 20, 20, .8); }
+.enemybtn:hover:not(.is-grey) { background-color: rgba(246, 163, 41, .2); box-shadow: 0 0 .16rem rgba(246, 163, 41, .35); }
+.enemybtn.is-grey { border-color: rgba(246, 163, 41, .32); color: rgba(255, 255, 255, .35); background-color: rgba(20, 20, 20, .8); }
 .enemybtn[aria-disabled="true"] { cursor: not-allowed; }
 /* official sprites: the picture is the whole button */
 .gtop__iconbtn.has-sprite, .enemybtn.has-sprite {
@@ -455,8 +458,7 @@
   background: var(--chk-sprite) center / 100% 100% no-repeat;
 }
 .gtop__iconbtn.has-sprite.is-wide, .enemybtn.has-sprite.is-wide { width: .967rem; }
-.gtop__iconbtn.has-sprite:hover, .enemybtn.has-sprite:hover:not(.is-grey) { background: var(--chk-sprite) center / 100% 100% no-repeat; filter: brightness(1.2); box-shadow: none; }
-.gtop__iconbtn.has-sprite.is-on { background: var(--chk-sprite) center / 100% 100% no-repeat; }
+.gtop__iconbtn.has-sprite:hover, .enemybtn.has-sprite:hover:not(.is-grey) { filter: brightness(1.2); box-shadow: none; }
 
 /* the 准备 question (funds left, an unused command — §37.201): its sentences, then the 「本局不再提醒」 box */
 .ready-ask .modal__text + .modal__text { margin-top: .06rem; }
@@ -478,10 +480,10 @@
   display: flex; align-items: center; gap: .12rem; height: .56rem; padding: 0 .16rem 0 .12rem; min-width: 2.3rem;
   background: rgba(10, 14, 12, .9); border: 2px solid var(--mint-500); color: var(--text-hi);
   font-size: .22rem; font-weight: 700; letter-spacing: .14em;
-  box-shadow: 0 0 .18rem rgba(23, 249, 183, .15);
+  box-shadow: 0 0 .18rem rgba(23, 249, 183, .15); box-shadow: 0 0 .18rem color-mix(in srgb, var(--mint-glow) 15%, transparent);
   transition: background var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
 }
-.readybtn:hover:not(:disabled) { background: rgba(78, 216, 175, .14); box-shadow: 0 0 .26rem rgba(23, 249, 183, .3); }
+.readybtn:hover:not(:disabled) { background: rgba(78, 216, 175, .14); background: color-mix(in srgb, var(--mint-500) 14%, transparent); box-shadow: 0 0 .26rem rgba(23, 249, 183, .30); box-shadow: 0 0 .26rem color-mix(in srgb, var(--mint-glow) 30%, transparent); }
 .readybtn__box { width: .3rem; height: .3rem; border: 2px solid var(--mint-500); display: grid; place-items: center; flex: none; }
 .readybtn__box .icon { width: .26rem; height: .26rem; }
 .readybtn__label { flex: 1; text-align: left; }
@@ -489,7 +491,7 @@
 .readybtn.is-on { background: var(--mint-500); color: var(--text-on-mint); }
 .readybtn.is-on .readybtn__box { border-color: var(--text-on-mint); background: var(--text-on-mint); color: var(--mint-400); }
 .readybtn.is-on .readybtn__key { color: var(--mint-900); border-color: var(--mint-700); }
-.readybtn.is-on:hover:not(:disabled) { background: var(--mint-400); color: var(--text-on-mint); box-shadow: 0 0 .3rem rgba(23, 249, 183, .45); }
+.readybtn.is-on:hover:not(:disabled) { background: var(--mint-400); color: var(--text-on-mint); box-shadow: 0 0 .3rem rgba(23, 249, 183, .45); box-shadow: 0 0 .3rem color-mix(in srgb, var(--mint-glow) 45%, transparent); }
 .readybtn:disabled { border-color: var(--line-2); color: var(--text-dim); box-shadow: none; cursor: not-allowed; }
 .readybtn:disabled .readybtn__box { border-color: var(--line-2); }
 .readybtn.is-busy { opacity: .7; }
@@ -504,7 +506,6 @@
      我加的 5 覆盖掉它，主题装饰重新盖住盟约栏，于是整行盟约看不见。
      两栏本来就靠纵向位置分开（buff 栏在 2.3rem），不需要用层级去抢；
      buff 栏与盟约栏的重叠风险由 `ui/echoStatus.js` 运行时测量下沿来保证（见那边的注释）。 */
-.gm__bonds { position: absolute; left: 1.56rem; top: 1rem; right: 5.2rem; pointer-events: none;
   display: flex; align-items: flex-start; gap: max(.1rem, calc(8px * var(--sp-ui, 1))); }
 /* Only the bond discs (and the +N chip) take the pointer: the strip's box spans the width under the top bar, where the
    top board row's units stand (row 12 at 16:9 / 21:9 / 720p / phones, the boss field's row 5 in a boss prep) — it used
@@ -524,7 +525,7 @@
 .bonds-toggle:focus-visible { outline: 2px solid var(--mint-500); outline-offset: -4px; }
 .bstrip { display: flex; align-items: flex-start; gap: .1rem; flex-wrap: nowrap; }
 .bstrip.is-frozen .bslot { opacity: .5; filter: saturate(.4); }
-.bstrip--empty { display: inline-flex; align-items: center; gap: .12rem; padding: .08rem .16rem; font-size: .15rem; color: var(--text-dim); background: rgba(8, 11, 10, .6); border: 1px dashed var(--line-2); }
+.bstrip--empty { display: inline-flex; align-items: center; gap: .12rem; padding: .08rem .16rem; font-size: .15rem; color: var(--text-dim); background: rgba(8, 11, 10, .6); background: color-mix(in srgb, var(--bg-ink) 60%, transparent); border: 1px dashed var(--line-2); }
 /* a watched teammate's bonds (DESIGN §20.15): an amber "👁 name" pill in front of the discs, amber rings. Horizontal at
    every width with a pixel floor (a vertical .12rem name was ~6-8 px per glyph on desktop / tablet, ~5 px on phones
    where 1rem is clamped at 40 px); centred on the discs, clear of the team panel below */
@@ -540,7 +541,7 @@
   .bstrip__eye { font-size: max(.15rem, 10px); }
 }
 .bstrip.is-other .bond__core { box-shadow: 0 0 0 1px rgba(246, 163, 41, .45); }
-.bstrip__more { align-self: center; font-size: .16rem; color: var(--text-lo); padding: .04rem .08rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .7); }
+.bstrip__more { align-self: center; font-size: .16rem; color: var(--text-lo); padding: .04rem .08rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .7); background: color-mix(in srgb, var(--bg-ink) 70%, transparent); }
 .bslot { position: relative; display: flex; flex-direction: column; align-items: center; width: .74rem; }
 /* ★ 2026-12-01（维护者：「很多盟约时依然会挡住 BUFF 栏」）：盟约名**不许换行**。
    换行会让 `.bslot` 变高 → 整条盟约栏的下沿越过 `HUD_REM.bondStripBottom`，
@@ -551,18 +552,18 @@
 .bslot .bond__name { font-size: .14rem; font-weight: 500; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
 .bslot__count {
   position: absolute; top: -.04rem; right: .02rem; font-size: .13rem; font-weight: 700; color: var(--text-hi);
-  background: rgba(8, 11, 10, .92); border: 1px solid var(--line-2); padding: 0 .04rem; line-height: 1.35;
+  background: rgba(8, 11, 10, .92); background: color-mix(in srgb, var(--bg-ink) 92%, transparent); border: 1px solid var(--line-2); padding: 0 .04rem; line-height: 1.35;
 }
 .bslot__count small { color: var(--text-dim); font-size: .11rem; }
 .bslot__count.is-max { border-color: var(--mint-700); color: var(--mint-400); }
 .bslot.is-active .bslot__count { border-color: var(--mint-700); }
-.bslot.is-open .bond__core { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .6); }
+.bslot.is-open .bond__core { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .6); box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem color-mix(in srgb, var(--mint-glow) 60%, transparent); }
 /* a bond the mode never activates, with members (the server's `off` entry): the briefing's grey ✕ disc, the chips'
    struck name, 本局禁用 under it instead of the count */
 .bslot.is-off .bond__name { color: var(--text-dim); text-decoration: line-through; text-decoration-color: rgba(255, 84, 84, .6); }
 .bslot.is-off .bslot__off {
   position: static; margin-top: .02rem; font-size: .11rem; font-weight: 500; color: var(--text-dim); white-space: nowrap;
-  background: rgba(8, 11, 10, .85); border: 1px dashed rgba(255, 255, 255, .25);
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px dashed rgba(255, 255, 255, .25);
 }
 
 /* ---- team panel ------------------------------------------------------------------------------------------- */
@@ -573,22 +574,30 @@
   transition: transform var(--t-fast);
 }
 .team__btn:hover { transform: translateX(.03rem); }
+/* The seat, AI and you marks stay above every frame on the portrait: the theme's own avatar frame (§37.455, ::after z 1),
+   the 最终攻势 pair frame (.team__frame z 1) and the official 首领伤害 badge (.abadge--boss z 2) — the owner, 2026-12-04:
+   「有图标被遮盖」 */
 .team__seat {
-  position: absolute; left: -.02rem; top: -.04rem; font-size: .11rem; padding: 0 .04rem; line-height: 1.3;
-  background: rgba(8, 11, 10, .9); color: var(--text-lo); border: 1px solid var(--line-2);
+  position: absolute; z-index: 3; left: -.02rem; top: -.04rem; font-size: .11rem; padding: 0 .04rem; line-height: 1.3;
+  background: rgba(8, 11, 10, .90); background: color-mix(in srgb, var(--bg-ink) 90%, transparent); color: var(--text-lo); border: 1px solid var(--line-2);
 }
-.team__ai { position: absolute; right: -.04rem; bottom: -.04rem; font-family: var(--font-num); font-size: .11rem; font-weight: 700; padding: 0 .04rem; background: #a9c3d8; color: #0b1520; }
-.team__you { position: absolute; right: -.08rem; top: -.08rem; width: .22rem; height: .22rem; display: grid; place-items: center; background: var(--mint-500); color: var(--text-on-mint); clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
+.team__ai { position: absolute; z-index: 3; right: -.04rem; bottom: -.04rem; font-family: var(--font-num); font-size: .11rem; font-weight: 700; padding: 0 .04rem; background: #a9c3d8; color: #0b1520; }
+/* ★ 2026-12-03：掉线接管的徽章（.team__ai--offline）。和房间里的 AI 队友用同一颗角标，
+   但要一眼分得开：托管是「人还在名单里、AI 替打」，用琥珀色、并允许两字宽度。
+   不带 --font-num（那是给数字用的），改 inherit 让「托管」按界面中文字体排。 */
+.team__ai--offline { font-family: inherit; font-size: .1rem; letter-spacing: .02em; padding: 0 .05rem;
+  background: var(--amber, #f6a329); color: #1a1105; white-space: nowrap; }
+.team__you { position: absolute; z-index: 3; right: -.08rem; top: -.08rem; width: .22rem; height: .22rem; display: grid; place-items: center; background: var(--mint-500); color: var(--text-on-mint); clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
 .team__you .icon { width: .14rem; height: .14rem; }
-.team__info { display: flex; flex-direction: column; gap: .02rem; min-width: 0; padding: .04rem .12rem .04rem .06rem; background: linear-gradient(90deg, rgba(8, 11, 10, .82), rgba(8, 11, 10, 0)); }
+.team__info { display: flex; flex-direction: column; gap: .02rem; min-width: 0; padding: .04rem .12rem .04rem .06rem; background: linear-gradient(90deg, rgba(8, 11, 10, .82), rgba(8, 11, 10, 0)); background: linear-gradient(90deg, color-mix(in srgb, var(--bg-ink) 82%, transparent), color-mix(in srgb, var(--bg-ink) 0%, transparent)); }
 .team__name { font-size: .15rem; font-weight: 500; color: var(--text-md); max-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-shadow: 0 1px 2px #000; }
 .team__line { display: flex; align-items: center; gap: .1rem; }
 .team__status { width: .26rem; height: .26rem; display: grid; place-items: center; border: 1px solid currentColor; background: rgba(0, 0, 0, .5); }
 /* the shared 机变 draft's pick order on the portrait (ui/choiceOverlay.js spMarks): ✓ picked, ••• deciding */
 .team__spmark { position: absolute; right: -.07rem; bottom: -.05rem; z-index: 2; display: grid; place-items: center; width: .24rem; height: .24rem; border-radius: 50%;
-  background: var(--mint-500); color: #05261e; box-shadow: 0 0 0 2px rgba(6, 9, 8, .9), 0 0 .08rem rgba(23, 249, 183, .5); }
+  background: var(--mint-500); color: #05261e; box-shadow: 0 0 0 2px rgba(6, 9, 8, .9), 0 0 .08rem rgba(23, 249, 183, .50); box-shadow: 0 0 0 2px rgba(6, 9, 8, .9), 0 0 .08rem color-mix(in srgb, var(--mint-glow) 50%, transparent); }
 .team__spmark .icon { width: .17rem; height: .17rem; }
-.team__spmark.is-turn { display: flex; gap: 2px; width: auto; padding: 0 .05rem; border-radius: .12rem; background: rgba(8, 11, 10, .92); box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
+.team__spmark.is-turn { display: flex; gap: 2px; width: auto; padding: 0 .05rem; border-radius: .12rem; background: rgba(8, 11, 10, .92); background: color-mix(in srgb, var(--bg-ink) 92%, transparent); box-shadow: 0 0 0 1px rgba(255, 255, 255, .35); }
 .team__spmark.is-turn i { width: 3px; height: 3px; border-radius: 50%; background: #f2f5f4; animation: spmark-dot 1s ease-in-out infinite; }
 .team__spmark.is-turn i:nth-child(2) { animation-delay: .16s; }
 .team__spmark.is-turn i:nth-child(3) { animation-delay: .32s; }
@@ -605,7 +614,7 @@
 .team__status.is-red, .team__status.is-offline { color: var(--red-premium); }
 .team__eye { color: var(--amber); display: grid; }
 .team__eye .icon { width: .2rem; height: .2rem; }
-.team__row.is-self .pavatar { box-shadow: 0 0 0 2px var(--mint-500), 0 0 .18rem rgba(23, 249, 183, .35); }
+.team__row.is-self .pavatar { box-shadow: 0 0 0 2px var(--mint-500), 0 0 .18rem rgba(23, 249, 183, .35); box-shadow: 0 0 0 2px var(--mint-500), 0 0 .18rem color-mix(in srgb, var(--mint-glow) 35%, transparent); }
 .team__row.is-watched .pavatar { box-shadow: 0 0 0 2px var(--amber), 0 0 .18rem rgba(246, 163, 41, .45); }
 .team__row.is-dead .team__name { color: var(--text-dim); text-decoration: line-through; }
 /* 最终攻势 / 隐秘核心: the viewer's pair framed in the official green from the round's start (item 51) — the official
@@ -615,12 +624,23 @@
   position: absolute; inset: -.07rem; pointer-events: none; z-index: 1;
   background: var(--mint-500); -webkit-mask: var(--frame) center / 100% 100% no-repeat; mask: var(--frame) center / 100% 100% no-repeat;
 }
-.team__frame--plain { inset: -.04rem; background: none; -webkit-mask: none; mask: none; border: 2px solid var(--mint-500); box-shadow: 0 0 .14rem rgba(78, 216, 175, .65); }
+.team__frame--plain { inset: -.04rem; background: none; -webkit-mask: none; mask: none; border: 2px solid var(--mint-500); box-shadow: 0 0 .14rem rgba(78, 216, 175, .65); box-shadow: 0 0 .14rem color-mix(in srgb, var(--mint-500) 65%, transparent); }
 .team__row.is-self.is-team .pavatar { box-shadow: none; }
 .team__bubble { position: absolute; left: calc(100% + .06rem); top: 50%; transform: translateY(-50%); width: max-content; max-width: 3.2rem; }
 /* 前往查看 / 返回战场 (research 09 §3.1: tapping a teammate's avatar expands a mint button under it) */
-.team__row.is-open .pavatar { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .45); }
-.team__row.is-open .team__info { background: linear-gradient(90deg, rgba(13, 44, 36, .92), rgba(8, 11, 10, 0)); }
+.team__row.is-open .pavatar { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .45); box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem color-mix(in srgb, var(--mint-glow) 45%, transparent); }
+.team__row.is-open .team__info { background: linear-gradient(90deg, rgba(13, 44, 36, .92), rgba(8, 11, 10, 0)); background: linear-gradient(90deg, color-mix(in srgb, var(--mint-900) 92%, transparent), color-mix(in srgb, var(--bg-ink) 0%, transparent)); }
+/* In a battle the field runs under the team list (the Final Assault and boss cameras put units at its left edge): the plate
+   stays opaque across the whole row, so unit sprites, HP bars and level tags never show through the names and life (the
+   owner, 2026-12-04: 「最终攻势那个也修一下」). The preparation keeps the fading plate: nothing stands under it there. */
+.gm--combat .team__info, .gm--settle .team__info {
+  background: linear-gradient(90deg, rgba(8, 11, 10, .9), rgba(8, 11, 10, .8));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--bg-ink) 90%, transparent), color-mix(in srgb, var(--bg-ink) 80%, transparent));
+}
+.gm--combat .team__row.is-open .team__info, .gm--settle .team__row.is-open .team__info {
+  background: linear-gradient(90deg, rgba(13, 44, 36, .92), rgba(8, 11, 10, .8));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mint-900) 92%, transparent), color-mix(in srgb, var(--bg-ink) 80%, transparent));
+}
 .team__ob, .team__back { align-self: flex-start; margin-top: .04rem; min-width: 1.1rem; animation: pop-in var(--t-fast) var(--ease-out); }
 .team__ob .btn__label, .team__back .btn__label { letter-spacing: .12em; }
 .team__back { border-color: rgba(255, 255, 255, .7); color: #fff; }
@@ -815,28 +835,29 @@
 .pavatar__x .icon, .pavatar__door .icon { width: 60%; height: 60%; filter: drop-shadow(0 0 4px #000); }
 
 /* ---- effects ---------------------------------------------------------------------------------------------- */
-/* 效果栏（策略 / 机变 / 团队增益 / 道具，ui/effectsList.js）：排在右上角那一列的最后
-   （ui/hud.js TopBar 的 .gtop__right，由 screens/game.js 的 effectsSlot 传进去），不再是 .gm__hud 底下
-   一块自己钉 top 的绝对定位 —— 否则「暂停游戏」/「2 倍速」一加就被策略图标压住（维护者 2026-11-08）。 */
-.gm__effects { align-self: flex-end; display: flex; justify-content: flex-end; }
-/* ★ 2026-12-01（维护者：「手机布局有些位置因为挤压无法点其他的按钮」）：
-   效果图标（策略 / 机变 / 团队增益…）在顶栏右侧那一列的最后，**每多一颗就往下长一格**。
-   手机上一局打久了能有七八颗，这一列会一路顶到屏幕中段：既盖住下面的战场，
-   也会和 buff 栏 / 队伍面板挤在一起，被压到的按钮就点不动。
-   给它一个高度上限并允许内部滚动 —— 桌面（高度充裕）通常根本滚不到。 */
+/* ---- effects ---------------------------------------------------------------------------------------------- */
+/* The strategy column (its commands are dragged or clicked) starts under the top bar's right column: 2.4rem under the
+   hand-made clock; under an official pack's countdown and the ready face on it, .3rem below their foot (--gm-cd-foot,
+   ui/prefab/hud.js countdownFoot; .3rem = the top bar's .2rem top padding + a .1rem gap). 可露希尔's TV reaches 3.15rem
+   and its ready face (z-index 3) lay over the command and the first icon.
+   ★ 0.4.2 合并采用上游（本服 2026-11-08 的 flex 方案被上游 --gm-cd-foot 方案替代；手机防压屏的 .effects 滚动上限保留）。 */
+.gm__effects { position: absolute; right: .3rem; top: max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem)); }
+/* 准备就绪 refused (the temp row holds pieces): its reason shows under the button and pushes the ready count down —
+   the effects column follows, or the count runs into it on phones */
+.gm.has-readywhy .gm__effects { top: calc(max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem)) + max(.3rem, calc(16px * var(--sp-ui, 1)))); }
 .effects { display: flex; flex-direction: column; align-items: flex-end; gap: .08rem;
   max-height: min(26vh, 3.6rem); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent; }
 .effect {
   position: relative; width: .5rem; height: .5rem; display: grid; place-items: center;
-  background: rgba(8, 11, 10, .85); border: 1px solid var(--line-2);
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px solid var(--line-2);
 }
 .effect img { width: 86%; height: 86%; object-fit: contain; }
 .effect .icon { width: .28rem; height: .28rem; color: var(--mint-500); }
 .effect--band { border-color: var(--mint-800); }
-.effect--team { border-color: rgba(78, 216, 175, .6); }
+.effect--team { border-color: rgba(78, 216, 175, .60); border-color: color-mix(in srgb, var(--mint-500) 60%, transparent); }
 .effect__n { position: absolute; right: -.05rem; bottom: -.05rem; min-width: .2rem; font-size: .12rem; line-height: 1.4; text-align: center; background: var(--gold); color: #1d1400; padding: 0 .03rem; }
-.effect__progress { position: absolute; right: calc(100% + .08rem); top: 50%; transform: translateY(-50%); padding: .04rem .08rem; border: 1px solid var(--mint-800); background: rgba(8, 11, 10, .85); color: var(--mint-400); font-size: max(calc(.16 * var(--t)), 10px); line-height: 1.2; white-space: nowrap; pointer-events: none; }
+.effect__progress { padding: .04rem .08rem; border: 1px solid var(--mint-800); background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); color: var(--mint-400); font-size: max(calc(.16 * var(--t)), 10px); line-height: 1.2; white-space: nowrap; pointer-events: none; }
 .strategy-progress { display: flex; flex-direction: column; gap: .03rem; margin-top: .06rem; }
 .strategy-progress p { display: flex; align-items: baseline; gap: .08rem; margin: 0; color: var(--text-lo); font-size: max(calc(.14 * var(--t)), 10px); line-height: 1.5; }
 .strategy-progress strong { color: var(--mint-400); white-space: nowrap; }
@@ -858,10 +879,8 @@
      ③ 触屏（pointer: coarse）上把按钮放大到至少 40px 并拉开间距（见下面的媒体查询），保证点得中。 */
 .gm__corner { position: absolute; left: .24rem; bottom: .24rem; display: flex; align-items: flex-end; gap: .1rem;
   z-index: 8; max-width: calc(100% - .48rem); flex-wrap: wrap-reverse; }
-  z-index: 8; max-width: calc(100% - .48rem); flex-wrap: wrap-reverse;
-}
 .gm__gear {
-  width: .56rem; height: .56rem; display: grid; place-items: center; background: rgba(8, 11, 10, .85);
+  width: .56rem; height: .56rem; display: grid; place-items: center; background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent);
   border: 1px solid var(--line-2); color: var(--text-lo); transition: color var(--t-fast), border-color var(--t-fast);
 }
 .gm__gear .icon { width: .28rem; height: .28rem; }
@@ -874,8 +893,6 @@
   .gm__gear .icon { width: max(.28rem, 20px); height: max(.28rem, 20px); }
 }
 
-.gm__metrics[aria-expanded="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-900); }
-
 /* Local combat meter, docked above the corner's actual height (including mobile wrapped rows). */
 .combat-metrics {
   --bk-c: var(--mint-500);
@@ -975,109 +992,10 @@
   .combat-metrics__note { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))); font-size: max(calc(.14 * var(--t)), 8px); }}
 
 .gm__metrics[aria-expanded="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-900); }
-
-/* Local combat meter, docked above the corner's actual height (including mobile wrapped rows). */
-.combat-metrics {
-  --bk-c: var(--mint-500);
-  position: absolute; left: 0; bottom: calc(100% + max(.1rem, calc(8px * var(--sp-ui, 1)))); z-index: 12;
-  width: min(max(5.2rem, 32px, calc(340px * var(--sp-ui, 1))), calc(100vw - var(--sa-l, 0px) - var(--sa-r, 0px) - .48rem));
-  max-height: min(max(6.6rem, calc(280px * var(--sp-ui, 1))), calc(100vh - var(--combat-corner-height, 110px) - max(.9rem, calc(48px * var(--sp-ui, 1))) - .34rem - var(--sa-t, 0px) - var(--sa-b, 0px)));
-  max-height: min(max(6.6rem, calc(280px * var(--sp-ui, 1))), calc(100dvh - var(--combat-corner-height, 110px) - max(.9rem, calc(48px * var(--sp-ui, 1))) - .34rem - var(--sa-t, 0px) - var(--sa-b, 0px)));
-  display: flex; flex-direction: column; overflow: hidden;
-  background: linear-gradient(180deg, rgba(28, 35, 32, .98), rgba(17, 21, 19, .98));
-  border: 1px solid var(--line-2); border-top: 2px solid var(--mint-700);
-  box-shadow: 0 .12rem .4rem rgba(0, 0, 0, .6); color: var(--text-md);
-  font-size: max(calc(.14 * var(--t)), 12px); line-height: 1.35; text-align: left;
-}
-.combat-metrics__head { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; padding: max(.1rem, calc(8px * var(--sp-ui, 1))) max(.14rem, calc(10px * var(--sp-ui, 1))) 0; }
-.combat-metrics__micro { font-family: var(--font-display); font-size: max(calc(.1 * var(--t)), 10px); letter-spacing: .12em; color: var(--mint-500); }
-.combat-metrics__head h2 { margin: 0; font-size: max(calc(.2 * var(--t)), 16px); color: var(--text-hi); }
-.combat-metrics__body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: hidden; }
-.combat-metrics__close { display: grid; place-items: center; flex: none; width: max(.36rem, 32px); height: max(.36rem, 32px); color: var(--text-md); border: 1px solid var(--line-2); background: var(--bg-1); }
-.combat-metrics__close .icon { width: max(.18rem, 16px); height: max(.18rem, 16px); }
-.combat-metrics__tools { display: flex; flex: none; gap: 8px; padding: 8px max(.14rem, calc(10px * var(--sp-ui, 1))); }
-.combat-metrics__head > .combat-metrics__tools { flex-basis: 100%; padding-left: 0; padding-right: 0; }
-.combat-metrics__scopes { display: flex; flex: 1; min-width: 0; }
-.combat-metrics__scopes button { flex: 1; min-width: 0; padding: 4px 6px; min-height: 32px; color: var(--text-lo); background: var(--bg-1); border: 1px solid var(--line-2); white-space: nowrap; font-size: inherit; }
-.combat-metrics__scopes button[aria-pressed="true"] { background: var(--mint-900); color: var(--mint-400); border-color: var(--mint-700); }
-.combat-metrics__totals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; gap: 8px; padding: 0 max(.14rem, calc(10px * var(--sp-ui, 1))) 8px; }
-.combat-metrics__totals span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px; color: var(--text-lo); }
-.combat-metrics__totals b { font-family: var(--font-num); color: var(--text-hi); font-size: max(calc(.18 * var(--t)), 14px); overflow-wrap: anywhere; }
-.combat-metrics__totals span:last-child b { color: var(--mint-400); }
-.combat-metrics__legend { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 0 max(.14rem, calc(10px * var(--sp-ui, 1))) 8px; font-size: max(calc(.12 * var(--t)), 11px); }
-.combat-metrics__type { display: inline-flex; align-items: center; gap: 4px; }
-.combat-metrics__type::before { content: ''; width: 10px; height: 4px; background: var(--damage-color); }
-.combat-metrics__type--phys, .combat-metrics__segment--phys { --damage-color: #f6a329; }
-.combat-metrics__type--arts, .combat-metrics__segment--arts { --damage-color: #9fd4ff; }
-.combat-metrics__type--true, .combat-metrics__segment--true { --damage-color: #ff7272; }
-.combat-metrics__type--elemental, .combat-metrics__segment--elemental { --damage-color: #cf9fff; }
-.combat-metrics__sort { margin-left: auto; color: var(--text-lo); }
-.combat-metrics__list { flex: 1 1 auto; min-height: 0; margin: 0; padding: 0 max(.14rem, calc(10px * var(--sp-ui, 1))); list-style: none; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
-.combat-metrics__row { display: grid; grid-template-columns: max(.2rem, 18px) max(.42rem, 30px) minmax(0, 1fr); gap: max(.08rem, calc(6px * var(--sp-ui, 1))); align-items: center; padding: max(.09rem, calc(7px * var(--sp-ui, 1))) 0; border-top: 1px solid var(--line); }
-.combat-metrics__rank { align-self: start; color: var(--text-lo); font-family: var(--font-num); padding-top: 2px; }
-.combat-metrics__row > .uthumb { width: max(.42rem, 30px); height: max(.42rem, 30px); }
-.combat-metrics__unit { min-width: 0; }
-.combat-metrics__name { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
-.combat-metrics__name b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-hi); }
-.combat-metrics__bar { display: flex; width: 100%; height: max(.05rem, 5px); margin: 5px 0; background: var(--bg-4); overflow: hidden; }
-.combat-metrics__segment { flex: none; height: 100%; background: var(--damage-color); }
-.combat-metrics__values { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-family: var(--font-num); font-variant-numeric: tabular-nums; }
-.combat-metrics__values span { min-width: 0; display: flex; flex-direction: column; }
-.combat-metrics__values small { color: var(--text-lo); font-size: max(calc(.1 * var(--t)), 10px); }
-.combat-metrics__values b { color: var(--text-hi); overflow-wrap: anywhere; font-size: max(calc(.14 * var(--t)), 12px); font-weight: 500; }
-.combat-metrics__values .combat-metrics__heal b { color: var(--mint-400); }
-.combat-metrics__empty { padding: 20px 8px; color: var(--text-md); text-align: center; }
-.combat-metrics__empty small { display: inline-block; margin-top: 6px; color: var(--text-lo); }
-.combat-metrics__note { flex: none; margin: 0; padding: 8px max(.14rem, calc(10px * var(--sp-ui, 1))); border-top: 1px solid var(--line); color: var(--text-lo); font-size: max(calc(.1 * var(--t)), 10px); }
-.combat-metrics button:hover { color: var(--mint-400); border-color: var(--mint-700); }
-.combat-metrics button:focus-visible { outline: 2px solid var(--mint-400); outline-offset: -2px; }
-@media (pointer: coarse), (any-pointer: coarse) {
-  .combat-metrics__close, .combat-metrics__scopes button { min-height: 44px; }
-  .combat-metrics__close { min-width: 44px; }}
-@media (max-height: 460px) {
-  .combat-metrics__body { display: block; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; }
-  .combat-metrics__list { overflow: visible; }
-  .combat-metrics__micro { display: none; }
-  .combat-metrics__head { padding-top: 4px; }
-  .combat-metrics__tools { padding-top: 4px; padding-bottom: 4px; }
-  .combat-metrics__totals, .combat-metrics__legend { padding-bottom: 4px; }
-  .combat-metrics__note { padding-top: 4px; padding-bottom: 4px; }
-  .combat-metrics__note br { display: none; }}
-/* Phones in landscape (short touch screens: 1rem is clamped at 40 px by theme.css): the ported desktop card — 12–16 px
-   text, 340 px wide, 30 px thumbs — took 40 % of an 844 × 390 screen, about twice the HUD's own 6–7 px text, and hid
-   the battle behind it. Scale the card by the HUD's proportion instead of the desktop one: 9–12 px text, 24 px thumbs,
-   36 px touch rows, 300 px wide (文字大小 still lifts every size through --t). Desktop/tablet keep the original sizes. */
-@media (max-height: 600px) and (pointer: coarse), (max-height: 600px) and (any-pointer: coarse) {
-  .combat-metrics {
-    width: min(max(5rem, 32px, calc(300px * var(--sp-ui, 1))), calc(100vw - var(--sa-l, 0px) - var(--sa-r, 0px) - .48rem));
-    font-size: max(calc(.2 * var(--t)), 9px);
-    line-height: 1.3;
-  }
-  .combat-metrics__head { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))) 0; gap: 0 6px; }
-  .combat-metrics__micro { font-size: max(calc(.12 * var(--t)), 8px); }
-  .combat-metrics__head h2 { font-size: max(calc(.3 * var(--t)), 12px); }
-  .combat-metrics__close { width: max(.3rem, 32px, calc(36px * var(--sp-ui, 1))); height: max(.3rem, 32px, calc(36px * var(--sp-ui, 1))); min-width: 36px; min-height: 36px; }
-  .combat-metrics__close .icon { width: max(.16rem, 15px); height: max(.16rem, 15px); }
-  .combat-metrics__tools { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))); gap: 6px; }
-  .combat-metrics__scopes button { min-height: 36px; padding: 2px 5px; }
-  .combat-metrics__totals { gap: 6px; padding: 0 max(.12rem, calc(8px * var(--sp-ui, 1))) max(.06rem, calc(6px * var(--sp-ui, 1))); }
-  .combat-metrics__totals b { font-size: max(calc(.26 * var(--t)), 11px); }
-  .combat-metrics__legend { gap: 4px 10px; padding: 0 max(.12rem, calc(8px * var(--sp-ui, 1))) max(.06rem, calc(6px * var(--sp-ui, 1))); font-size: max(calc(.16 * var(--t)), 8px); }
-  .combat-metrics__type::before { width: 8px; height: 3px; }
-  .combat-metrics__list { padding: 0 max(.12rem, calc(8px * var(--sp-ui, 1))); }
-  .combat-metrics__row { grid-template-columns: max(.24rem, 14px) max(.5rem, 24px) minmax(0, 1fr); gap: 5px; padding: max(.05rem, calc(4px * var(--sp-ui, 1))) 0; }
-  .combat-metrics__row > .uthumb { width: max(.5rem, 24px); height: max(.5rem, 24px); }
-  .combat-metrics__rank { padding-top: 1px; }
-  .combat-metrics__bar { height: max(.04rem, 4px); margin: 3px 0; }
-  .combat-metrics__values { gap: 4px; }
-  .combat-metrics__values small { font-size: max(calc(.14 * var(--t)), 8px); }
-  .combat-metrics__values b { font-size: max(calc(.18 * var(--t)), 9px); }
-  .combat-metrics__note { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))); font-size: max(calc(.14 * var(--t)), 8px); }}
-
 .ewheel { position: relative; }
 .ewheel__btn {
   display: flex; align-items: center; gap: .08rem; height: .56rem; padding: 0 .2rem 0 .14rem;
-  background: rgba(8, 11, 10, .85); border: 1px solid var(--line-2); color: var(--text-md); font-size: .18rem; font-weight: 700; letter-spacing: .1em;
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px solid var(--line-2); color: var(--text-md); font-size: .18rem; font-weight: 700; letter-spacing: .1em;
   transition: color var(--t-fast), border-color var(--t-fast);
 }
 .ewheel__btn .icon { width: .3rem; height: .3rem; color: var(--mint-500); }
@@ -1099,7 +1017,7 @@
 .ewheel__item:disabled { opacity: .45; cursor: var(--sp-cursor-default, default); }
 .ewheel__art { width: .6rem; height: .6rem; display: grid; place-items: center; }
 .ewheel__art:empty { display: none; }
-.ewheel__art .eart { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 .06rem rgba(23, 249, 183, .25)); }
+.ewheel__art .eart { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 0 .06rem rgba(23, 249, 183, .25)); filter: drop-shadow(0 0 .06rem color-mix(in srgb, var(--mint-glow) 25%, transparent)); }
 .ewheel__txt { white-space: nowrap; }
 .ewheel__panel.is-text .ewheel__grid { grid-template-columns: repeat(3, 1fr); }
 .ewheel__panel.is-text .ewheel__item { padding: .12rem .04rem; font-size: .15rem; color: var(--text-md); }
@@ -1109,7 +1027,7 @@
 .ebubble {
   display: flex; align-items: center; gap: .06rem; padding: .05rem .14rem .05rem .2rem; white-space: nowrap;
   background: rgba(22, 28, 26, .96); color: var(--text-hi); font-size: .15rem; font-weight: 700;
-  border: 1px solid rgba(78, 216, 175, .45);
+  border: 1px solid rgba(78, 216, 175, .45); border: 1px solid color-mix(in srgb, var(--mint-500) 45%, transparent);
   clip-path: polygon(.1rem 0, 100% 0, 100% 100%, .1rem 100%, .1rem 62%, 0 50%, .1rem 38%);
   animation: bubble-in 150ms var(--ease-out), bubble-out 300ms var(--ease-in-out) 2.7s forwards;
   filter: drop-shadow(0 .04rem .1rem rgba(0, 0, 0, .55));
@@ -1157,10 +1075,12 @@
 
 .chud { position: absolute; inset: 0; pointer-events: none; }
 .chud > * { pointer-events: auto; }
+/* Under the strategy column; it moves down as far as the column does under an official pack's countdown (--gm-cd-foot,
+   .gm__effects: 2.4rem → foot + .3rem), so the same four rows stay clear of it as under the hand-made clock. */
 .dpbox {
-  position: absolute; right: .3rem; top: 50%; transform: translateY(-50%);
+  position: absolute; right: .3rem; top: calc(50% + max(0rem, calc(var(--gm-cd-foot, 0rem) - 2.1rem))); transform: translateY(-50%);
   display: flex; flex-direction: column; align-items: center; gap: .02rem; padding: .1rem .12rem;
-  background: rgba(8, 11, 10, .85); border: 1px solid var(--line-2); border-right: 3px solid var(--mint-500);
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px solid var(--line-2); border-right: 3px solid var(--mint-500);
 }
 .dpbox__icon { width: .26rem; height: .26rem; color: var(--mint-500); }
 .dpbox b { font-size: .34rem; line-height: 1; color: #fff; }
@@ -1179,7 +1099,7 @@
   max-height: calc(50% - 1.95rem - .7rem);
   display: flex; flex-direction: column; align-items: stretch; gap: .04rem;
   padding: .04rem; pointer-events: auto; overflow: hidden;
-  background: rgba(8, 11, 10, .85); border: 1px solid var(--line-2);
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px solid var(--line-2);
 }
 .ldmg__toggle {
   min-height: .32rem; padding: 0 .06rem; align-self: flex-end;
@@ -1198,14 +1118,14 @@
 .chud__bottom > * { pointer-events: auto; }
 .chud__msg {
   display: flex; align-items: center; gap: .1rem; padding: .1rem .3rem; font-size: .19rem; color: var(--text-hi);
-  background: rgba(8, 11, 10, .9); border: 1px solid var(--line-2); border-radius: .3rem; white-space: nowrap;
+  background: rgba(8, 11, 10, .90); background: color-mix(in srgb, var(--bg-ink) 90%, transparent); border: 1px solid var(--line-2); border-radius: .3rem; white-space: nowrap;
   animation: pop-in var(--t-slow) var(--ease-out);
 }
 /* a still hourglass: a rotating one next to the text read as a loading spinner (user playtest #3 item 9) */
 .chud__msg .icon { width: .22rem; height: .22rem; color: var(--gold); }
 .chud__msg--dead { border-color: rgba(255, 84, 84, .5); color: var(--red-premium); }
 .chud__msg--dead .icon { color: var(--red-premium); }
-.vswitch { display: flex; align-items: center; gap: .1rem; height: .5rem; padding: 0 .06rem; background: rgba(8, 11, 10, .9); border: 1px solid var(--line-2); }
+.vswitch { display: flex; align-items: center; gap: .1rem; height: .5rem; padding: 0 .06rem; background: rgba(8, 11, 10, .90); background: color-mix(in srgb, var(--bg-ink) 90%, transparent); border: 1px solid var(--line-2); }
 .vswitch__arrow { width: .4rem; height: .4rem; display: grid; place-items: center; background: none; border: 0; color: var(--mint-500); }
 .vswitch__arrow .icon { width: .3rem; height: .3rem; }
 .vswitch__arrow:hover:not(:disabled) { color: var(--mint-400); background: var(--mint-a10); }
@@ -1216,8 +1136,8 @@
 .chud__wait { border-color: rgba(255, 198, 0, .45); }
 .chud__progress { display: flex; flex-wrap: wrap; justify-content: center; gap: .1rem .18rem; max-width: 9rem; font-size: .15rem; color: var(--text-md); }
 .chud__prog {
-  display: inline-flex; align-items: center; gap: .08rem; padding: .03rem .12rem; background: rgba(8, 11, 10, .82);
-  border: 1px solid rgba(78, 216, 175, .25); border-left: 3px solid var(--gold);
+  display: inline-flex; align-items: center; gap: .08rem; padding: .03rem .12rem; background: rgba(8, 11, 10, .82); background: color-mix(in srgb, var(--bg-ink) 82%, transparent);
+  border: 1px solid rgba(78, 216, 175, .25); border: 1px solid color-mix(in srgb, var(--mint-500) 25%, transparent); border-left: 3px solid var(--gold);
 }
 .chud__prog b { font-weight: 500; max-width: 1.4rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chud__prog .num { color: var(--gold); font-size: .16rem; }
@@ -1369,10 +1289,10 @@
 .ff-tile--duel-grass { background: radial-gradient(circle, #729d9f, #3f626b); box-shadow: inset 0 0 0 1px #a4e2d4; }
 .ff-tile--deep { background: linear-gradient(180deg, #1e3a52, #173045); }
 .ff-tile--infect { background: linear-gradient(180deg, #4a2a3a, #3a2030); }
-.ff-tile.is-legal { box-shadow: inset 0 0 0 2px rgba(89, 244, 202, .8), inset 0 0 calc(var(--tile) * .4) rgba(23, 249, 183, .3); }
+.ff-tile.is-legal { box-shadow: inset 0 0 0 2px rgba(89, 244, 202, .80), inset 0 0 calc(var(--tile) * .4) rgba(23, 249, 183, .30); box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--mint-400) 80%, transparent), inset 0 0 calc(var(--tile) * .4) color-mix(in srgb, var(--mint-glow) 30%, transparent); }
 .ff-tile.is-illegal { box-shadow: inset 0 0 0 2px rgba(255, 84, 84, .5); }
 .ff-tile.is-range { box-shadow: inset 0 0 0 2px var(--ff-range-color, rgba(246, 163, 41, .7)); }
-.ff-tile.is-hover-legal { background: rgba(78, 216, 175, .45); }
+.ff-tile.is-hover-legal { background: rgba(78, 216, 175, .45); background: color-mix(in srgb, var(--mint-500) 45%, transparent); }
 .ff-tile.is-hover-illegal { background: rgba(255, 60, 60, .4); }
 @keyframes gate-pulse { 50% { box-shadow: 0 0 calc(var(--tile) * .4) rgba(255, 60, 40, .8); } }
 .ff-hand-label { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: .1rem; font-size: .13rem; color: var(--text-dim); letter-spacing: .2em; }
@@ -1380,7 +1300,7 @@
 .ff-slot { box-sizing: border-box; border: 2px dashed rgba(170, 140, 90, .45); background: rgba(120, 90, 50, .16); display: grid; place-items: end start; }
 .ff-slot span { font-size: .11rem; color: rgba(210, 180, 130, .5); padding: 0 .03rem; }
 .ff-slot--temp { border-color: rgba(255, 122, 51, .6); background: rgba(232, 90, 26, .12); }
-.ff-slot.is-hover-legal { background: rgba(78, 216, 175, .35); border-color: var(--mint-400); }
+.ff-slot.is-hover-legal { background: rgba(78, 216, 175, .35); background: color-mix(in srgb, var(--mint-500) 35%, transparent); border-color: var(--mint-400); }
 .ff-slot.is-hover-illegal { background: rgba(255, 60, 60, .3); }
 .ff-piece { transition: transform 160ms var(--ease-out); z-index: 2; }
 .ff-piece.is-draggable { cursor: grab; }
@@ -1602,7 +1522,7 @@
 .danmaku__item {
   position: absolute; left: 100%; top: calc(var(--dm-lane, 0) * var(--dm-lane-h) + 2px); height: calc(var(--dm-lane-h) - 4px);
   display: flex; align-items: center; gap: 6px; padding: 0 8px 0 2px; white-space: nowrap;
-  background: rgba(8, 11, 10, .66); border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: calc(var(--dm-lane-h) / 2);
+  background: rgba(8, 11, 10, .66); background: color-mix(in srgb, var(--bg-ink) 66%, transparent); border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: calc(var(--dm-lane-h) / 2);
   animation: danmaku-fly var(--dm-dur, 6000ms) linear forwards; will-change: transform;
 }
 .danmaku__item.is-self { border-color: var(--mint-500); background: rgba(13, 44, 36, .78); }
@@ -1616,80 +1536,6 @@
 .danmaku--still .danmaku__item { left: 50%; transform: translateX(-50%); will-change: auto;
   animation: danmaku-out 1ms linear calc(var(--dm-dur, 3000ms) - 1ms) forwards; }
 @keyframes danmaku-out { to { opacity: 0; } }
-/* 前往查看 / 返回战场 (research 09 §3.1: tapping a teammate's avatar expands a mint button under it) */
-.team__row.is-open .pavatar { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(var(--mint-rgb), .45); }
-.team__row.is-open .team__info { background: linear-gradient(90deg, rgba(13, 44, 36, .92), rgba(8, 11, 10, 0)); }
-.team__ob, .team__back { align-self: flex-start; margin-top: .04rem; min-width: 1.1rem; animation: pop-in var(--t-fast) var(--ease-out); }
-.team__ob .btn__label, .team__back .btn__label { letter-spacing: .12em; }
-.team__back { border-color: rgba(255, 255, 255, .7); color: #fff; }
-/* 完美连胜 / 领袖伤害 (ui/avatarBadges.js, §37.148). The streak holder (33.76 units = .338rem) is centred .024rem inside
-   the avatar's right edge and .066rem below its top (recording BV13LWM6BEvY); the leader-damage layers cover the
-   avatar's own .8rem box (the flare, twice as wide, crosses both edges). Neither takes a click. The own row's "you"
-   marker moves to the bottom-left corner while a streak badge holds the top-right one. */
-.abadge { position: absolute; pointer-events: none; }
-.abadge--boss { left: 0; top: 0; width: .8rem; height: .8rem; z-index: 2; }
-.abadge--streak { left: .607rem; top: -.103rem; width: .338rem; height: .338rem; z-index: 3; }
-.team__info { position: relative; z-index: 2; }
-/* The scan layers' textures are an even 70 % (ac_n_initial tex_damage_fx_scan_light, 可露希尔 img_streak_line): the
-   recording (ac_n_initial) shows a band that fades above and below as it sweeps down — [ASSUMED] the shader's falloff,
-   drawn as a mask across the layer's travel: vertical for ac_n_initial's (it moves down), horizontal for 可露希尔's (its
-   clip moves it across, inside the soft group_scan mask; no recording of that skin) */
-.abadge--boss[data-pack="themes/ac_n_initial"] .pf__n[data-n="scan_light"] {
-  -webkit-mask-image: linear-gradient(180deg, transparent 18%, #000 42%, #000 58%, transparent 82%);
-  mask-image: linear-gradient(180deg, transparent 18%, #000 42%, #000 58%, transparent 82%);
-}
-.abadge--boss[data-pack="themes/ac_s_closur"] .pf__n[data-n="scan_light"] {
-  -webkit-mask-image: linear-gradient(90deg, transparent 20%, #000 44%, #000 56%, transparent 80%);
-  mask-image: linear-gradient(90deg, transparent 20%, #000 44%, #000 56%, transparent 80%);
-}
-.team__you.is-low { top: auto; right: auto; bottom: -.08rem; left: -.08rem; }
-/* without the local art: a gold triangle (level 1) / a dark star (level 2) with the count, an amber scan band */
-.abadge--streak.is-css { display: grid; place-items: center; }
-.abadge--streak.is-css .abadge__base { position: absolute; inset: 0; }
-.abadge--streak.is-r1 .abadge__base { clip-path: polygon(50% 2%, 98% 94%, 2% 94%); background: linear-gradient(180deg, #ffe46b, #f5b400); }
-.abadge--streak.is-r2 .abadge__base {
-  inset: -.04rem; background: radial-gradient(circle, #2a1a0f 38%, #f68a25 72%, #ffcf6e);
-  clip-path: polygon(50% 0, 61% 31%, 93% 25%, 71% 50%, 93% 75%, 61% 69%, 50% 100%, 39% 69%, 7% 75%, 29% 50%, 7% 25%, 39% 31%);
-}
-/* the count fits the fixed holder: team-panel chrome, not on the 文字大小 root (test/ui/text-scale.test.js `.team`) */
-.team .abadge--streak.is-css .abadge__n { position: relative; margin-top: .07rem; font-size: .12rem; font-weight: 800; line-height: 1; color: #121212; }
-.team .abadge--streak.is-r2 .abadge__n { margin-top: 0; font-size: .13rem; color: #f68a25; text-shadow: 0 0 .03rem #000; }
-.abadge--boss.is-css { overflow: hidden; }
-.abadge--boss.is-css .abadge__scan {
-  position: absolute; left: 0; right: 0; top: -30%; height: 30%; opacity: 0; mix-blend-mode: screen;
-  background: linear-gradient(180deg, rgba(255, 197, 0, 0), rgba(255, 197, 0, .5) 45%, rgba(255, 236, 170, .75) 50%, rgba(255, 197, 0, .5) 55%, rgba(255, 197, 0, 0));
-  animation: abadge-scan 6s linear infinite;
-}
-.abadge--boss.is-l2 .abadge__scan { filter: saturate(1.3) brightness(1.15); }
-.abadge--boss.is-l3::before {
-  content: ''; position: absolute; inset: .03rem; pointer-events: none;
-  background:
-    linear-gradient(#ff9a5e, #ff9a5e) left top / .12rem 2px no-repeat, linear-gradient(#ff9a5e, #ff9a5e) left top / 2px .12rem no-repeat,
-    linear-gradient(#ff9a5e, #ff9a5e) right top / .12rem 2px no-repeat, linear-gradient(#ff9a5e, #ff9a5e) right top / 2px .12rem no-repeat,
-    linear-gradient(#ff9a5e, #ff9a5e) left bottom / .12rem 2px no-repeat, linear-gradient(#ff9a5e, #ff9a5e) left bottom / 2px .12rem no-repeat,
-    linear-gradient(#ff9a5e, #ff9a5e) right bottom / .12rem 2px no-repeat, linear-gradient(#ff9a5e, #ff9a5e) right bottom / 2px .12rem no-repeat;
-}
-/* the official clip: the scan fades in at the top, sweeps down for 3 s, then rests until the 6 s loop restarts */
-@keyframes abadge-scan { 0% { top: -30%; opacity: 0; } 14% { opacity: 1; } 36% { opacity: 1; } 50% { top: 100%; opacity: 0; } 100% { top: 100%; opacity: 0; } }
-.abadge--boss.is-still .abadge__scan { animation: none; top: 35%; opacity: .7; }
-@media (prefers-reduced-motion: reduce) { .abadge--boss.is-css .abadge__scan { animation: none; top: 35%; opacity: .7; } }
-
-/* player avatar (band icon / glyph) */
-.pavatar {
-  --pa: .8rem;
-  position: relative; display: block; width: var(--pa); height: var(--pa); flex: none;
-  background: linear-gradient(135deg, hsl(var(--seat-hue) 40% 22%), hsl(var(--seat-hue) 30% 10%));
-  border: 1px solid var(--line-2);
-}
-.pavatar--sm { --pa: .42rem; }
-.pavatar__img { position: absolute; inset: 0; overflow: hidden; display: grid; place-items: center; }
-.pavatar__img img { width: 100%; height: 100%; object-fit: cover; }
-.pavatar__glyph { font-weight: 900; font-size: calc(var(--pa) * .5); color: hsl(var(--seat-hue) 70% 72%); }
-.pavatar__bot { width: 56%; height: 56%; color: #a9c3d8; }
-.pavatar.is-dead .pavatar__img, .pavatar.is-left .pavatar__img, .pavatar.is-offline .pavatar__img { filter: grayscale(1) brightness(.4); }
-.pavatar__x, .pavatar__door { position: absolute; inset: 0; display: grid; place-items: center; color: var(--red-premium); }
-.pavatar__x .icon, .pavatar__door .icon { width: 60%; height: 60%; filter: drop-shadow(0 0 4px #000); }
-
 
 
 /* 联防预算条（本服 UniteBudgetNote；0.4.0 没有这段 UI） */
@@ -1735,9 +1581,10 @@
   .gm--expanded.gm--unite-budget .team { top: 5.1rem; }
 }
 
-.team--many { bottom: 2.9rem; max-height: none; overflow-y: auto; overflow-x: hidden; padding-right: .08rem; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent; pointer-events: auto; }
-
-.team--many { padding-block: .07rem; }
+/* ★ 2026-12-03（检查上游组件时发现）：这里原本还有一份 `.team--many` 定义
+   （bottom / overflow / pointer-events）和 `.team--many { padding-block }`，
+   与下方 `.team__*` 规则群里的那份**逐字重复**，是多次改动累积的冗余，已删除。
+   `.team--many` 的唯一权威定义在 `.team__chev` 之后（带选中框外扩的说明）。 */
 /* ★ 2026-12-01（维护者：「安卓手机中，左下角设置那几个按钮会遮挡 4 个人时的玩家信息」）：
    队伍面板按 `--dock-team-rows: 4` 设计，**4 行**正好占 `top 2.36 → 5.98rem`。
    可每行的实际高度不止 `.8rem`（头像高度）：带上「预约盟约」标签、救援按钮、前往查看按钮
@@ -1786,10 +1633,6 @@
     pointer-events: auto;
   }
 }
-
-.team--many::-webkit-scrollbar { width: .05rem; }
-
-.team--many::-webkit-scrollbar-thumb { background: var(--mint-800); border-radius: 1rem; }
 
 .team--many .team__bubble { left: auto; right: .08rem; max-width: calc(100% - .16rem); }
 
@@ -1856,7 +1699,7 @@
 .team__players { display: flex; flex-direction: column; gap: .14rem; min-height: 0; }
 .team__players[hidden] { display: none; }
 .team__head { pointer-events: auto; }
-.team__toggle { display: inline-flex; align-items: center; gap: .06rem; height: .3rem; padding: 0 .1rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .82); color: var(--text-md); font: inherit; font-size: .13rem; cursor: pointer; }
+.team__toggle { display: inline-flex; align-items: center; gap: .06rem; height: .3rem; padding: 0 .1rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .82); background: color-mix(in srgb, var(--bg-ink) 82%, transparent); color: var(--text-md); font: inherit; font-size: .13rem; cursor: pointer; }
 .team__toggle .icon { width: .15rem; height: .15rem; }
 .team__toggle b { color: var(--mint-400); font-family: var(--font-num); }
 .team__chev { transform: rotate(90deg); transition: transform var(--t-fast); }
@@ -1869,11 +1712,11 @@
 .team--many::-webkit-scrollbar { width: .05rem; }
 .team--many::-webkit-scrollbar-thumb { background: var(--mint-800); border-radius: 1rem; }
 .team__pool { display: inline-flex; align-items: center; height: .21rem; padding: 0 .05rem; border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: .04rem; color: var(--mint-400); font-size: .12rem; line-height: 1; white-space: nowrap; }
-.team__pool-summary { display: flex; align-items: center; gap: .05rem; max-width: 100%; padding: .04rem .08rem; border: 1px solid rgba(var(--mint-500-rgb), .18); background: rgba(8, 11, 10, .6); color: var(--text-dim); font-size: .12rem; line-height: 1.4; pointer-events: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team__pool-summary { display: flex; align-items: center; gap: .05rem; max-width: 100%; padding: .04rem .08rem; border: 1px solid rgba(var(--mint-500-rgb), .18); background: rgba(8, 11, 10, .6); background: color-mix(in srgb, var(--bg-ink) 60%, transparent); color: var(--text-dim); font-size: .12rem; line-height: 1.4; pointer-events: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .team__pool-summary b { color: var(--mint-400); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .team__notice:empty { display: none; }
 
-.team__plan { flex: none; border-color: rgba(var(--mint-500-rgb), .25); background: rgba(12, 15, 14, .6); }
+.team__plan { flex: none; border-color: rgba(var(--mint-500-rgb), .25); background: rgba(12, 15, 14, .6); background: color-mix(in srgb, var(--bg-0) 60%, transparent); }
 .team__plan .bglyph { width: .18rem; height: .18rem; }
 
 /* ===== 管理员工具（本服新增 2026-10-31）=====
@@ -2124,4 +1967,3 @@ html.sp-deepecho .gicon img {
 }
 
 /* 0.4.1: 规程的「为何不能准备」提示把特效列往下推（上游 game.css 原样） */
-.gm.has-readywhy .gm__effects { top: calc(2.4rem + max(.3rem, calc(16px * var(--sp-ui, 1)))); }

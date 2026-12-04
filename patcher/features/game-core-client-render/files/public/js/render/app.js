@@ -44,8 +44,9 @@
 //        pieceDragStart { uid, piece, from } · pieceDrop { uid, piece, from, target } · pieceDragEnd {uid, dropped}
 //        pieceClick { uid, piece, button, detail, clientX, clientY } (battle units: { unitId, uid, unit, … })
 //        pieceDetail (right-click / long-press) · pieceHover { uid } | { uid: null } (battle: + unitId, unit)
-//        tileClick { row, col, x, y } — the ground itself was tapped and nothing stands there (GitHub issue #184:
-//        a special terrain tile's own tip; the screen resolves it with gameLogic.terrainInfo)
+//        tileClick { row, col, button, clientX, clientY, stageTile? } — a terrain tile or a stage device was tapped.
+//        A prep cannon's primary click reports stage coordinates directly, including when it stands outside the
+//        deployment board. A unit, map character, leader or pen figure on the same press wins.
 //        tileHover { row, col, area, idx } | null (while dragging: the drop target — the tile under the pointer)
 //   view.pieceScreenRect(uid) → { left, top, right, bottom, width, height, x, y } (client px: the drawn body) | null
 //                               (null also until the piece is first drawn)
@@ -99,8 +100,8 @@
 // hit tiles (the sim's hit rectangle, render/pick.js hitTiles) are lit in red beside it (LEADER_HIT_STYLE). Display only.
 // Final Assault / Hidden Core prep (research 09 §1.2, render/prepfield.js): `view.setCamera('bossPrep', { side })`
 // (or 'prep' with a boss-row rect) shows the prep pieces on the player's half of the boss field — board rows 9–12 →
-// boss rows 2–5, bench 7 → 0, temp 8 → 1, side 'R' mirrored col c → 20 − c with RIGHT ↔ LEFT. Every public
-// coordinate stays in BOARD space (pieceDrop targets, canPlace, highlightTiles, tileScreen, holdPiece, setPieceDir,
+// boss rows 2–5, bench 7 → 0, temp 8 → 1, side 'R' mirrored col c → 20 − c with RIGHT ↔ LEFT. Deployment
+// coordinates stay in BOARD space (pieceDrop targets, canPlace, highlightTiles, tileScreen, holdPiece, setPieceDir,
 // stored `dir`); `view.prepField()` → { kind, side, mirror } and `tileScreen(...).mirror` tell the direction wheel
 // that a screen-right swipe means board LEFT on the mirrored half. The pair partner's board stands on the other half
 // (`priv.bossMate` units, already in boss-field coordinates — server/match/match/views.js bossMateView), read-only
@@ -148,6 +149,8 @@ import { TileField } from './tiles.js';
 import { UnitView, ItemView, DeviceView, FORMS, syncView } from './units.js';
 import { FxSystem, ensureDamageFonts, projSpeed } from './fx.js';
 import { OfficialFx } from './vfx/system.js';
+import { FxLibrary } from './vfx/library.js';
+import { BoardTrapFx } from './vfx/boardTrap.js';
 import { TerrainFx } from './vfx/terrainfx.js';
 import { FxWiring } from './vfx/wiring.js';
 import { CANNON_UNIT } from './vfx/cannonfx.js';
@@ -176,7 +179,7 @@ import { pieceDirOf, pickUnitOf } from './app/pick.js';
 // 「隐藏核心准备阶段看不到 BOSS 模型」的现场诊断（维护者 2026-11-30）：只记不改。
 import { installLeaderDiag, leaderTrace, leaderDiagClear, brief } from './app/leaderDiag.js';
 import { CAMERA_MS, BOARD3D_STABLE_MS, BOARD3D_RETRY_MS, PEN_CAMERA_MS, RANGE_GROUPS, LEADER_HIT_STYLE, DRAG_HOLD_TILES, CHAIN_KINDS, DROP_PENDING_MS, DEPLOY_REPLAY_MS } from './app/tune.js';
-import { boardPreference, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
+import { boardPreference, want3dFor, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
 import { renderInfo, FORCED_EXIT, showsDeathFx } from './app/info.js';
 import { resolveAssets, makeData, withTimeout, QUALITY_RES, BOARD_RES, releaseGl } from './app/host.js';
 import { t } from '../../../shared/i18n.js';
@@ -241,9 +244,143 @@ export async function createFieldView(host, options = {}) {
   settings.otherSkins = settings.otherSkins !== false;
   // the 3D board (three.js + the official art) loads in parallel with everything else
   const boardPref = boardPreference(opts.board);
-  const want3d = boardPref !== '2d' && !(lowPower && boardPref === 'auto') && webgl2Available(boardPref === '3d');
+  // ★ 2026-12-02：auto 档先用严格判定（带 failIfMajorPerformanceCaveat），失败再试一次宽松模式。
+  //   严格模式把「GPU 被判为软件渲染」的设备（远程桌面、显卡被驱动屏蔽、无硬件加速）
+  //   一律挡掉 → want3d 为 false → boardArtListed 不被调用 → 清单/图集/贴图全部不加载。
+  //   宽松模式能拿到 WebGL2 就仍然给玩家贴图（帧率低一些，但至少看得见地图）。
+  const glStrict = webgl2Available(boardPref === '3d');
+  const glLax = glStrict ? true : (boardPref === 'auto' ? webgl2Available(true) : false);
+  const gl3d = glStrict || glLax;
+  const want3d = want3dFor(boardPref, lowPower, gl3d);
+  // ★ 2026-12-02：贴图不加载时，这一行能直接说出是哪一个条件挡住的。
+  //   boardPref = 设置里的「棋盘显示」；lowPower = 低功耗机型判定；
+  //   glStrict / glLax = WebGL2 在「带 failIfMajorPerformanceCaveat」与「宽松」两种模式下能否拿到。
+  if (!want3d) {
+    try { console.info('[SP] 2D 棋盘回退原因', { boardPref, lowPower, glStrict, glLax, want3d }); } catch { /* ignore */ }
+  }
+  // ★ 2026-12-02：?boarddiag=1 → 屏幕上显示诊断卡（截图即可，不需 console）。
+  if (new URLSearchParams(globalThis.location?.search || '').has('boarddiag')) {
+    (async () => {
+      const rows = [
+        ['boardPref', String(boardPref)],
+        ['lowPower', String(lowPower)],
+        ['glStrict', String(glStrict)],
+        ['glLax', String(glLax)],
+        ['want3d', String(want3d)],
+      ];
+      try {
+        const r = await fetch('/data/local-assets.json', { cache: 'no-cache' });
+        rows.push(['manifest', r.status + ' ' + (r.headers.get('content-length') || '?') + 'B']);
+        if (r.ok) {
+          const j = await r.json();
+          const g = j?.groups?.['map/autochess'];
+          rows.push(['map/autochess', g ? Object.keys(g).length + ' 条' : '缺失']);
+          rows.push(['atlas', g?.TX_autochessi_D?.path || '缺失']);
+        }
+      } catch (e) { rows.push(['manifest', 'fetch 失败']); }
+      try {
+        const r2 = await fetch('/assets/local/map/autochess/TX_autochessi_D.webp', { cache: 'no-cache' });
+        rows.push(['atlas 文件', String(r2.status)]);
+      } catch { rows.push(['atlas 文件', 'fetch 失败']); }
+      const box = document.createElement('div');
+      box.setAttribute('data-sp-boarddiag', '1');
+      box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483000;background:rgba(0,0,0,.88);'
+        + 'color:#8ef;font:12px/1.5 ui-monospace,monospace;padding:10px 12px;border:1px solid #4ed8af;'
+        + 'border-radius:6px;white-space:pre;pointer-events:none';
+      // ★ 2026-12-02：顺带列出页面上加载失败的 <img>（设置界面的破图就靠这一段）。
+      const broken = [...document.images]
+        .filter((im) => im.complete && im.naturalWidth === 0 && im.src)
+        .map((im) => im.src.replace(location.origin, ''))
+        .slice(0, 12);
+      rows.push(['破图', broken.length ? broken.length + ' 张' : '无']);
+      const cv3 = globalThis.__sp3dCv;
+      rows.push(['3D 画布在 DOM', cv3 ? String(document.contains(cv3)) : '(未创建)']);
+      if (cv3) { const r3 = cv3.getBoundingClientRect(); rows.push(['3D 画布尺寸', cv3.width + 'x' + cv3.height + ' css=' + Math.round(r3.width) + 'x' + Math.round(r3.height)]); }
+      rows.push(['setExternal', String(globalThis.__spExt)]);
+      rows.push(['3D 时有 stageRec', String(globalThis.__spStageAt3d)]);
+      rows.push(['setStage 次数', String(globalThis.__spStageSet || 0)]);
+      rows.push(['loadThree', String(globalThis.__sp3dL3)]);
+            rows.push(['loadBoardPack', String(globalThis.__sp3dLP)]);
+            rows.push(['boardReady', String(JSON.stringify(globalThis.__sp3dBR))]);
+            rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
+      rows.push(['3D 关闭来自', String(globalThis.__sp3dDisableAt || '-')]);
+      rows.push(['3D 失败原因', String(globalThis.__sp3dErr || '-')]);
+      // ★ 2026-12-02：3D 已 enabled 但看不到时，靠这几项判断是「没有画布」还是「被盖住」。
+      const cvs = [...document.querySelectorAll('canvas')];
+      rows.push(['画布', cvs.length + ' 个']);
+      cvs.forEach((c, i) => {
+        const cs = getComputedStyle(c);
+        rows.push(['  #' + i, c.width + 'x' + c.height + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height) + ' z=' + (cs.zIndex || 'auto') + ' op=' + cs.opacity + ' vis=' + cs.visibility]);
+      });
+      for (const u of broken) rows.push(['  ✗', u]);
+      const text = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
+      box.textContent = text;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '复制诊断信息';
+      btn.style.cssText = 'display:block;margin-top:8px;padding:8px 14px;pointer-events:auto;cursor:pointer;'
+        + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
+      btn.addEventListener('click', async () => {
+        try {
+          // ★ 2026-12-02：上面 rows 是**初始化时的快照**，画布/破图必须点击时重算。
+          const cvs2 = [...document.querySelectorAll('canvas')];
+          const live = '\n画布(实时) = ' + cvs2.length + ' 个'
+            + cvs2.map((c, i) => '\n  #' + i + ' ' + c.width + 'x' + c.height
+              + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height)
+              + ' z=' + (getComputedStyle(c).zIndex || 'auto') + ' op=' + getComputedStyle(c).opacity).join('')
+            + '\n3D 画布在 DOM(实时) = ' + (globalThis.__sp3dCv ? String(document.contains(globalThis.__sp3dCv)) : '(未创建)')
+            + '\nloadThree(实时) = ' + String(globalThis.__sp3dL3)
+            + '\nloadBoardPack(实时) = ' + String(globalThis.__sp3dLP)
+            + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR))
+            + '\nenable3d入口 = ' + String(JSON.stringify(globalThis.__sp3dEntry));
+            + '\n关卡到达 = ' + String(JSON.stringify(globalThis.__spStageDiag))
+            + '\n层叠实测 = ' + (() => {
+                try {
+                  const q = (el) => {
+                    if (!el) return 'null';
+                    const cs = getComputedStyle(el);
+                    const r = el.getBoundingClientRect();
+                    return `${el.className || el.tagName} z=${cs.zIndex} pos=${cs.position} op=${cs.opacity} ${Math.round(r.width)}x${Math.round(r.height)}`;
+                  };
+                  const field = document.querySelector('.gm__field');
+                  const hud = document.querySelector('.gm__hud');
+                  const bonds = document.querySelector('.gm__bonds');
+                  const cv3 = globalThis.__sp3dCv;
+                  const bondR = bonds ? bonds.getBoundingClientRect() : null;
+                  // 盟约栏中心点上，最上层是谁？
+                  const topAtBond = bondR ? document.elementFromPoint(Math.round(bondR.left + bondR.width / 2), Math.round(bondR.top + bondR.height / 2)) : null;
+                  return '\n  field=' + q(field) + '\n  hud=' + q(hud) + '\n  bonds=' + q(bonds) + '\n  3Dcanvas=' + q(cv3)
+                    + '\n  盟约栏中心最上层=' + (topAtBond ? (topAtBond.className || topAtBond.tagName) : 'null')
+                    + '\n  3D画布在field内=' + (cv3 && field ? String(field.contains(cv3)) : 'n/a');
+                } catch (e) { return 'err:' + String(e && e.message || e).slice(0, 60); }
+              })();
+          const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
+          await navigator.clipboard.writeText(text + live + extra + '\nUA: ' + navigator.userAgent);
+          btn.textContent = '已复制，粘贴到对话里';
+        } catch {
+          btn.textContent = '复制失败：请长按上面的文字手动选择';
+          box.style.pointerEvents = 'auto';
+          box.style.userSelect = 'text';
+        }
+      });
+      box.appendChild(btn);
+      document.body.appendChild(box);
+    })();
+  }
   // three.js (~2 MB) is fetched only when the local-art manifest lists the board atlas (in parallel with the art)
   const artListed = want3d ? boardArtListed(assets).catch(() => false) : Promise.resolve(false);
+  // ★ 2026-12-02（维护者：iPhone 上 want3d=true 却始终是 2D 棋盘）：
+  //   retryBoard() 只在 assets.onChange 与 visibilitychange 里被调用，
+  //   而页面一进来就是可见状态（visibilitychange 不触发）、清单若早已加载完
+  //   （onChange 也不触发）→ 3D 永远不启动，棋盘一直是 2D 金属风。
+  //   清单确认「有图集」之后，主动踢一次 3D。
+  // ★ 2026-12-02：不再「只有成功才启动」——失败也踢一次，让 loadBoardPack 自己判断。
+  //   （诊断显示 `图集清单: err` 时，3D 就是这样被整条跳过的。）
+  // ★ 2026-12-02：**不再提前 kick** —— 上游用 boardReady 在同步初始化之后启动 3D，
+  //   那时关卡数据已就绪。提前启动会建出空的 3D 场景并占住 board3d，
+  //   使正确的启动路径失效（就是「3D 永远不显示地图、干员还被空画布盖住」的原因）。
+  artListed.then((ok) => { globalThis.__sp3dListed = ok; },
+    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); });
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
   // the manifest, and the optional local-art manifest in parallel: unit views pick an enemy's local-client model by it
@@ -474,6 +611,16 @@ export async function createFieldView(host, options = {}) {
   setupCleanup.push(() => { terrainFx.clear(); terrainOfx.destroy(); });
   layers.vfxGround.addChild(terrainOfx.ground);
   layers.vfxOver.addChild(terrainOfx.over);
+  // a theme's shop trap on the board (可露希尔's TV, DESIGN §37.456): its own effects layer and library (the files come
+  // from the theme's group, not the shared fx list), on the real clock in both phases
+  // (opts.themeFetch reads an imported pack's JSON from its stored bytes: a blob: URL is not fetched under connect-src 'self')
+  const trapFetch = typeof opts.themeFetch === 'function' ? opts.themeFetch : undefined;
+  const trapOfx = new OfficialFx({ P, renderer: app.renderer, assets, cam: () => cam, heightAt, lib: new FxLibrary({ assets, list: { groups: {} }, fetch: trapFetch }) });
+  const boardTrap = new BoardTrapFx(trapOfx, { groups: () => opts.data?.get?.('local')?.groups || null, themeId: () => settings.uiTheme, fetch: trapFetch });
+  setupCleanup.push(() => { boardTrap.clear(); trapOfx.destroy(); });
+  layers.vfxGround.addChild(trapOfx.ground);
+  layers.vfxOver.addChild(trapOfx.over);
+  ctx.boardTrap = boardTrap;
   const wiring = new FxWiring(ofx, {
     speed: projSpeed,
     stage: () => stageRec,
@@ -499,6 +646,8 @@ export async function createFieldView(host, options = {}) {
   function syncOfficialFx() {
     ofx.setTier(board3d ? resolveOfficialFx(settings.officialFx, ofx.available) : 'off');
     terrainOfx.setTier(board3d ? resolveOfficialFx(settings.officialFx, terrainOfx.available) : 'off');
+    // the trap follows the 官方特效 setting (off = no trap) [ASSUMED]; its library is available once a theme's trap loads
+    trapOfx.setTier(board3d ? resolveOfficialFx(settings.officialFx, true) : 'off');
   }
   Promise.all([ofx.init(), terrainOfx.init()]).then(([ok]) => { if (!destroyed) { syncOfficialFx(); if (ok) wiring.ready(); } }, () => {});
   // battle devices (crates / turrets as sim units): the official crate mesh in the 3D scene, else a Pixi box
@@ -516,6 +665,7 @@ export async function createFieldView(host, options = {}) {
       if (destroyed) return;
       ofx.contextLost();
       terrainOfx.contextLost();
+      trapOfx.contextLost();
       impostors.contextLost();
       for (const v of views.values()) if (v.imp) v.imp.dirty = true;
       for (const v of penViews.values()) if (v.imp) v.imp.dirty = true;
@@ -549,6 +699,15 @@ export async function createFieldView(host, options = {}) {
   // lost-context recovery: the THREE module + art pack of the last 3D board, the pending retry, failures so far
   const recover = { THREE: null, pack: null, timer: 0, tries: 0, since: 0, off: false, count: 0 };
   setupCleanup.push(() => { clearTimeout(recover.timer); disable3d(); });
+  // the 3D field paints the whole field (alpha off) and covers the screen: while it is on, the screen is data-opaque and the
+  // app backdrop under it is not drawn — a full-screen layer of GPU tiles nobody saw (theme.css, §37.413)
+  const markOpaque = (on) => {
+    try {
+      const s = host.closest?.('.screen');
+      if (!s) return;
+      if (on) s.setAttribute('data-opaque', ''); else s.removeAttribute('data-opaque');
+    } catch { /* ignore */ }
+  };
   /** The stage's official scene, once loaded (the procedural board shows meanwhile and when there is none). */
   function useOfficialScene(st) {
     const id = st && typeof st.id === 'string' ? st.id : '';
@@ -558,25 +717,40 @@ export async function createFieldView(host, options = {}) {
     }).catch(() => {});
   }
   function enable3d(THREE, pack) {
-    if (destroyed || board3d || !THREE || !pack) return false;
+  // ★ 2026-12-02：入口打点 —— 证明 enable3d 到底有没有被执行。
+  //   guard:true 表示进来了但被守卫挡回；否则继续往下走。
+  globalThis.__sp3dEntry = { called: true, gotTHREE: !!THREE, gotPack: !!pack, destroyed: !!destroyed, already: !!board3d };
+  if (destroyed || board3d || !THREE || !pack) {
+    globalThis.__sp3dEntry.guarded = true;
+    return false;
+  }
     recover.THREE = THREE; recover.pack = pack;
     try {
       try { if (getComputedStyle(host).position === 'static') host.style.position = 'relative'; } catch { /* ignore */ }
       const c3 = document.createElement('canvas');
       c3.setAttribute('aria-hidden', 'true');
       Object.assign(c3.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', display: 'block', pointerEvents: 'none', zIndex: '0' });
+    // ★ 2026-12-02 回滚 z-index：3D 画布自己没画内容时，空画布盖住 2D → 干员不可见。
+    //   待 3D 场景能真正渲染（stage 就绪后再 setStage）再启用层级提升。
       host.insertBefore(c3, canvas);
       board3dCanvas = c3;
+      markOpaque(true);
+    globalThis.__sp3dEntry.canvas = true;
+    globalThis.__sp3dCv = c3;
       const b = new BoardScene(THREE, pack, {
         canvas: c3, antialias: !lean && settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: !lean && settings.quality !== 'low',
       });
       const sz = size();
       b.resize(sz.width, sz.height, boardDpr());
       board3d = b;
-      tiles.setExternal(true);
+      globalThis.__sp3dEntry.external = String(typeof tiles?.setExternal);
+    tiles.setExternal(true);
+    globalThis.__sp3dEntry.extCalled = !!globalThis.__spExt;
+    // ★ 2026-12-02 回滚：隐藏 2D 画布会让「3D 没真正建出来」时画面全空（干员看不见）。
       backdrop.visible = false;
       b.setArea(boardArea(viewKind(camKind, camOpts)));
-      if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); }
+      globalThis.__spStageAt3d = !!stageRec;
+    if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); globalThis.__spStageSet = (globalThis.__spStageSet || 0) + 1; }
       b.setFocus(camRect());
       b.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null);
       tiles.project(cam, true);
@@ -586,17 +760,22 @@ export async function createFieldView(host, options = {}) {
       return true;
     } catch (err) {
       board3dError = String(err?.message || err);
-      console.warn('[render] 3D board unavailable, using the 2D board:', err);
+    globalThis.__sp3dErr = board3dError.slice(0, 120);
+      if (globalThis.__sp3dEntry) globalThis.__sp3dEntry.error = String(err && err.message || err).slice(0, 110);
+    console.warn('[render] 3D board unavailable, using the 2D board:', err);
       disable3d();
       return false;
     }
   }
   function disable3d() {
+    globalThis.__sp3dDisable = (globalThis.__sp3dDisable || 0) + 1;
+    try { globalThis.__sp3dDisableAt = (new Error().stack || '').split('\n')[2] || ''; } catch { /* ignore */ }
     const b = board3d;
     board3d = null;
     try { b?.destroy(); } catch { /* ignore */ }
     try { board3dCanvas?.remove(); } catch { /* ignore */ }
     board3dCanvas = null;
+    markOpaque(false);
     if (!destroyed) {
       tiles.setExternal(false); backdrop.visible = true; tiles.project(cam, true);
       for (const [g, r] of hlReq) drawHighlight(r.tiles, r.style, g);
@@ -609,6 +788,7 @@ export async function createFieldView(host, options = {}) {
    * BOARD3D_STABLE_MS counts as a failed try; after BOARD3D_RETRY_MS.length failures the view stays on the 2D board.
    */
   function onBoard3dLost() {
+    globalThis.__sp3dLost = (globalThis.__sp3dLost || 0) + 1;
     console.warn('[render] WebGL context of the 3D board lost: 2D board until it can be rebuilt');
     const quick = performance.now() - recover.since < BOARD3D_STABLE_MS;
     disable3d();
@@ -629,12 +809,39 @@ export async function createFieldView(host, options = {}) {
     }, delay);
   }
   // Attach the board only after synchronous setup completes; enable3d also guards late arrivals.
-  const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => (THREE && pack ? enable3d(THREE, pack) : false), () => false);
+  // ★ 2026-12-02：只读探针 —— 记录 loadThree / loadBoardPack 各自的结果，
+  //   不动 board3d/load.js 的函数结构（那边必须和 0.4.1 保持一致）。
+  const __sp3dProbe = true;
+  threePromise.then((t) => { globalThis.__sp3dL3 = t ? 'ok' : 'null'; },
+    (e) => { globalThis.__sp3dL3 = 'err:' + String(e && e.message || e).slice(0, 60); });
+  packPromise.then((p) => { globalThis.__sp3dLP = p ? 'ok' : 'null'; },
+    (e) => { globalThis.__sp3dLP = 'err:' + String(e && e.message || e).slice(0, 60); });
+  const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => {
+    // ★ 2026-12-02：记录 boardReady 拿到什么（enable3d 不执行时就是这里某个为空）。
+    globalThis.__sp3dBR = { three: !!THREE, pack: !!pack };
+    return THREE && pack ? enable3d(THREE, pack) : false;
+  }, (e) => { globalThis.__sp3dBR = { err: String(e && e.message || e).slice(0, 70) }; return false; });
   let boardRetry = null;
   function retryBoard() {
-    if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) return;
-    boardRetry = Promise.all([loadThree(), loadBoardPack(assets)])
-      .then(([THREE, pack]) => enable3d(THREE, pack), () => false)
+    // ★ 2026-12-02：守卫与每一步都记录到 __sp3d，?boarddiag=1 时可读出断点。
+    if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) {
+      globalThis.__sp3d = { skipped: { want3d: !!want3d, destroyed: !!destroyed, board3d: !!board3d, off: !!recover.off, timer: !!recover.timer, busy: !!boardRetry } };
+      return;
+    }
+    globalThis.__sp3d = { kicked: 1, three: 'pending', pack: 'pending' };
+    const threeP = loadThree().then((t) => { globalThis.__sp3d.three = !!t; return t; },
+      (e) => { globalThis.__sp3d.three = 'err:' + String(e && e.message || e).slice(0, 50); return null; });
+    const packP = loadBoardPack(assets).then((p) => { globalThis.__sp3d.pack = !!p; return p; },
+      (e) => { globalThis.__sp3d.pack = 'err:' + String(e && e.message || e).slice(0, 50); return null; });
+    boardRetry = Promise.all([threeP, packP])
+      .then(([THREE, pack]) => {
+        globalThis.__sp3d.enable3d = 'calling';
+        return enable3d(THREE, pack);
+      }, (e) => {
+        globalThis.__sp3d.promiseErr = String(e && e.message || e).slice(0, 80);
+        return false;
+      })
+      .then((r) => { globalThis.__sp3d.enabled = !!r; return r; })
       .finally(() => { boardRetry = null; });
   }
   // the official soft shadow sprite replaces the procedural one once loaded (may already be cached); asked again whenever
@@ -834,7 +1041,15 @@ export async function createFieldView(host, options = {}) {
   // ---- stage ----------------------------------------------------------------------------------------------
 
   function setStage(st) {
-    if (!st || typeof st !== 'object' || !Array.isArray(st.rows)) return false;
+    // ★ 2026-12-02：记录关卡数据是否到达渲染层（3D 场景没地形时先查这里）。
+    globalThis.__spStageDiag = globalThis.__spStageDiag || { calls: 0, rejected: 0, ids: [] };
+    globalThis.__spStageDiag.calls += 1;
+    if (!st || typeof st !== 'object' || !Array.isArray(st.rows)) {
+      globalThis.__spStageDiag.rejected += 1;
+      globalThis.__spStageDiag.lastReject = st === null ? 'null' : typeof st;
+      return false;
+    }
+    if (typeof st.id === 'string') globalThis.__spStageDiag.ids.push(st.id);
     stageData = st;
     drawStage(arenaField(st, arenaViewFor(viewKind(camKind, camOpts))));
     return true;
@@ -857,6 +1072,8 @@ export async function createFieldView(host, options = {}) {
     tiles.setStage(st);
     tiles.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null);
     if (board3d) { board3d.setStage(st); board3d.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null); useOfficialScene(st); }
+    globalThis.__spStageDiag.draws = (globalThis.__spStageDiag.draws || 0) + 1;
+    globalThis.__spStageDiag.hadBoard3d = !!board3d;
     tiles.project(cam, true);
     // a pen laid out before the stage arrived (setPrep / a scouting board first) used the default zones and the old
     // tile heights: lay it out again on this stage
@@ -1559,9 +1776,31 @@ export async function createFieldView(host, options = {}) {
     emit('tileClick', { row: t.row, col: t.col, button: e.button, clientX: e.clientX, clientY: e.clientY });
   }
 
+  /** Primary click on a prep cannon, after every unit pick has missed. Returns true when it emitted. */
+  function prepCannonClick(ev, e) {
+    if (e.button !== 0) return false;
+    if (!(mode === 'prep' || (mode === 'battle' && battleMeta?.prep))) return false;
+    const ground = groundTile(ev.x, ev.y);
+    const cannon = board3d ? board3d.pickPrepCannon(ev.x, ev.y, ground) : tiles.pickPrepCannon(cam, ev.x, ev.y, ground);
+    if (!cannon) return false;
+    emit('tileClick', { row: cannon.row, col: cannon.col, stageTile: true, button: e.button, clientX: e.clientX, clientY: e.clientY });
+    return true;
+  }
+
+  let trapDown = null;       // { x, y, t } of the last pointerdown: a short still tap on the trap's tile clicks it
+  /** The official click reaction of the theme's board trap (rest_click / battle_click) for a tap on its tile. */
+  function tapTrap(ev) {
+    const d = trapDown;
+    trapDown = null;
+    const at = boardTrap.tile();
+    if (!d || !at || Math.hypot(ev.x - d.x, ev.y - d.y) > 10 || performance.now() - d.t > 600) return;
+    const t = groundTile(ev.x, ev.y);
+    if (t && t.row === at.row && t.col === at.col) boardTrap.click();
+  }
   const onPointerDown = (e) => {
     if (destroyed) return;
     const ev = evPayload(e);
+    trapDown = ev.button === 0 || ev.button == null ? { x: ev.x, y: ev.y, t: performance.now() } : null;
     if (mode === 'battle') {
       const v = battleUnitAt(ev.x, ev.y);
       if (v) {
@@ -1573,7 +1812,7 @@ export async function createFieldView(host, options = {}) {
       }
       const pv = penViews.size ? penUnitAt(ev.x, ev.y) : null;
       if (pv) emitPenClick(pv, e);
-      else emitTileClick(ev, e);
+      else if (!prepCannonClick(ev, e)) emitTileClick(ev, e);
       return;
     }
     if (drag.pointerDown(ev)) { try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ } return; }
@@ -1588,6 +1827,7 @@ export async function createFieldView(host, options = {}) {
       const pv = penUnitAt(ev.x, ev.y);
       if (pv) { emitPenClick(pv, e); return; }
     }
+    if (prepCannonClick(ev, e)) return;
     emitTileClick(ev, e);
   };
   const onPointerMove = (e) => {
@@ -1605,7 +1845,11 @@ export async function createFieldView(host, options = {}) {
     }
     drag.pointerMove(ev);
   };
-  const onPointerUp = (e) => { if (!destroyed && mode !== 'battle') drag.pointerUp(evPayload(e)); try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ } };
+  const onPointerUp = (e) => {
+    if (!destroyed) tapTrap(evPayload(e));
+    if (!destroyed && mode !== 'battle') drag.pointerUp(evPayload(e));
+    try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+  };
   const onPointerCancel = (e) => { if (!destroyed) drag.pointerCancel(evPayload(e)); };
   const onPointerLeave = (e) => { if (!destroyed && !drag.dragging) drag.pointerLeave(evPayload(e)); if (hoverUnit) { hoverUnit = null; emit('pieceHover', { uid: null, unitId: null }); } };
   const onContext = (e) => e.preventDefault();
@@ -2216,6 +2460,7 @@ export async function createFieldView(host, options = {}) {
       tiles.project(cam);
       updateBackdrop(clock);
       terrainFx.update(board3d, dt);
+      boardTrap.update(board3d, mode, dt);
       if (mode === 'battle') {
         const renderT = interp.update(now / 1000);
         if (Number.isFinite(renderT)) {
@@ -2357,6 +2602,8 @@ export async function createFieldView(host, options = {}) {
     setPen(list) { if (destroyed) return false; setPenList(Array.isArray(list) ? list : null); return true; },
     enterBattle,
     finishBattle() { if (!destroyed && mode === 'battle') presentation.finish(); },
+    /** The theme's board trap cheers (rest_cheer / battle_cheer of its phase): a round won without losing life. */
+    trapCheer() { if (!destroyed) boardTrap.cheer(); },
     pushSnapshot,
     pushEvents,
     /**
@@ -2472,6 +2719,7 @@ export async function createFieldView(host, options = {}) {
       }
       if (s.quality === 'high' || s.quality === 'medium' || s.quality === 'low') settings.quality = s.quality;
       if (typeof s.officialFx === 'string' && s.officialFx !== settings.officialFx) { settings.officialFx = s.officialFx; syncOfficialFx(); }
+      if (typeof s.uiTheme === 'string') settings.uiTheme = s.uiTheme; // the board trap reads it each frame (render/vfx/boardTrap.js)
       if (q !== settings.quality) { board3d?.setQuality?.(settings.quality); applyTickerCap(); resize(); }
     },
     resize,
@@ -2514,6 +2762,7 @@ export async function createFieldView(host, options = {}) {
       try { board3d?.destroy(); } catch { /* ignore */ }
       board3d = null;
       try { board3dCanvas?.remove(); } catch { /* ignore */ }
+      markOpaque(false);
       releaseGl(app.renderer);
       try { app.destroy(true, { children: true, texture: false, baseTexture: false }); } catch { /* ignore */ }
       canvas.remove();

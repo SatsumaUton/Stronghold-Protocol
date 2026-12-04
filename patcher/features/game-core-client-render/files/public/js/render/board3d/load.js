@@ -17,6 +17,21 @@ import { resolveUvTable } from './atlas.js';
 import { parseObj } from './obj.js';
 import { readSceneBuffer } from './sceneTransport.js';
 
+// ★ 2026-12-02（维护者：替换了 local/scene 的纹理，但画面还是旧的）：
+//   /assets/** 的 Cache-Control 是 max-age=86400，图片加载器不做 cache 控制，
+//   所以改文件后浏览器仍用 24 小时内的旧图。给 URL 挂一个由清单元数据算出的
+//   内容指纹：文件一变（w/h/webp/kind 变化）URL 就变，缓存必然 miss。
+//   只读清单已有字段，不额外发请求。
+function __spFingerprint(entry, u) {
+  if (!u || typeof u !== 'string') return u;
+  const e = entry && typeof entry === 'object' ? entry : {};
+  const sig = [e.w, e.h, e.webp, e.kind, e.bytes, e.sha256].filter((v) => v != null).join('-');
+  if (!sig) return u;
+  let h = 0;
+  for (const ch of sig) { h = (h * 31 + ch.charCodeAt(0)) >>> 0; }
+  return u + (u.includes('?') ? '&' : '?') + 'v=' + h.toString(36);
+}
+
 export const THREE_URL = '/vendor/three.module.js';
 
 let threePromise = null;
@@ -119,7 +134,13 @@ export function loadBoardPack(assets) {
     if (!isObj(manifest)) return null;
     // The manifest's URL as it is: a download or an import stored the file under that path and the worker (public/sw.js)
     // looks it up unchanged; `[opt]…` sent as `%5Bopt%5D…` found nothing and went to the server (GitHub #725, §37.99).
-    const url = (g, n) => { const u = assets.localUrl(g, n); return typeof u === 'string' && u ? u : null; };
+  const url = (g, n) => {
+    const u = assets.localUrl(g, n);
+    if (typeof u !== 'string' || !u) return null;
+    // 从已取到的 manifest 里读该条目的元数据来算指纹（不额外发请求）
+    const entry = manifest && manifest.groups && manifest.groups[g] ? manifest.groups[g][n] : null;
+    return __spFingerprint(entry, u);
+  };
     const dUrl = url(...PACK_IMAGES.D);
     if (!dUrl) return null;
     const images = {};
@@ -329,7 +350,13 @@ export function loadScenePack(assets, stageId) {
   if (sceneCache.has(stageId)) return sceneCache.get(stageId);
   const pending = (async () => {
     if (!(await sceneListed(assets, stageId)) || typeof assets.image !== 'function') return null;
-    const url = (g, n) => { const u = assets.localUrl(g, n); return typeof u === 'string' && u ? u : null; }; // as in loadBoardPack
+  const sceneManifest = await assets.local().catch(() => null);
+  const url = (g, n) => {
+    const u = assets.localUrl(g, n);
+    if (typeof u !== 'string' || !u) return null;
+    const entry = sceneManifest && sceneManifest.groups && sceneManifest.groups[g] ? sceneManifest.groups[g][n] : null;
+    return __spFingerprint(entry, u);
+  };
     const group = sceneGroup(stageId);
     const doc = await fetchJson(url(group, 'scene'));
     if (!isObj(doc) || doc.version !== SCENE_VERSION) return null;

@@ -18,6 +18,12 @@ import { uiUrl, factionIconUrl } from './assetUrls.js';
 import { cardOperators, cardContext, seatOperator } from './seatArt.js';
 import { useEffect, useRef } from '../../vendor/hooks.module.v2.js';
 import { data } from '../data.js';
+// ★ 2026-12-02（玩家：规程开局动画的底图没加载，只有蓝色条纹）：
+//   规程用它自己那 10 张图（act3autochess_m01~06 / m09~12），它们在
+//   data/echo-stages.json 里，**不在** data/stages.json（那 13 张是第二期下半）。
+//   这里以前只查 data.lookup('stages', …)，规程的 id 必然取不到 → stage 为 null
+//   → HoloMap 走 is-empty 分支 → 画面只剩条纹。
+import { echoStageRec } from './echoStages.js';
 import { t } from '../../../shared/i18n.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
@@ -187,7 +193,10 @@ function LoadingStage({ mode }) {
 export function RegulationBoot({ players, myId, pub, seats = null, leaving = false, loading = false }) {
   const config = data.get('config');
   const mode = config?.modes?.[pub?.modeId] || null;
-  const stage = pub?.stageId && data.lookup ? data.lookup('stages', pub.stageId) : null;
+  // ★ 2026-12-02：规程关卡在 echo-stages.json 里，stages.json 查不到；两者都要试。
+  const stage = pub?.stageId
+    ? (data.lookup?.('stages', pub.stageId) || echoStageRec(pub.stageId))
+    : null;
   const cast = bootCast({ players, seats, pub, chess: data.list ? data.list('chess') : data.get('chess'), backups: data.get('backups'), factions: data.get('factions'), bosses: data.get('bosses'), myId });
   const m = data.get('assets');
   const list = (Array.isArray(players) ? players : []).slice(0, 6);

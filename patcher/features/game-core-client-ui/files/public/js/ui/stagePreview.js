@@ -390,8 +390,7 @@ export function StagePreview({ stage, choice, name, pool, stageId, localGroups, 
         <${Icon} name="search" />
       </button>
     </div>
-    <${Modal} open=${open} onClose=${() => setOpen(false)} class="reg-mapdlg" title=${t('本局战场')} micro="BATTLEFIELD"
-      actions=${html`<${Button} variant="secondary" icon="close" onClick=${() => setOpen(false)}>${t('关闭')}<//>`}>
+    <${Modal} open=${open} onClose=${() => setOpen(false)} closeX class="reg-mapdlg" title=${t('本局战场')} micro="BATTLEFIELD">
       <p class="reg-mapdlg__name"><b>${name || '—'}</b>${pool ? html`<span>${pool}</span>` : null}</p>
       <${StageMap} stage=${stage} choice=${effective} shot=${mapShot} class="reg-map--lg" />
     <//>

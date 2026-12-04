@@ -7,12 +7,12 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "server/http/config.js",
         "baseExists": true,
-        "customBytes": 15601
+        "customBytes": 15599
       }
     ]
   },
@@ -24,7 +24,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "server/match/aiDigest.js",
@@ -54,12 +54,12 @@
       {
         "path": "server/match/bandCommands.js",
         "baseExists": false,
-        "customBytes": 16899
+        "customBytes": 20148
       },
       {
         "path": "server/match/bandProgress.js",
         "baseExists": false,
-        "customBytes": 1015
+        "customBytes": 3571
       },
       {
         "path": "server/match/board.js",
@@ -74,7 +74,7 @@
       {
         "path": "server/match/bot.js",
         "baseExists": true,
-        "customBytes": 279862
+        "customBytes": 280390
       },
       {
         "path": "server/match/botAdaptive.js",
@@ -164,7 +164,7 @@
       {
         "path": "server/match/gamedata.js",
         "baseExists": true,
-        "customBytes": 38894
+        "customBytes": 39264
       },
       {
         "path": "server/match/invariants.js",
@@ -194,7 +194,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 79033
+        "customBytes": 79908
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -271,7 +271,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 133300
+        "customBytes": 141108
       },
       {
         "path": "matchmaker/check-mail.mjs",
@@ -311,12 +311,12 @@
       {
         "path": "matchmaker/public/account-title.js",
         "baseExists": false,
-        "customBytes": 53436
+        "customBytes": 54056
       },
       {
         "path": "matchmaker/public/admin.html",
         "baseExists": false,
-        "customBytes": 96842
+        "customBytes": 105335
       },
       {
         "path": "matchmaker/public/client.js",
@@ -386,7 +386,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "server/phaseMetrics.js",
@@ -403,7 +403,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "shared/playerCapacity.js",
@@ -418,7 +418,7 @@
       {
         "path": "shared/protocol.js",
         "baseExists": true,
-        "customBytes": 63703
+        "customBytes": 64065
       },
       {
         "path": "public/css/screens/room.css",
@@ -462,7 +462,7 @@
       {
         "path": "public/js/main.js",
         "baseExists": true,
-        "customBytes": 52441
+        "customBytes": 53067
       },
       {
         "path": "public/js/ui/accountObserver.js",
@@ -484,12 +484,12 @@
       {
         "path": "public/js/screens/lobby.js",
         "baseExists": true,
-        "customBytes": 168385
+        "customBytes": 168607
       },
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       }
     ]
   },
@@ -506,12 +506,12 @@
       {
         "path": "public/js/screens/game.js",
         "baseExists": true,
-        "customBytes": 168099
+        "customBytes": 170856
       },
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       }
     ]
   },
@@ -528,7 +528,7 @@
       {
         "path": "public/js/screens/lobby.js",
         "baseExists": true,
-        "customBytes": 168385
+        "customBytes": 168607
       },
       {
         "path": "public/js/screens/room.js",
@@ -538,7 +538,7 @@
       {
         "path": "public/css/screens/lobby.css",
         "baseExists": true,
-        "customBytes": 178986
+        "customBytes": 179254
       },
       {
         "path": "public/css/screens/room.css",
@@ -548,12 +548,12 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "server/net.js",
         "baseExists": true,
-        "customBytes": 58439
+        "customBytes": 60695
       },
       {
         "path": "shared/constants.js",
@@ -563,7 +563,7 @@
       {
         "path": "shared/protocol.js",
         "baseExists": true,
-        "customBytes": 63703
+        "customBytes": 64065
       },
       {
         "path": "test/match/room-list.test.js",
@@ -595,17 +595,17 @@
       {
         "path": "public/js/ui/teamPanel.js",
         "baseExists": true,
-        "customBytes": 48988
+        "customBytes": 51199
       },
       {
         "path": "public/js/screens/game.js",
         "baseExists": true,
-        "customBytes": 168099
+        "customBytes": 170856
       },
       {
         "path": "public/css/screens/game.css",
         "baseExists": true,
-        "customBytes": 170984
+        "customBytes": 160103
       }
     ]
   },
@@ -644,7 +644,7 @@
       {
         "path": "public/js/ui/shopBar.js",
         "baseExists": true,
-        "customBytes": 59444
+        "customBytes": 62410
       },
       {
         "path": "server/match/player/views.js",
@@ -664,7 +664,7 @@
       {
         "path": "public/js/render/units.js",
         "baseExists": true,
-        "customBytes": 190087
+        "customBytes": 190656
       }
     ]
   },
@@ -676,7 +676,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 133300
+        "customBytes": 141108
       },
       {
         "path": "dashboard/announce.png",
@@ -836,12 +836,12 @@
       {
         "path": "dashboard/public/app.js",
         "baseExists": false,
-        "customBytes": 67335
+        "customBytes": 76016
       },
       {
         "path": "dashboard/public/index.html",
         "baseExists": false,
-        "customBytes": 28627
+        "customBytes": 31621
       },
       {
         "path": "dashboard/public/style.css",
@@ -881,7 +881,7 @@
       {
         "path": "dashboard/server.js",
         "baseExists": false,
-        "customBytes": 73578
+        "customBytes": 83548
       },
       {
         "path": "dashboard/title-pill.png",
@@ -943,12 +943,12 @@
       {
         "path": "nginx/conf/nginx.conf",
         "baseExists": false,
-        "customBytes": 36968
+        "customBytes": 38636
       },
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 2626
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1135,7 +1135,7 @@
       {
         "path": "public/js/screens/loadout.js",
         "baseExists": true,
-        "customBytes": 106807
+        "customBytes": 107812
       }
     ]
   },
@@ -1172,12 +1172,12 @@
       {
         "path": "server/match/bandCommands.js",
         "baseExists": false,
-        "customBytes": 16899
+        "customBytes": 20148
       },
       {
         "path": "server/match/bandProgress.js",
         "baseExists": false,
-        "customBytes": 1015
+        "customBytes": 3571
       },
       {
         "path": "server/match/board.js",
@@ -1192,7 +1192,7 @@
       {
         "path": "server/match/bot.js",
         "baseExists": true,
-        "customBytes": 279862
+        "customBytes": 280390
       },
       {
         "path": "server/match/botAdaptive.js",
@@ -1282,7 +1282,7 @@
       {
         "path": "server/match/gamedata.js",
         "baseExists": true,
-        "customBytes": 38894
+        "customBytes": 39264
       },
       {
         "path": "server/match/host/childHost.js",
@@ -1347,7 +1347,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 14276
+        "customBytes": 14993
       },
       {
         "path": "server/match/match/common.js",
@@ -1467,7 +1467,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 42706
+        "customBytes": 42784
       },
       {
         "path": "server/match/match/platform.js",
@@ -1492,7 +1492,7 @@
       {
         "path": "server/match/match/settle.js",
         "baseExists": true,
-        "customBytes": 14208
+        "customBytes": 14949
       },
       {
         "path": "server/match/match/setupVote.js",
@@ -1522,7 +1522,7 @@
       {
         "path": "server/match/match/views.js",
         "baseExists": true,
-        "customBytes": 39782
+        "customBytes": 39937
       },
       {
         "path": "server/match/match/watch.js",
@@ -1532,7 +1532,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 79033
+        "customBytes": 79908
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -1759,7 +1759,7 @@
       {
         "path": "server/http/config.js",
         "baseExists": true,
-        "customBytes": 15601
+        "customBytes": 15599
       },
       {
         "path": "server/http/csp.js",
@@ -1779,7 +1779,7 @@
       {
         "path": "server/http/routes.js",
         "baseExists": true,
-        "customBytes": 21182
+        "customBytes": 25844
       },
       {
         "path": "server/http/static.js",
@@ -1799,12 +1799,12 @@
       {
         "path": "server/index.js",
         "baseExists": true,
-        "customBytes": 22735
+        "customBytes": 22745
       },
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "server/match/aiDigest.js",
@@ -1834,12 +1834,12 @@
       {
         "path": "server/match/bandCommands.js",
         "baseExists": false,
-        "customBytes": 16899
+        "customBytes": 20148
       },
       {
         "path": "server/match/bandProgress.js",
         "baseExists": false,
-        "customBytes": 1015
+        "customBytes": 3571
       },
       {
         "path": "server/match/board.js",
@@ -1854,7 +1854,7 @@
       {
         "path": "server/match/bot.js",
         "baseExists": true,
-        "customBytes": 279862
+        "customBytes": 280390
       },
       {
         "path": "server/match/botAdaptive.js",
@@ -1944,7 +1944,7 @@
       {
         "path": "server/match/gamedata.js",
         "baseExists": true,
-        "customBytes": 38894
+        "customBytes": 39264
       },
       {
         "path": "server/match/host/childHost.js",
@@ -2009,7 +2009,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 14276
+        "customBytes": 14993
       },
       {
         "path": "server/match/match/common.js",
@@ -2129,7 +2129,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 42706
+        "customBytes": 42784
       },
       {
         "path": "server/match/match/platform.js",
@@ -2154,7 +2154,7 @@
       {
         "path": "server/match/match/settle.js",
         "baseExists": true,
-        "customBytes": 14208
+        "customBytes": 14949
       },
       {
         "path": "server/match/match/setupVote.js",
@@ -2184,7 +2184,7 @@
       {
         "path": "server/match/match/views.js",
         "baseExists": true,
-        "customBytes": 39782
+        "customBytes": 39937
       },
       {
         "path": "server/match/match/watch.js",
@@ -2194,7 +2194,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 79033
+        "customBytes": 79908
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -2324,7 +2324,7 @@
       {
         "path": "server/net.js",
         "baseExists": true,
-        "customBytes": 58439
+        "customBytes": 60695
       },
       {
         "path": "server/packs.js",
@@ -2344,7 +2344,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 32838
+        "customBytes": 41037
       },
       {
         "path": "server/persist/node.js",
@@ -2354,7 +2354,7 @@
       {
         "path": "server/persist/persister.js",
         "baseExists": true,
-        "customBytes": 36300
+        "customBytes": 50950
       },
       {
         "path": "server/persist/store.js",
@@ -2614,7 +2614,7 @@
       {
         "path": "server/sim/battle/deploy.js",
         "baseExists": true,
-        "customBytes": 16215
+        "customBytes": 17122
       },
       {
         "path": "server/sim/battle/displacement.js",
@@ -2654,7 +2654,7 @@
       {
         "path": "server/sim/battle/players.js",
         "baseExists": true,
-        "customBytes": 17392
+        "customBytes": 17495
       },
       {
         "path": "server/sim/battle/queries.js",
@@ -2699,7 +2699,7 @@
       {
         "path": "server/sim/buffs.js",
         "baseExists": true,
-        "customBytes": 15045
+        "customBytes": 15285
       },
       {
         "path": "server/sim/constants.js",
@@ -2719,7 +2719,7 @@
       {
         "path": "server/sim/content/bands/meta.js",
         "baseExists": true,
-        "customBytes": 39693
+        "customBytes": 40262
       },
       {
         "path": "server/sim/content/bands.js",
@@ -2769,7 +2769,7 @@
       {
         "path": "server/sim/content/bosses.js",
         "baseExists": true,
-        "customBytes": 88926
+        "customBytes": 90389
       },
       {
         "path": "server/sim/content/choices.js",
@@ -2854,7 +2854,7 @@
       {
         "path": "server/sim/content/enemies/regulation.js",
         "baseExists": false,
-        "customBytes": 61412
+        "customBytes": 62421
       },
       {
         "path": "server/sim/content/enemies/special.js",
@@ -2884,7 +2884,7 @@
       {
         "path": "server/sim/content/garrisons/meta.js",
         "baseExists": true,
-        "customBytes": 36668
+        "customBytes": 37041
       },
       {
         "path": "server/sim/content/garrisons/regulation.js",
@@ -2909,7 +2909,7 @@
       {
         "path": "server/sim/content/items/battle.js",
         "baseExists": true,
-        "customBytes": 80736
+        "customBytes": 81276
       },
       {
         "path": "server/sim/content/items/meta.js",
@@ -2924,7 +2924,7 @@
       {
         "path": "server/sim/content/kits/index.js",
         "baseExists": true,
-        "customBytes": 25751
+        "customBytes": 26138
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_1_01-inside.js",
@@ -2979,7 +2979,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_1_11-skgoat.js",
         "baseExists": true,
-        "customBytes": 844
+        "customBytes": 2393
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_1_12-estell.js",
@@ -3134,7 +3134,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_3_03-swire.js",
         "baseExists": true,
-        "customBytes": 1781
+        "customBytes": 1910
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_3_04-swire2.js",
@@ -3264,7 +3264,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_4_08-rosesa.js",
         "baseExists": true,
-        "customBytes": 2750
+        "customBytes": 2997
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_4_09-mizuki.js",
@@ -3429,7 +3429,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_5_15-thorn2.js",
         "baseExists": true,
-        "customBytes": 15183
+        "customBytes": 20289
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_5_16-plosis.js",
@@ -3454,7 +3454,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_5_20-aglina.js",
         "baseExists": true,
-        "customBytes": 4962
+        "customBytes": 5248
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_5_21-sntlla.js",
@@ -3474,7 +3474,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_6_01-lemuen.js",
         "baseExists": true,
-        "customBytes": 15486
+        "customBytes": 16715
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_6_02-sbell2.js",
@@ -3489,7 +3489,7 @@
       {
         "path": "server/sim/content/kits/ops/chess_char_6_04-skadi2.js",
         "baseExists": true,
-        "customBytes": 13091
+        "customBytes": 14114
       },
       {
         "path": "server/sim/content/kits/ops/chess_char_6_05-pasngr.js",
@@ -3574,7 +3574,7 @@
       {
         "path": "server/sim/content/kits/ops/op-aglna2.js",
         "baseExists": true,
-        "customBytes": 24882
+        "customBytes": 25223
       },
       {
         "path": "server/sim/content/kits/ops/op-amgoat.js",
@@ -3629,7 +3629,7 @@
       {
         "path": "server/sim/content/kits/ops/op-clemnt.js",
         "baseExists": true,
-        "customBytes": 13885
+        "customBytes": 15346
       },
       {
         "path": "server/sim/content/kits/ops/op-closur.js",
@@ -3679,7 +3679,7 @@
       {
         "path": "server/sim/content/kits/ops/op-haruka.js",
         "baseExists": true,
-        "customBytes": 17510
+        "customBytes": 17616
       },
       {
         "path": "server/sim/content/kits/ops/op-headb2.js",
@@ -3795,6 +3795,11 @@
         "path": "server/sim/content/kits/ops/op-monstr.js",
         "baseExists": true,
         "customBytes": 22540
+      },
+      {
+        "path": "server/sim/content/kits/ops/op-morphs.js",
+        "baseExists": false,
+        "customBytes": 20726
       },
       {
         "path": "server/sim/content/kits/ops/op-narant.js",
@@ -4022,6 +4027,11 @@
         "customBytes": 3369
       },
       {
+        "path": "server/sim/content/kits/ops/ver-bdhkgt.js",
+        "baseExists": false,
+        "customBytes": 3824
+      },
+      {
         "path": "server/sim/content/kits/ops/ver-bison.js",
         "baseExists": false,
         "customBytes": 2917
@@ -4045,6 +4055,11 @@
         "path": "server/sim/content/kits/ops/ver-buildr.js",
         "baseExists": false,
         "customBytes": 3732
+      },
+      {
+        "path": "server/sim/content/kits/ops/ver-caledo.js",
+        "baseExists": false,
+        "customBytes": 5278
       },
       {
         "path": "server/sim/content/kits/ops/ver-cammou.js",
@@ -4279,7 +4294,7 @@
       {
         "path": "server/sim/content/kits/README.md",
         "baseExists": true,
-        "customBytes": 34448
+        "customBytes": 34590
       },
       {
         "path": "server/sim/content/kits/shared/borrow.js",
@@ -4434,7 +4449,7 @@
       {
         "path": "server/sim/snapshot.js",
         "baseExists": true,
-        "customBytes": 17529
+        "customBytes": 17541
       },
       {
         "path": "server/sim/spec.js",
@@ -4449,7 +4464,7 @@
       {
         "path": "server/sim/units.js",
         "baseExists": true,
-        "customBytes": 17179
+        "customBytes": 17194
       },
       {
         "path": "server/soloHold.js",
@@ -4494,7 +4509,7 @@
       {
         "path": "server/studio/console.js",
         "baseExists": true,
-        "customBytes": 12936
+        "customBytes": 19423
       },
       {
         "path": "server/studio/dslExamples.js",
@@ -4539,7 +4554,7 @@
       {
         "path": "server/studio/index.js",
         "baseExists": true,
-        "customBytes": 69925
+        "customBytes": 69826
       },
       {
         "path": "server/studio/key.js",
@@ -4791,12 +4806,12 @@
       {
         "path": "shared/cardRoster.js",
         "baseExists": false,
-        "customBytes": 10440
+        "customBytes": 10464
       },
       {
         "path": "shared/commandDisplay.js",
         "baseExists": false,
-        "customBytes": 5281
+        "customBytes": 4886
       },
       {
         "path": "shared/constants.js",
@@ -4811,7 +4826,7 @@
       {
         "path": "shared/diyBring.js",
         "baseExists": false,
-        "customBytes": 6592
+        "customBytes": 6360
       },
       {
         "path": "shared/experimental.js",
@@ -4971,7 +4986,7 @@
       {
         "path": "shared/plugins/skillSpec.js",
         "baseExists": true,
-        "customBytes": 5374
+        "customBytes": 5380
       },
       {
         "path": "shared/plugins/steps.js",
@@ -4996,7 +5011,7 @@
       {
         "path": "shared/plugins/theme.js",
         "baseExists": true,
-        "customBytes": 11775
+        "customBytes": 11852
       },
       {
         "path": "shared/plugins/ui.js",
@@ -5011,7 +5026,7 @@
       {
         "path": "shared/plugins/visual.js",
         "baseExists": true,
-        "customBytes": 63134
+        "customBytes": 63175
       },
       {
         "path": "shared/poolPlan.js",
@@ -5026,7 +5041,7 @@
       {
         "path": "shared/protocol.js",
         "baseExists": true,
-        "customBytes": 63703
+        "customBytes": 64065
       },
       {
         "path": "shared/sha256.js",
@@ -5046,7 +5061,7 @@
       {
         "path": "shared/studio/scenario.js",
         "baseExists": true,
-        "customBytes": 9138
+        "customBytes": 14132
       },
       {
         "path": "shared/summonPlacement.js",
@@ -5066,12 +5081,12 @@
       {
         "path": "shared/uiTheme.js",
         "baseExists": false,
-        "customBytes": 47746
+        "customBytes": 67643
       },
       {
         "path": "shared/versions.js",
         "baseExists": false,
-        "customBytes": 7734
+        "customBytes": 8243
       },
       {
         "path": "shared/diy.js",
@@ -5100,7 +5115,7 @@
       {
         "path": "public/css/screens/result.css",
         "baseExists": true,
-        "customBytes": 8544
+        "customBytes": 9151
       },
       {
         "path": "public/js/ui/nodeCodeHint.js",
@@ -5117,22 +5132,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 317859
+        "customBytes": 329705
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 368607
+        "customBytes": 381876
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 355259
+        "customBytes": 368248
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 303590
+        "customBytes": 315346
       },
       {
         "path": "public/manifest.json",
@@ -5152,12 +5167,12 @@
       {
         "path": "tools/build-char-names.mjs",
         "baseExists": false,
-        "customBytes": 2448
+        "customBytes": 3578
       },
       {
         "path": "data/char-names.json",
         "baseExists": false,
-        "customBytes": 7811
+        "customBytes": 7898
       }
     ]
   },
@@ -5189,7 +5204,7 @@
       {
         "path": "public/js/audio.js",
         "baseExists": true,
-        "customBytes": 117861
+        "customBytes": 119682
       },
       {
         "path": "public/js/boot.js",
@@ -5229,7 +5244,7 @@
       {
         "path": "public/js/main.js",
         "baseExists": true,
-        "customBytes": 52441
+        "customBytes": 53067
       },
       {
         "path": "public/js/media.js",
@@ -5274,12 +5289,12 @@
       {
         "path": "public/js/uiTheme.js",
         "baseExists": false,
-        "customBytes": 53069
+        "customBytes": 65266
       },
       {
         "path": "public/js/versions.js",
         "baseExists": false,
-        "customBytes": 19101
+        "customBytes": 21623
       },
       {
         "path": "public/js/voiceDownloads.js",
@@ -5321,7 +5336,7 @@
       {
         "path": "public/js/ui/accountSettingsBridge.js",
         "baseExists": false,
-        "customBytes": 3163
+        "customBytes": 4316
       },
       {
         "path": "public/js/ui/adminGate.js",
@@ -5336,12 +5351,12 @@
       {
         "path": "public/js/ui/aiTakeover.js",
         "baseExists": false,
-        "customBytes": 2831
+        "customBytes": 2759
       },
       {
         "path": "public/js/ui/allianceScene.js",
         "baseExists": false,
-        "customBytes": 57226
+        "customBytes": 58536
       },
       {
         "path": "public/js/ui/allyArt.js",
@@ -5366,7 +5381,7 @@
       {
         "path": "public/js/ui/assetUrls.js",
         "baseExists": true,
-        "customBytes": 12947
+        "customBytes": 14465
       },
       {
         "path": "public/js/ui/authGateHost.js",
@@ -5396,7 +5411,7 @@
       {
         "path": "public/js/ui/bondStrip.js",
         "baseExists": true,
-        "customBytes": 31420
+        "customBytes": 32139
       },
       {
         "path": "public/js/ui/bondTimers.js",
@@ -5451,12 +5466,17 @@
       {
         "path": "public/js/ui/components.js",
         "baseExists": true,
-        "customBytes": 66812
+        "customBytes": 69474
       },
       {
         "path": "public/js/ui/connBanner.js",
         "baseExists": true,
         "customBytes": 9633
+      },
+      {
+        "path": "public/js/ui/cover.js",
+        "baseExists": false,
+        "customBytes": 10924
       },
       {
         "path": "public/js/ui/cursor.js",
@@ -5546,7 +5566,7 @@
       {
         "path": "public/js/ui/effectsList.js",
         "baseExists": true,
-        "customBytes": 4980
+        "customBytes": 5006
       },
       {
         "path": "public/js/ui/emotes.js",
@@ -5556,7 +5576,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20061
+        "customBytes": 20276
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -5566,7 +5586,7 @@
       {
         "path": "public/js/ui/entryFilm.js",
         "baseExists": false,
-        "customBytes": 18827
+        "customBytes": 18874
       },
       {
         "path": "public/js/ui/equipReplace.js",
@@ -5596,7 +5616,7 @@
       {
         "path": "public/js/ui/fieldHost.js",
         "baseExists": true,
-        "customBytes": 20560
+        "customBytes": 21396
       },
       {
         "path": "public/js/ui/gameActions.js",
@@ -5666,7 +5686,7 @@
       {
         "path": "public/js/ui/gameLogic/settings.js",
         "baseExists": true,
-        "customBytes": 10847
+        "customBytes": 11985
       },
       {
         "path": "public/js/ui/gameLogic/shared.js",
@@ -5706,7 +5726,7 @@
       {
         "path": "public/js/ui/guide.js",
         "baseExists": true,
-        "customBytes": 11857
+        "customBytes": 12079
       },
       {
         "path": "public/js/ui/hubScene.js",
@@ -5716,7 +5736,7 @@
       {
         "path": "public/js/ui/hud.js",
         "baseExists": true,
-        "customBytes": 56953
+        "customBytes": 56853
       },
       {
         "path": "public/js/ui/kickVote.js",
@@ -5746,7 +5766,7 @@
       {
         "path": "public/js/ui/loadoutSync.js",
         "baseExists": true,
-        "customBytes": 56237
+        "customBytes": 65594
       },
       {
         "path": "public/js/ui/lobbyMedia.js",
@@ -5756,7 +5776,7 @@
       {
         "path": "public/js/ui/matchChrome.js",
         "baseExists": true,
-        "customBytes": 20891
+        "customBytes": 23091
       },
       {
         "path": "public/js/ui/matchEnemies.js",
@@ -5771,7 +5791,7 @@
       {
         "path": "public/js/ui/matchInfo.js",
         "baseExists": true,
-        "customBytes": 25242
+        "customBytes": 25462
       },
       {
         "path": "public/js/ui/matchPopups.js",
@@ -5812,6 +5832,11 @@
         "path": "public/js/ui/ownershipModel.js",
         "baseExists": true,
         "customBytes": 11009
+      },
+      {
+        "path": "public/js/ui/ownUi.js",
+        "baseExists": false,
+        "customBytes": 8509
       },
       {
         "path": "public/js/ui/playerName.js",
@@ -5861,7 +5886,7 @@
       {
         "path": "public/js/ui/prefab/hud.js",
         "baseExists": false,
-        "customBytes": 11903
+        "customBytes": 14374
       },
       {
         "path": "public/js/ui/prefab/layout.js",
@@ -5891,12 +5916,12 @@
       {
         "path": "public/js/ui/protocolBoot.js",
         "baseExists": true,
-        "customBytes": 7964
+        "customBytes": 9387
       },
       {
         "path": "public/js/ui/protocolDb.js",
         "baseExists": false,
-        "customBytes": 26518
+        "customBytes": 43365
       },
       {
         "path": "public/js/ui/protocolScene.js",
@@ -5911,7 +5936,7 @@
       {
         "path": "public/js/ui/readyCards.js",
         "baseExists": false,
-        "customBytes": 3590
+        "customBytes": 4571
       },
       {
         "path": "public/js/ui/regHud.js",
@@ -5926,12 +5951,12 @@
       {
         "path": "public/js/ui/regulationBoot.js",
         "baseExists": false,
-        "customBytes": 13266
+        "customBytes": 13883
       },
       {
         "path": "public/js/ui/regulationBriefing.js",
         "baseExists": false,
-        "customBytes": 5814
+        "customBytes": 5834
       },
       {
         "path": "public/js/ui/regulationFilm.js",
@@ -5971,7 +5996,7 @@
       {
         "path": "public/js/ui/revival.js",
         "baseExists": true,
-        "customBytes": 5825
+        "customBytes": 5981
       },
       {
         "path": "public/js/ui/rewardOverlay.js",
@@ -6001,7 +6026,7 @@
       {
         "path": "public/js/ui/settings.js",
         "baseExists": true,
-        "customBytes": 50747
+        "customBytes": 52013
       },
       {
         "path": "public/js/ui/settingsBrowser.js",
@@ -6061,7 +6086,7 @@
       {
         "path": "public/js/ui/shop/host.js",
         "baseExists": false,
-        "customBytes": 52634
+        "customBytes": 56716
       },
       {
         "path": "public/js/ui/shop/layoutAdapter.js",
@@ -6096,12 +6121,12 @@
       {
         "path": "public/js/ui/shop/scene.js",
         "baseExists": false,
-        "customBytes": 39855
+        "customBytes": 40103
       },
       {
         "path": "public/js/ui/shop/ShopCanvas.js",
         "baseExists": false,
-        "customBytes": 35588
+        "customBytes": 36183
       },
       {
         "path": "public/js/ui/shop/slots.js",
@@ -6131,7 +6156,7 @@
       {
         "path": "public/js/ui/shopBar.js",
         "baseExists": true,
-        "customBytes": 59444
+        "customBytes": 62410
       },
       {
         "path": "public/js/ui/showTags.js",
@@ -6151,12 +6176,12 @@
       {
         "path": "public/js/ui/skins.js",
         "baseExists": true,
-        "customBytes": 16296
+        "customBytes": 16219
       },
       {
         "path": "public/js/ui/stagePreview.js",
         "baseExists": false,
-        "customBytes": 21661
+        "customBytes": 21550
       },
       {
         "path": "public/js/ui/stageThumb.js",
@@ -6176,7 +6201,7 @@
       {
         "path": "public/js/ui/strategyProgress.js",
         "baseExists": false,
-        "customBytes": 1023
+        "customBytes": 2122
       },
       {
         "path": "public/js/ui/teamLayout.js",
@@ -6186,7 +6211,7 @@
       {
         "path": "public/js/ui/teamPanel.js",
         "baseExists": true,
-        "customBytes": 48988
+        "customBytes": 51199
       },
       {
         "path": "public/js/ui/testAudit.js",
@@ -6221,7 +6246,7 @@
       {
         "path": "public/js/ui/themeSettings.js",
         "baseExists": false,
-        "customBytes": 9013
+        "customBytes": 9073
       },
       {
         "path": "public/js/ui/ticker.js",
@@ -6266,7 +6291,7 @@
       {
         "path": "public/js/ui/versionPicker.js",
         "baseExists": false,
-        "customBytes": 10023
+        "customBytes": 10172
       },
       {
         "path": "public/js/ui/versionVote.js",
@@ -6303,12 +6328,12 @@
       {
         "path": "public/js/screens/bandDraft.js",
         "baseExists": true,
-        "customBytes": 45810
+        "customBytes": 46568
       },
       {
         "path": "public/js/screens/briefing.js",
         "baseExists": true,
-        "customBytes": 6942
+        "customBytes": 6962
       },
       {
         "path": "public/js/screens/cultivation.js",
@@ -6328,12 +6353,12 @@
       {
         "path": "public/js/screens/diyCheck.js",
         "baseExists": false,
-        "customBytes": 7897
+        "customBytes": 8790
       },
       {
         "path": "public/js/screens/diyDeck.js",
         "baseExists": false,
-        "customBytes": 34480
+        "customBytes": 35664
       },
       {
         "path": "public/js/screens/echoLobby.js",
@@ -6373,12 +6398,12 @@
       {
         "path": "public/js/screens/game.js",
         "baseExists": true,
-        "customBytes": 168099
+        "customBytes": 170856
       },
       {
         "path": "public/js/screens/loadout.js",
         "baseExists": true,
-        "customBytes": 106807
+        "customBytes": 107812
       },
       {
         "path": "public/js/screens/loadoutSections.js",
@@ -6388,7 +6413,7 @@
       {
         "path": "public/js/screens/lobby.js",
         "baseExists": true,
-        "customBytes": 168385
+        "customBytes": 168607
       },
       {
         "path": "public/js/screens/ownership.js",
@@ -6398,7 +6423,7 @@
       {
         "path": "public/js/screens/protocolDb.js",
         "baseExists": false,
-        "customBytes": 27733
+        "customBytes": 37057
       },
       {
         "path": "public/js/screens/result.js",
@@ -6418,17 +6443,17 @@
       {
         "path": "public/js/screens/stats.js",
         "baseExists": true,
-        "customBytes": 53405
+        "customBytes": 53519
       },
       {
         "path": "public/js/screens/sweep.js",
         "baseExists": true,
-        "customBytes": 35262
+        "customBytes": 35288
       },
       {
         "path": "public/js/screens/themeScreen.js",
         "baseExists": false,
-        "customBytes": 30443
+        "customBytes": 31704
       },
       {
         "path": "public/js/screens/title.js",
@@ -6485,7 +6510,7 @@
       {
         "path": "public/js/render/app/view.js",
         "baseExists": true,
-        "customBytes": 8365
+        "customBytes": 8834
       },
       {
         "path": "public/js/render/app/windup.js",
@@ -6495,7 +6520,7 @@
       {
         "path": "public/js/render/app.js",
         "baseExists": true,
-        "customBytes": 153038
+        "customBytes": 170026
       },
       {
         "path": "public/js/render/arenaView.js",
@@ -6520,17 +6545,17 @@
       {
         "path": "public/js/render/board3d/layout.js",
         "baseExists": true,
-        "customBytes": 34653
+        "customBytes": 35049
       },
       {
         "path": "public/js/render/board3d/load.js",
         "baseExists": true,
-        "customBytes": 19315
+        "customBytes": 20616
       },
       {
         "path": "public/js/render/board3d/materials.js",
         "baseExists": true,
-        "customBytes": 51275
+        "customBytes": 52170
       },
       {
         "path": "public/js/render/board3d/obj.js",
@@ -6540,7 +6565,7 @@
       {
         "path": "public/js/render/board3d/scene.js",
         "baseExists": true,
-        "customBytes": 49865
+        "customBytes": 51227
       },
       {
         "path": "public/js/render/board3d/sceneTransport.js",
@@ -6675,7 +6700,7 @@
       {
         "path": "public/js/render/pick.js",
         "baseExists": true,
-        "customBytes": 8751
+        "customBytes": 9529
       },
       {
         "path": "public/js/render/prepfield.js",
@@ -6710,7 +6735,7 @@
       {
         "path": "public/js/render/shop/cardStage.js",
         "baseExists": false,
-        "customBytes": 62813
+        "customBytes": 63183
       },
       {
         "path": "public/js/render/shop/cardTimeline.js",
@@ -6735,7 +6760,7 @@
       {
         "path": "public/js/render/spine.js",
         "baseExists": true,
-        "customBytes": 66955
+        "customBytes": 70599
       },
       {
         "path": "public/js/render/style.js",
@@ -6750,17 +6775,22 @@
       {
         "path": "public/js/render/tiles.js",
         "baseExists": true,
-        "customBytes": 54468
+        "customBytes": 54875
       },
       {
         "path": "public/js/render/units.js",
         "baseExists": true,
-        "customBytes": 190087
+        "customBytes": 190656
       },
       {
         "path": "public/js/render/vfx/available.js",
         "baseExists": true,
         "customBytes": 1725
+      },
+      {
+        "path": "public/js/render/vfx/boardTrap.js",
+        "baseExists": false,
+        "customBytes": 14734
       },
       {
         "path": "public/js/render/vfx/bouncefx.js",
@@ -6785,7 +6815,7 @@
       {
         "path": "public/js/render/vfx/effect.js",
         "baseExists": true,
-        "customBytes": 58967
+        "customBytes": 60444
       },
       {
         "path": "public/js/render/vfx/flight.js",
@@ -6815,7 +6845,7 @@
       {
         "path": "public/js/render/vfx/glsl.js",
         "baseExists": true,
-        "customBytes": 21721
+        "customBytes": 23442
       },
       {
         "path": "public/js/render/vfx/lanes.js",
@@ -6825,12 +6855,12 @@
       {
         "path": "public/js/render/vfx/library.js",
         "baseExists": true,
-        "customBytes": 19666
+        "customBytes": 22684
       },
       {
         "path": "public/js/render/vfx/materials.js",
         "baseExists": true,
-        "customBytes": 10067
+        "customBytes": 10892
       },
       {
         "path": "public/js/render/vfx/math.js",
@@ -6890,12 +6920,12 @@
       {
         "path": "public/js/render/vfx/skillfx.js",
         "baseExists": true,
-        "customBytes": 148874
+        "customBytes": 152356
       },
       {
         "path": "public/js/render/vfx/skills.js",
         "baseExists": true,
-        "customBytes": 191764
+        "customBytes": 194696
       },
       {
         "path": "public/js/render/vfx/skinfx.js",
@@ -6952,17 +6982,17 @@
       {
         "path": "public/css/components.css",
         "baseExists": true,
-        "customBytes": 78288
+        "customBytes": 79724
       },
       {
         "path": "public/css/devices.css",
         "baseExists": true,
-        "customBytes": 14873
+        "customBytes": 16651
       },
       {
         "path": "public/css/emotes.css",
         "baseExists": true,
-        "customBytes": 10426
+        "customBytes": 10635
       },
       {
         "path": "public/css/screens/authGate.css",
@@ -6972,7 +7002,7 @@
       {
         "path": "public/css/screens/bond.css",
         "baseExists": false,
-        "customBytes": 27819
+        "customBytes": 30313
       },
       {
         "path": "public/css/screens/boss-plates.css",
@@ -6982,57 +7012,57 @@
       {
         "path": "public/css/screens/briefing.css",
         "baseExists": true,
-        "customBytes": 36921
+        "customBytes": 37348
       },
       {
         "path": "public/css/screens/diy-check.css",
         "baseExists": false,
-        "customBytes": 1836
+        "customBytes": 5013
       },
       {
         "path": "public/css/screens/draft.css",
         "baseExists": true,
-        "customBytes": 41183
+        "customBytes": 41874
       },
       {
         "path": "public/css/screens/game-panels.css",
         "baseExists": true,
-        "customBytes": 117873
+        "customBytes": 117354
       },
       {
         "path": "public/css/screens/game-reghud.css",
         "baseExists": false,
-        "customBytes": 34063
+        "customBytes": 36746
       },
       {
         "path": "public/css/screens/game-shop-canvas.css",
         "baseExists": false,
-        "customBytes": 6552
+        "customBytes": 6720
       },
       {
         "path": "public/css/screens/game-shop.css",
         "baseExists": true,
-        "customBytes": 26584
+        "customBytes": 28893
       },
       {
         "path": "public/css/screens/game.css",
         "baseExists": true,
-        "customBytes": 170984
+        "customBytes": 160103
       },
       {
         "path": "public/css/screens/guide.css",
         "baseExists": true,
-        "customBytes": 6962
+        "customBytes": 7340
       },
       {
         "path": "public/css/screens/loadout.css",
         "baseExists": true,
-        "customBytes": 130514
+        "customBytes": 131229
       },
       {
         "path": "public/css/screens/lobby.css",
         "baseExists": true,
-        "customBytes": 178986
+        "customBytes": 179254
       },
       {
         "path": "public/css/screens/match-popups.css",
@@ -7042,17 +7072,17 @@
       {
         "path": "public/css/screens/protocol-boot.css",
         "baseExists": true,
-        "customBytes": 24944
+        "customBytes": 25172
       },
       {
         "path": "public/css/screens/protocol-db.css",
         "baseExists": false,
-        "customBytes": 30814
+        "customBytes": 36418
       },
       {
         "path": "public/css/screens/result.css",
         "baseExists": true,
-        "customBytes": 8544
+        "customBytes": 9151
       },
       {
         "path": "public/css/screens/room.css",
@@ -7067,12 +7097,12 @@
       {
         "path": "public/css/screens/stats.css",
         "baseExists": true,
-        "customBytes": 41487
+        "customBytes": 41468
       },
       {
         "path": "public/css/screens/sweep.css",
         "baseExists": true,
-        "customBytes": 32375
+        "customBytes": 32192
       },
       {
         "path": "public/css/screens/theme.css",
@@ -7082,17 +7112,17 @@
       {
         "path": "public/css/screens/title.css",
         "baseExists": false,
-        "customBytes": 22581
+        "customBytes": 22850
       },
       {
         "path": "public/css/theme.css",
         "baseExists": true,
-        "customBytes": 41422
+        "customBytes": 42949
       },
       {
         "path": "public/css/ui-theme.css",
         "baseExists": false,
-        "customBytes": 43477
+        "customBytes": 52203
       }
     ]
   },
@@ -7104,7 +7134,7 @@
       {
         "path": "data/assets.json",
         "baseExists": true,
-        "customBytes": 6700585
+        "customBytes": 6746077
       },
       {
         "path": "data/assets.skins-floor.json",
@@ -7134,12 +7164,12 @@
       {
         "path": "data/card-roster.json",
         "baseExists": false,
-        "customBytes": 45059
+        "customBytes": 50056
       },
       {
         "path": "data/char-names.json",
         "baseExists": false,
-        "customBytes": 7811
+        "customBytes": 7898
       },
       {
         "path": "data/chess.json",
@@ -7224,12 +7254,12 @@
       {
         "path": "data/local-assets.json",
         "baseExists": false,
-        "customBytes": 409694
+        "customBytes": 411466
       },
       {
         "path": "data/local-fx.json",
         "baseExists": false,
-        "customBytes": 2615254
+        "customBytes": 2630006
       },
       {
         "path": "data/room-ttl.json",
@@ -7249,12 +7279,12 @@
       {
         "path": "data/sync-incremental.ps1.txt",
         "baseExists": false,
-        "customBytes": 7590
+        "customBytes": 8236
       },
       {
         "path": "data/sync-manifest.json",
         "baseExists": false,
-        "customBytes": 3787587
+        "customBytes": 3801685
       },
       {
         "path": "data/tokens.json",
@@ -7539,7 +7569,7 @@
       {
         "path": "data/versions/act3autochess-v3_1/config.json",
         "baseExists": false,
-        "customBytes": 178329
+        "customBytes": 178335
       },
       {
         "path": "data/versions/act3autochess-v3_1/effects.json",
@@ -7589,7 +7619,92 @@
       {
         "path": "data/versions/act3autochess-v3_1/waves.json",
         "baseExists": false,
-        "customBytes": 373768
+        "customBytes": 373794
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/backups.json",
+        "baseExists": false,
+        "customBytes": 1617441
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/bands.json",
+        "baseExists": false,
+        "customBytes": 122431
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/bonds.json",
+        "baseExists": false,
+        "customBytes": 106037
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/bosses.json",
+        "baseExists": false,
+        "customBytes": 55634
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/chess.json",
+        "baseExists": false,
+        "customBytes": 2167769
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/choices.json",
+        "baseExists": false,
+        "customBytes": 146634
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/config.json",
+        "baseExists": false,
+        "customBytes": 178347
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/effects.json",
+        "baseExists": false,
+        "customBytes": 355786
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/enemies.json",
+        "baseExists": false,
+        "customBytes": 579054
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/factions.json",
+        "baseExists": false,
+        "customBytes": 33744
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/garrisons.json",
+        "baseExists": false,
+        "customBytes": 226429
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/i18n/en.json",
+        "baseExists": false,
+        "customBytes": 2460476
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/items.json",
+        "baseExists": false,
+        "customBytes": 152204
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/stages.json",
+        "baseExists": false,
+        "customBytes": 260958
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/tokens.json",
+        "baseExists": false,
+        "customBytes": 256866
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/tuning.json",
+        "baseExists": false,
+        "customBytes": 621
+      },
+      {
+        "path": "data/versions/act3autochess-v3_1_1/waves.json",
+        "baseExists": false,
+        "customBytes": 360204
       },
       {
         "path": "data/waves.json",
@@ -7599,347 +7714,7 @@
       {
         "path": "content/announcements.json",
         "baseExists": false,
-        "customBytes": 28797
-      },
-      {
-        "path": "content/ascii-test.png",
-        "baseExists": false,
-        "customBytes": 264432
-      },
-      {
-        "path": "content/chk.png",
-        "baseExists": false,
-        "customBytes": 325319
-      },
-      {
-        "path": "content/doubleclick-test.png",
-        "baseExists": false,
-        "customBytes": 356900
-      },
-      {
-        "path": "content/game-gate.json",
-        "baseExists": false,
-        "customBytes": 99
-      },
-      {
-        "path": "content/hint-back.png",
-        "baseExists": false,
-        "customBytes": 395859
-      },
-      {
-        "path": "content/hint-final.png",
-        "baseExists": false,
-        "customBytes": 369515
-      },
-      {
-        "path": "content/hint-fix.png",
-        "baseExists": false,
-        "customBytes": 296482
-      },
-      {
-        "path": "content/hint-fix2.png",
-        "baseExists": false,
-        "customBytes": 297660
-      },
-      {
-        "path": "content/hint-reg.png",
-        "baseExists": false,
-        "customBytes": 744914
-      },
-      {
-        "path": "content/icp-final.png",
-        "baseExists": false,
-        "customBytes": 371780
-      },
-      {
-        "path": "content/icp-ok.png",
-        "baseExists": false,
-        "customBytes": 371512
-      },
-      {
-        "path": "content/icp.png",
-        "baseExists": false,
-        "customBytes": 320983
-      },
-      {
-        "path": "content/icp2.png",
-        "baseExists": false,
-        "customBytes": 320983
-      },
-      {
-        "path": "content/icp3.png",
-        "baseExists": false,
-        "customBytes": 325306
-      },
-      {
-        "path": "content/icp4.png",
-        "baseExists": false,
-        "customBytes": 325314
-      },
-      {
-        "path": "content/login-after.png",
-        "baseExists": false,
-        "customBytes": 863169
-      },
-      {
-        "path": "content/login-design.png",
-        "baseExists": false,
-        "customBytes": 958029
-      },
-      {
-        "path": "content/login-design2.png",
-        "baseExists": false,
-        "customBytes": 1244801
-      },
-      {
-        "path": "content/login-fixed.png",
-        "baseExists": false,
-        "customBytes": 286901
-      },
-      {
-        "path": "content/login-phone.png",
-        "baseExists": false,
-        "customBytes": 97447
-      },
-      {
-        "path": "content/lp-1180x820.png",
-        "baseExists": false,
-        "customBytes": 375857
-      },
-      {
-        "path": "content/lp-390-e.png",
-        "baseExists": false,
-        "customBytes": 123179
-      },
-      {
-        "path": "content/lp-390x844-b.png",
-        "baseExists": false,
-        "customBytes": 123179
-      },
-      {
-        "path": "content/lp-390x844-c.png",
-        "baseExists": false,
-        "customBytes": 123179
-      },
-      {
-        "path": "content/lp-390x844-d.png",
-        "baseExists": false,
-        "customBytes": 123179
-      },
-      {
-        "path": "content/lp-390x844.png",
-        "baseExists": false,
-        "customBytes": 123125
-      },
-      {
-        "path": "content/lp-740x400.png",
-        "baseExists": false,
-        "customBytes": 93329
-      },
-      {
-        "path": "content/lp-viewport.png",
-        "baseExists": false,
-        "customBytes": 122874
-      },
-      {
-        "path": "content/mob-203413.png",
-        "baseExists": false,
-        "customBytes": 115831
-      },
-      {
-        "path": "content/mob2-203451.png",
-        "baseExists": false,
-        "customBytes": 115785
-      },
-      {
-        "path": "content/mob3-203530.png",
-        "baseExists": false,
-        "customBytes": 115961
-      },
-      {
-        "path": "content/mp2.png",
-        "baseExists": false,
-        "customBytes": 48701
-      },
-      {
-        "path": "content/mprobe.png",
-        "baseExists": false,
-        "customBytes": 52361
-      },
-      {
-        "path": "content/ph-194437.png",
-        "baseExists": false,
-        "customBytes": 118776
-      },
-      {
-        "path": "content/ph-700x360.png",
-        "baseExists": false,
-        "customBytes": 53141
-      },
-      {
-        "path": "content/ph-740x400.png",
-        "baseExists": false,
-        "customBytes": 96627
-      },
-      {
-        "path": "content/ph-real.png",
-        "baseExists": false,
-        "customBytes": 127140
-      },
-      {
-        "path": "content/ph5-194507.png",
-        "baseExists": false,
-        "customBytes": 117267
-      },
-      {
-        "path": "content/ph6-194528.png",
-        "baseExists": false,
-        "customBytes": 117267
-      },
-      {
-        "path": "content/ph7-194604.png",
-        "baseExists": false,
-        "customBytes": 117298
-      },
-      {
-        "path": "content/phone-final.png",
-        "baseExists": false,
-        "customBytes": 128399
-      },
-      {
-        "path": "content/phone-fix.png",
-        "baseExists": false,
-        "customBytes": 405918
-      },
-      {
-        "path": "content/phone-fix2.png",
-        "baseExists": false,
-        "customBytes": 638748
-      },
-      {
-        "path": "content/phone-measure.png",
-        "baseExists": false,
-        "customBytes": 92751
-      },
-      {
-        "path": "content/phone-now.png",
-        "baseExists": false,
-        "customBytes": 139994
-      },
-      {
-        "path": "content/phone-v2.png",
-        "baseExists": false,
-        "customBytes": 118776
-      },
-      {
-        "path": "content/phone-v3.png",
-        "baseExists": false,
-        "customBytes": 118776
-      },
-      {
-        "path": "content/phone-v3b.png",
-        "baseExists": false,
-        "customBytes": 118776
-      },
-      {
-        "path": "content/phone-v4.png",
-        "baseExists": false,
-        "customBytes": 118776
-      },
-      {
-        "path": "content/pk.png",
-        "baseExists": false,
-        "customBytes": 40248
-      },
-      {
-        "path": "content/pk2-194445.png",
-        "baseExists": false,
-        "customBytes": 45670
-      },
-      {
-        "path": "content/pr878-files.json",
-        "baseExists": false,
-        "customBytes": 149134
-      },
-      {
-        "path": "content/pr878.json",
-        "baseExists": false,
-        "customBytes": 22557
-      },
-      {
-        "path": "content/probe-cap.png",
-        "baseExists": false,
-        "customBytes": 6486
-      },
-      {
-        "path": "content/probe-cap2.png",
-        "baseExists": false,
-        "customBytes": 6629
-      },
-      {
-        "path": "content/probe-cap3.png",
-        "baseExists": false,
-        "customBytes": 7292
-      },
-      {
-        "path": "content/probe-cap4.png",
-        "baseExists": false,
-        "customBytes": 6828
-      },
-      {
-        "path": "content/probe.png",
-        "baseExists": false,
-        "customBytes": 36332
-      },
-      {
-        "path": "content/probe2.png",
-        "baseExists": false,
-        "customBytes": 39745
-      },
-      {
-        "path": "content/probe3.png",
-        "baseExists": false,
-        "customBytes": 28142
-      },
-      {
-        "path": "content/probe4.png",
-        "baseExists": false,
-        "customBytes": 22766
-      },
-      {
-        "path": "content/qq-pwa.png",
-        "baseExists": false,
-        "customBytes": 320983
-      },
-      {
-        "path": "content/reg-fixed.png",
-        "baseExists": false,
-        "customBytes": 395833
-      },
-      {
-        "path": "content/reg-narrow.png",
-        "baseExists": false,
-        "customBytes": 226624
-      },
-      {
-        "path": "content/reg-page.png",
-        "baseExists": false,
-        "customBytes": 370230
-      },
-      {
-        "path": "content/reg-probe.png",
-        "baseExists": false,
-        "customBytes": 8100
-      },
-      {
-        "path": "content/restart-targets.txt",
-        "baseExists": false,
-        "customBytes": 28
-      },
-      {
-        "path": "content/update.md",
-        "baseExists": false,
-        "customBytes": 67
+        "customBytes": 32309
       }
     ]
   },
@@ -7968,27 +7743,27 @@
       {
         "path": "content/announcements.json",
         "baseExists": false,
-        "customBytes": 28797
+        "customBytes": 32309
       },
       {
         "path": "dashboard/public/app.js",
         "baseExists": false,
-        "customBytes": 67335
+        "customBytes": 76016
       },
       {
         "path": "dashboard/public/index.html",
         "baseExists": false,
-        "customBytes": 28627
+        "customBytes": 31621
       },
       {
         "path": "dashboard/server.js",
         "baseExists": false,
-        "customBytes": 73578
+        "customBytes": 83548
       },
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 133300
+        "customBytes": 141108
       },
       {
         "path": "matchmaker/diveBoard.cjs",
@@ -8003,7 +7778,7 @@
       {
         "path": "matchmaker/public/admin.html",
         "baseExists": false,
-        "customBytes": 96842
+        "customBytes": 105335
       },
       {
         "path": "matchmaker/public/client.js",
@@ -8028,27 +7803,27 @@
       {
         "path": "public/css/components.css",
         "baseExists": true,
-        "customBytes": 78288
+        "customBytes": 79724
       },
       {
         "path": "public/css/screens/game-panels.css",
         "baseExists": true,
-        "customBytes": 117873
+        "customBytes": 117354
       },
       {
         "path": "public/css/screens/game-shop.css",
         "baseExists": true,
-        "customBytes": 26584
+        "customBytes": 28893
       },
       {
         "path": "public/css/screens/game.css",
         "baseExists": true,
-        "customBytes": 170984
+        "customBytes": 160103
       },
       {
         "path": "public/css/screens/lobby.css",
         "baseExists": true,
-        "customBytes": 178986
+        "customBytes": 179254
       },
       {
         "path": "public/css/screens/room.css",
@@ -8058,32 +7833,32 @@
       {
         "path": "public/css/screens/stats.css",
         "baseExists": true,
-        "customBytes": 41487
+        "customBytes": 41468
       },
       {
         "path": "public/css/theme.css",
         "baseExists": true,
-        "customBytes": 41422
+        "customBytes": 42949
       },
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 317859
+        "customBytes": 329705
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 368607
+        "customBytes": 381876
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 355259
+        "customBytes": 368248
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 303590
+        "customBytes": 315346
       },
       {
         "path": "public/js/assets.js",
@@ -8093,7 +7868,7 @@
       {
         "path": "public/js/main.js",
         "baseExists": true,
-        "customBytes": 52441
+        "customBytes": 53067
       },
       {
         "path": "public/js/net.js",
@@ -8103,12 +7878,12 @@
       {
         "path": "public/js/render/units.js",
         "baseExists": true,
-        "customBytes": 190087
+        "customBytes": 190656
       },
       {
         "path": "public/js/screens/bandDraft.js",
         "baseExists": true,
-        "customBytes": 45810
+        "customBytes": 46568
       },
       {
         "path": "public/js/screens/echoLobby.js",
@@ -8123,7 +7898,7 @@
       {
         "path": "public/js/screens/game.js",
         "baseExists": true,
-        "customBytes": 168099
+        "customBytes": 170856
       },
       {
         "path": "public/js/screens/game/overlays.js",
@@ -8133,7 +7908,7 @@
       {
         "path": "public/js/screens/lobby.js",
         "baseExists": true,
-        "customBytes": 168385
+        "customBytes": 168607
       },
       {
         "path": "public/js/screens/result.js",
@@ -8153,7 +7928,7 @@
       {
         "path": "public/js/screens/stats.js",
         "baseExists": true,
-        "customBytes": 53405
+        "customBytes": 53519
       },
       {
         "path": "public/js/ui/accountRoom.js",
@@ -8163,12 +7938,12 @@
       {
         "path": "public/js/ui/assetUrls.js",
         "baseExists": true,
-        "customBytes": 12947
+        "customBytes": 14465
       },
       {
         "path": "public/js/ui/bondStrip.js",
         "baseExists": true,
-        "customBytes": 31420
+        "customBytes": 32139
       },
       {
         "path": "public/js/ui/bossPlates.js",
@@ -8228,7 +8003,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20061
+        "customBytes": 20276
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -8263,12 +8038,12 @@
       {
         "path": "public/js/ui/hud.js",
         "baseExists": true,
-        "customBytes": 56953
+        "customBytes": 56853
       },
       {
         "path": "public/js/ui/matchChrome.js",
         "baseExists": true,
-        "customBytes": 20891
+        "customBytes": 23091
       },
       {
         "path": "public/js/ui/matchEnemies.js",
@@ -8283,7 +8058,7 @@
       {
         "path": "public/js/ui/revival.js",
         "baseExists": true,
-        "customBytes": 5825
+        "customBytes": 5981
       },
       {
         "path": "public/js/ui/roomList.js",
@@ -8293,7 +8068,7 @@
       {
         "path": "public/js/ui/shopBar.js",
         "baseExists": true,
-        "customBytes": 59444
+        "customBytes": 62410
       },
       {
         "path": "public/js/ui/stats.js",
@@ -8303,7 +8078,7 @@
       {
         "path": "public/js/ui/teamPanel.js",
         "baseExists": true,
-        "customBytes": 48988
+        "customBytes": 51199
       },
       {
         "path": "public/js/ui/toasts.js",
@@ -8318,17 +8093,17 @@
       {
         "path": "server/http/routes.js",
         "baseExists": true,
-        "customBytes": 21182
+        "customBytes": 25844
       },
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 354987
+        "customBytes": 362481
       },
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 79033
+        "customBytes": 79908
       },
       {
         "path": "server/match/PlayerState.js",
@@ -8353,7 +8128,7 @@
       {
         "path": "server/match/gamedata.js",
         "baseExists": true,
-        "customBytes": 38894
+        "customBytes": 39264
       },
       {
         "path": "server/match/host/proxy.js",
@@ -8368,7 +8143,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 14276
+        "customBytes": 14993
       },
       {
         "path": "server/match/match/common.js",
@@ -8463,7 +8238,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 42706
+        "customBytes": 42784
       },
       {
         "path": "server/match/match/platform.js",
@@ -8478,7 +8253,7 @@
       {
         "path": "server/match/match/settle.js",
         "baseExists": true,
-        "customBytes": 14208
+        "customBytes": 14949
       },
       {
         "path": "server/match/match/setupVote.js",
@@ -8498,7 +8273,7 @@
       {
         "path": "server/match/match/views.js",
         "baseExists": true,
-        "customBytes": 39782
+        "customBytes": 39937
       },
       {
         "path": "server/match/player/economy.js",
@@ -8538,7 +8313,7 @@
       {
         "path": "server/net.js",
         "baseExists": true,
-        "customBytes": 58439
+        "customBytes": 60695
       },
       {
         "path": "server/persist/index.js",
@@ -8548,12 +8323,12 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 32838
+        "customBytes": 41037
       },
       {
         "path": "server/persist/persister.js",
         "baseExists": true,
-        "customBytes": 36300
+        "customBytes": 50950
       },
       {
         "path": "server/sim/Battle.js",
@@ -8568,7 +8343,7 @@
       {
         "path": "server/sim/battle/deploy.js",
         "baseExists": true,
-        "customBytes": 16215
+        "customBytes": 17122
       },
       {
         "path": "server/sim/battle/echoRules.js",
@@ -8578,7 +8353,7 @@
       {
         "path": "server/sim/battle/players.js",
         "baseExists": true,
-        "customBytes": 17392
+        "customBytes": 17495
       },
       {
         "path": "server/sim/battle/spawns.js",
@@ -8598,7 +8373,7 @@
       {
         "path": "server/sim/content/garrisons/meta.js",
         "baseExists": true,
-        "customBytes": 36668
+        "customBytes": 37041
       },
       {
         "path": "server/sim/content/support/index.js",
@@ -8613,7 +8388,7 @@
       {
         "path": "server/sim/units.js",
         "baseExists": true,
-        "customBytes": 17179
+        "customBytes": 17194
       },
       {
         "path": "server/soloHold.js",
@@ -8628,7 +8403,7 @@
       {
         "path": "shared/protocol.js",
         "baseExists": true,
-        "customBytes": 63703
+        "customBytes": 64065
       },
       {
         "path": "shared/titles.js",
@@ -8670,32 +8445,32 @@
       {
         "path": "public/js/screens/lobby.js",
         "baseExists": true,
-        "customBytes": 168385
+        "customBytes": 168607
       },
       {
         "path": "public/css/screens/lobby.css",
         "baseExists": true,
-        "customBytes": 178986
+        "customBytes": 179254
       },
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 317859
+        "customBytes": 329705
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 368607
+        "customBytes": 381876
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 355259
+        "customBytes": 368248
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 303590
+        "customBytes": 315346
       }
     ]
   },
@@ -8954,32 +8729,32 @@
       {
         "path": "public/js/screens/lobby.js",
         "baseExists": true,
-        "customBytes": 168385
+        "customBytes": 168607
       },
       {
         "path": "public/css/screens/lobby.css",
         "baseExists": true,
-        "customBytes": 178986
+        "customBytes": 179254
       },
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 317859
+        "customBytes": 329705
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 368607
+        "customBytes": 381876
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 355259
+        "customBytes": 368248
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 303590
+        "customBytes": 315346
       },
       {
         "path": "public/download/stronghold-android.apk",
@@ -9043,27 +8818,27 @@
       {
         "path": "public/js/screens/diyDeck.js",
         "baseExists": false,
-        "customBytes": 34480
+        "customBytes": 35664
       },
       {
         "path": "public/js/screens/protocolDb.js",
         "baseExists": false,
-        "customBytes": 27733
+        "customBytes": 37057
       },
       {
         "path": "public/js/screens/themeScreen.js",
         "baseExists": false,
-        "customBytes": 30443
+        "customBytes": 31704
       },
       {
         "path": "public/js/ui/readyCards.js",
         "baseExists": false,
-        "customBytes": 3590
+        "customBytes": 4571
       },
       {
         "path": "public/js/ui/regulationBoot.js",
         "baseExists": false,
-        "customBytes": 13266
+        "customBytes": 13883
       },
       {
         "path": "public/js/ui/regulationLobby.js",
@@ -9078,7 +8853,7 @@
       {
         "path": "public/js/ui/shop/ShopCanvas.js",
         "baseExists": false,
-        "customBytes": 35588
+        "customBytes": 36183
       },
       {
         "path": "public/js/ui/bondEffect.js",
@@ -9088,12 +8863,17 @@
       {
         "path": "public/js/ui/bondStrip.js",
         "baseExists": true,
-        "customBytes": 31420
+        "customBytes": 32139
       },
       {
         "path": "public/js/ui/accountSettingsBridge.js",
         "baseExists": false,
-        "customBytes": 3163
+        "customBytes": 4316
+      },
+      {
+        "path": "public/js/ui/cover.js",
+        "baseExists": false,
+        "customBytes": 10924
       }
     ]
   },
@@ -9140,7 +8920,7 @@
       {
         "path": "public/js/ui/allianceScene.js",
         "baseExists": false,
-        "customBytes": 57226
+        "customBytes": 58536
       },
       {
         "path": "public/js/ui/bandCommand.js",
@@ -9165,7 +8945,7 @@
       {
         "path": "public/js/ui/prefab/hud.js",
         "baseExists": false,
-        "customBytes": 11903
+        "customBytes": 14374
       },
       {
         "path": "public/js/ui/prefab/view.js",
@@ -9195,7 +8975,7 @@
       {
         "path": "public/js/ui/themeSettings.js",
         "baseExists": false,
-        "customBytes": 9013
+        "customBytes": 9073
       },
       {
         "path": "public/studio/console.html",
@@ -9220,17 +9000,17 @@
       {
         "path": "public/studio/js/console/editor.js",
         "baseExists": true,
-        "customBytes": 17944
+        "customBytes": 20656
       },
       {
         "path": "public/studio/js/console/main.js",
         "baseExists": true,
-        "customBytes": 8632
+        "customBytes": 10391
       },
       {
         "path": "public/studio/js/console/view.js",
         "baseExists": true,
-        "customBytes": 9353
+        "customBytes": 9268
       },
       {
         "path": "public/studio/js/create.js",

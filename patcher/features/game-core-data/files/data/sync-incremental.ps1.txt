@@ -158,8 +158,18 @@ foreach ($rel in $changed) {
     $bytes += (Get-Item -LiteralPath $target).Length
     $ok++
     if (-not $SkipOptimize -and $target -match '\.png$' -and (Test-Path $Oxipng)) {
+      # 渲染关键贴图（_M / _A / _N / lm / env）必须保住 RGBA 通道：
+      # oxipng 的 --strip safe 与 --strip none 都会把 RGBA(6) 降成灰度+Alpha(4)，
+      # 实测 --strip safe 也会（TX_autochessi_M.png 8/6 -> 8/4）；
+      # 只有 --nc --nb --np（禁止调色板/位深/色型变换）能锁住 IHDR。
+      $name = Split-Path $target -Leaf
+      $keep = ($name -match '_M\.png$') -or ($name -match '_A\.png$') -or ($name -match '_N\.png$') -or ($name -match 'lm\d+\.png$') -or ($name -match 'env')
       $before = (Get-Item -LiteralPath $target).Length
-      & $Oxipng -o 4 --strip safe $target *> $null
+      if ($keep) {
+        & $Oxipng -o 4 --strip safe --nc --nb --np $target *> $null
+      } else {
+        & $Oxipng -o 4 --strip safe $target *> $null
+      }
       if ($LASTEXITCODE -eq 0) {
         $after = (Get-Item -LiteralPath $target).Length
         if ($after -lt $before) { $optimized++; $saved += ($before - $after) }

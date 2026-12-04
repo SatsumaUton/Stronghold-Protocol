@@ -41,6 +41,12 @@
 .shopbar--reg .shopbar__cards { gap: .06rem; }
 .shopbar--reg .shopbar__item { padding-left: .06rem; border-left: 0; }
 .shopbar--reg.is-frozen .shopbar__row { border-color: transparent; }
+/* the reward row in the shop row's slots (game-shop.css): the cards' gap, the header a 规程 card's width after the
+   equipment slot's padding, its type shrunk with the card (1.87rem tall against the 盟约 card's 2.24rem) */
+.shopbar--reg .shopbar__rwfronts, .shopbar--reg .shopbar__reward, .shopbar--reg .shopbar__rwcards { gap: .06rem; }
+/* ★ 0.4.2 合并：牌头=一张卡宽（上游 shop-reward-row 几何不变式）。本服的 1.55rem 固定值
+   与卡的 max(1.2rem,32px,…) 不一致（奖励行比普通行宽 35px），按 .scard 同式改成一致。 */
+.shopbar--reg .rwtag { --rw-k: .83; width: max(1.2rem, 32px, calc(88px * var(--sp-ui, 1))); margin-left: .06rem; }
 
 /* Freeze (blue) and refresh (gold) sit on the right end of the group. */
 .shopbar--reg .shopbar__tools { gap: .06rem .08rem; }
@@ -48,10 +54,13 @@
   position: relative; overflow: visible;
   justify-content: center; gap: .04rem;
   width: 1.68rem; min-width: 1.44rem; height: .72rem;
+  max-width: 1.78rem; max-height: .83rem;
   padding: 0 .08rem;
   border: 0; box-shadow: none;
   background-color: transparent;
-  background-repeat: no-repeat; background-size: 100% 100%;
+  /* contain, not 100% 100%: the plate's aspect matches this box, and a square state
+     sprite stays inside it instead of becoming the button (#1025). */
+  background-repeat: no-repeat; background-position: center; background-size: contain;
   font-size: .16rem; letter-spacing: .06em;
 }
 /* 规程的冻结/刷新是官方贴图板，行内 kbd 会挤坏板上的中文标签，所以上游在这里隐藏了它
@@ -87,9 +96,11 @@
   color: #041018;
   background-color: var(--reg-frozen-bg, #8ec8f0);
   background-image: var(--reg-frozen-on, var(--reg-frozen, none));
+  background-repeat: no-repeat; background-position: center; background-size: contain;
 }
 .shopbar--reg .toolbtn--ice:disabled {
   background-image: var(--reg-frozen-lock, var(--reg-frozen, none));
+  background-repeat: no-repeat; background-position: center; background-size: contain;
 }
 .shopbar--reg .toolbtn--ice:not(.is-on):hover:not(:disabled) {
   background-color: var(--reg-frozen-bg, #3d86b4);
@@ -110,8 +121,13 @@
   background-image: var(--sp-img-shop_refresh, var(--reg-refresh, none));
   filter: brightness(1.08);
 }
+.shopbar--reg .toolbtn--amber:active:not(:disabled),
+.shopbar--reg .toolbtn--ice:active:not(:disabled) {
+  background-repeat: no-repeat; background-position: center; background-size: contain;
+}
 .shopbar--reg .toolbtn--amber:disabled {
   background-image: var(--reg-refresh-lock, var(--reg-refresh, none));
+  background-repeat: no-repeat; background-position: center; background-size: contain;
   filter: grayscale(.35);
 }
 .shopbar--reg .toolbtn--amber .hex,
@@ -147,7 +163,20 @@
 .shopbar--reg[data-reg-theme] .toolbtn > .icon {
   left: calc(50% + var(--ico-x)); top: calc(50% - var(--ico-y));
   width: var(--ico-w); height: var(--ico-w);
+  max-width: var(--ico-w); max-height: var(--ico-w);
 }
+/* The glyph is the prefab's 31×31 icon, painted from --reg-frozen-icon / --reg-frozen-icon-on /
+   --reg-refresh-icon (ui/regHud.js). Not an <img>: a replaced image was what grew into the square
+   tile and covered 冻结 / 刷新 (#1025). [ASSUMED] the phone's used box; the plate size is the prefab's. */
+.shopbar--reg .toolbtn > .toolbtn__img {
+  flex: none; z-index: 0; pointer-events: none;
+  width: .31rem; height: .31rem; max-width: .31rem; max-height: .31rem;
+  background-repeat: no-repeat; background-position: center; background-size: contain;
+}
+.shopbar--reg .toolbtn--ice > .toolbtn__img { background-image: var(--reg-frozen-icon, none); }
+.shopbar--reg .toolbtn--ice.is-on > .toolbtn__img { background-image: var(--reg-frozen-icon-on, var(--reg-frozen-icon, none)); }
+.shopbar--reg .toolbtn--amber > .toolbtn__img { background-image: var(--reg-refresh-icon, none); }
+.shopbar--reg .toolbtn > .toolbtn__lbl { position: relative; z-index: 1; }
 .shopbar--reg[data-reg-theme="ac_n_iron"] .toolbtn > .toolbtn__img,
 .shopbar--reg[data-reg-theme="ac_n_iron"] .toolbtn > .icon,
 .shopbar--reg[data-reg-theme="ac_s_closur"] .toolbtn > .toolbtn__img,
@@ -450,6 +479,11 @@
     --fw: max(1.4rem, 32px, calc(58px * var(--sp-ui, 1)));
     --fh: var(--reg-card-h);
   }
+}
+/* #1025: these plates stay the prefab box. --tap-min (44px) does not apply to them;
+   the extra hit area stays on ::before (devices.css). [ASSUMED] which rule grew the glyph. */
+.sp-coarse .shopbar--reg .toolbtn {
+  min-width: 1.44rem; min-height: .72rem; max-width: 1.78rem; max-height: .83rem;
 }
 .sp-coarse .shopbar--reg .toolbtn,
 .sp-coarse .shopbar--reg .funds__collapse,

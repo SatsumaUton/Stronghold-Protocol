@@ -130,6 +130,7 @@ import { RoundPopup, PhasePopup, phasePopupOf, roundsToBoss, preloadPopupArt } f
 import { usePrefabPack } from '../ui/prefab/view.js';
 import { avatarBadgePack, hasAvatarBadges } from '../ui/avatarBadges.js';
 import { RegRoundResult, RegHelpBattle, RegYourTurn, packBanners } from '../ui/prefab/banners.js';
+import { countdownFoot } from '../ui/prefab/hud.js';
 import { openGuide } from '../ui/guide.js';
 import { actions, onRefreshBusy } from '../ui/gameActions.js';
 import { isHealingRange, rangeStyle } from '../ui/rangeStyle.js';
@@ -223,7 +224,15 @@ export function GameScreen() {
   // 深渊回响：抽到的图可能不在 data/stages.json 里（规程的 10 张在 data/echo-stages.json），
   // 只有深潜局订阅它；加载完组件重渲染一次，stage 才查得到记录（否则进对局是黑图）。
   // ★ 2026-11-17：以前只认 room.variant —— 断线续玩 / 观战时 room 可能还没到，pub.echo 才是权威。
-  const echoMatch = useStore((s) => !!(s.room && s.room.variant === 'deepecho') || !!s.match.public?.echo);
+  // ★ 2026-12-02（玩家：规程开局动画的底图没加载，只有蓝色条纹）：
+  //   规程（act3autochess@V3_1, family='regulation'）用它自己那 10 张图
+  //   （act3autochess_m01~06 / m09~12），它们只在 data/echo-stages.json 里，
+  //   data/stages.json（第二期下半那 13 张）查不到。这里以前只在深潜局加载这个文件，
+  //   于是规程局的 ui/regulationBoot.js 取 stage 必然 null → HoloMap 退化成 is-empty。
+  const echoMatch = useStore((s) => !!(s.room && s.room.variant === 'deepecho') || !!s.match.public?.echo
+    || (s.room?.version?.family === 'regulation')
+    || (s.match?.public?.version?.family === 'regulation')
+    || (s.room?.version?.id || '') === 'act3autochess@V3_1');
   useData(...(echoMatch ? [ECHO_STAGES_FILE] : []));
   // another official version: its checked data on the page first (see the header) — its own set, or the room's set with
   // gameplay plugins built on it (§37.210)
@@ -253,6 +262,14 @@ export function GameScreen() {
     const id = setTimeout(() => { hold.current = null; endHold((n) => n + 1); }, Math.max(0, hold.current.until - Date.now()));
     return () => clearTimeout(id);
   }, [held]);
+  // Derived palette and own_* frames apply only inside a match, including briefing, draft and the result (§37.455).
+  // Dialogs mount outside .gm, so the attribute is on <html>, not on the screen root.
+  useEffect(() => {
+    const el = globalThis.document?.documentElement;
+    if (!el) return undefined;
+    el.dataset.spMatch = '1';
+    return () => { delete el.dataset.spMatch; };
+  }, []);
   if (!pub || !gd.ready || !versionReady) {
     return html`<div class="screen gload">
       <${Spinner} size="lg" label=${pub ? 'LOADING DATA' : 'ENTERING SIMULATION'} />
@@ -327,6 +344,10 @@ function MatchScreen() {
   const pfBondOn = themePf?.doc?.prefabs?.['bondicon/bond_icon_view_item'] ? themePf.sprite('bg_active') : '';
   const pfBondOff = pfBondOn ? themePf.sprite('bg_inactive') : '';
   const pfBondRings = pfBondOn && pfBondOff ? { '--pf-bond-on': `url("${pfBondOn}")`, '--pf-bond-off': `url("${pfBondOff}")` } : null;
+  // the strategy column starts under the pack's countdown and the ready face on it (ui/prefab/hud.js countdownFoot), and
+  // the DP counter under it moves down as far: 可露希尔's TV covered the strategy commands; the hand-made clock keeps both
+  const cdFoot = useMemo(() => countdownFoot(themePf), [themePf]);
+  const cdFootStyle = cdFoot > 0 ? { '--gm-cd-foot': `${cdFoot}rem` } : null;
   // gameplay plugins (DESIGN §32.6): the HUD corner's MOD mark — re-rendered only when the room's content changes
   const modRoom = useStore((s) => (s.room?.content?.vanilla === false ? s.room : null), (a, b) => (a?.content ?? null) === (b?.content ?? null));
   // the room's spectator seats for the top bar's 观战席 capsule (ui/hud.js SpectatorPill; GitHub #120): room.state keeps coming
@@ -1608,15 +1629,13 @@ function MatchScreen() {
         setSel(wasSel ? null : { uid: e.uid });
         if (wasSel) setDetail((d) => (d?.kind === 'piece' && d.uid === e.uid ? null : d));
       }),
-      // a tap on the ground itself: a stage device on the tile (阻隔工事 / “双眼皮” / 射击台 / 源石流发生装置: GitHub #228, PR
-      // #229) explains itself first — the renderer's pick skips devices, so the tap lands here —, then a special terrain
-      // tile (GitHub issue #184 「建议加入对于特殊地形的单击信息提示」) — 活性源石 / 沼泽 / 排气格栅 / 深水区 / 红蓝门 /
-      // 传送, with the numbers of the stage behind the board. An ordinary tile (road / floor / wall) says nothing, so the
-      // press keeps its other meanings (deselect, close).
+      // Show the stage device on the tile first (GitHub #228). A prep cannon's primary click reports its body in
+      // stage coordinates (including a row-6 mount outside the deployment grid). Otherwise show special terrain
+      // from the displayed stage (GitHub #184). An ordinary tile says nothing, so the press keeps its other meanings.
       view.on('tileClick', (t) => {
         if (!t || !Number.isInteger(t.row) || !Number.isInteger(t.col)) return;
         const L = live.current;
-        const [row, col] = L.terrainTile(t.row, t.col);
+        const [row, col] = t.stageTile ? [t.row, t.col] : L.terrainTile(t.row, t.col);
         const device = L.deviceBattle
           ? deviceTipAt(L.terrainStage, row, col, { units: [...deviceUnitsRef.current.values()], snap: snapUnitsRef.current })
           : deviceInfo(L.terrainStage, row, col);
@@ -2247,7 +2266,7 @@ function MatchScreen() {
       ready=${phase === PHASE.PREP && !!priv?.ready} />` : null}
     ${showPrep && view && viewKind !== 'loading' && priv && !pen ? html`<${StandInTags} view=${view} priv=${priv} getChess=${gd.chess} backups=${gd.backups} diyData=${{ chess: data.get('chess'), backups: data.get('backups') }} />` : null}
 
-    <div class=${cx('gm__hud', hudIn && `is-${hudIn}`)} ref=${hudElRef}>
+    <div class=${cx('gm__hud', hudIn && `is-${hudIn}`)} ref=${hudElRef} style=${cdFootStyle}>
       ${dive && !hasResult && mode !== 'result' ? html`<${EchoDeepGuide} key="echo-deep-guide" pub=${pub} />` : null}
       ${dive && !hasResult && mode !== 'result' ? html`<${EchoBlessing} key="echo-blessing" pub=${pub} otherPanelOpen=${blessingYields} />` : null}
       ${dive && !hasResult && mode !== 'result' ? html`<${EchoSupplyPanel} key="echo-supply" pub=${pub} />` : null}
@@ -2262,7 +2281,6 @@ function MatchScreen() {
         live=${liveLpNow} spectator=${spectator}
         spectators=${specFacts.list} myId=${myId} isHost=${specFacts.isHost} onRemoveSpectator=${removeSpectator} room=${modRoom}
         onPauseVote=${pub?.pauseVote && !spectator ? votePause : null}
-        effectsSlot=${html`<div class="gm__effects"><${EffectsList} effects=${viewedEffects} command=${showPrep && priv?.command && !spectator ? html`<${BandCommand} command=${priv.command} priv=${priv} view=${view} editable=${editable} />` : null} /></div>`}
         held=${hudIn === 'wait'} onSpeedVote=${actions.speedVote} />
 
       <div class=${cx('gm__bonds', pfBondRings && 'gm__bonds--pf')} style=${pfBondRings || null}>
@@ -2285,10 +2303,28 @@ function MatchScreen() {
       <${TeamPanel} pub=${pub} myId=${myId} watching=${watchingNow} bubbles=${bubbles} onWatch=${watchPlayer} cap=${gd.config?.lpCapPerRound ?? 10} uniteLocal=${uniteLocal}
         spMarks=${sp ? spMarks(sp, { solo }) : null}
         self=${Number.isFinite(priv?.lp) ? { lp: priv.lp, pending: liveLpNow.pending, unite: liveLpNow.unite, left: liveLpNow.left } : null}
+        ${/* ★ 2026-12-03（玩家：「新增『同盟盟约速查』…这个功能我没有看到」）：这一段是官方 0.4.1 的
+           「同盟盟约速查」浮窗接线（PR #922 / §37.347、§37.380、§37.384、§37.386），本服此前整段漏接 ——
+           teamPanel.js 的 BondsFlyout 在 `if (!onFlyToggle || …) return null` 处直接短路，
+           于是点队友头像什么都不出现。下面五个 prop 与上游 0.4.1 的 game.js 逐字对应：
+             flyOps      —— 每个座位的场上干员（含精英化），屏上战场优先（mergeFlyOps）
+             seatBonds   —— 每个座位的盟约圆盘
+             onBond      —— 点盟约徽打开盟约弹窗（from: 'fly'）
+             onFlyToggle —— 展开 / 收起时订阅（actions.peek → g.peek）；观战席不传，服务端会拒绝
+             onOp        —— 点干员打开干员详情（foreign 标记按对方视角显示）
+           五个缺一不可：没有 onFlyToggle 浮窗根本不渲染。 */ null}
+        flyOps=${flyOps} seatBonds=${flyBonds} onBond=${(id, ownerId) => openBond(id, ownerId, 'fly')} layersDisabled=${layersDisabled}
+        onFlyToggle=${spectator ? null : actions.peek} online=${conn.status === 'online'}
+        onOp=${(u, p) => {
+          const id = flyOpChessId(u);
+          if (id) setDetail({ kind: 'chess', id, foreign: p?.playerId !== myId, owner: p?.playerId ?? null, tap: ++cardTap.current });
+        }}
         observe=${cc ? { canObserve: (p) => observeTarget(p, pub, myId, { observing: watchingOther, ownDone: localDone }), observing: watchingOther, onBack: backHome } : null}
         onRosterOpen=${setTeamRosterOpen}
         badges=${teamBadges} />
 
+
+      <div class="gm__effects"><${EffectsList} effects=${viewedEffects} command=${showPrep && priv?.command && !spectator ? html`<${BandCommand} command=${priv.command} priv=${priv} view=${view} editable=${editable} />` : null} /></div>
 
       ${watchingOther && !combat ? html`<div class="gm__watching" role="status">
         <${GIcon} name="eye" /><span>${tParts('正在查看 {name} 的阵地（只读）', { name: html`<b>${watchedName}</b>` })}</span>

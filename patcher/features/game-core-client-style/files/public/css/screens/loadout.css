@@ -570,8 +570,7 @@
    this rule stays as a safety net for the old "无倒计时" placeholder ("--" digits + COUNTDOWN label). */
 .countdown[aria-label="无倒计时"] { display: none; }
 
-/* the app screens behind the overlay do not need to animate */
-.sp-loadout-open .app-root > .screen { visibility: hidden; }
+/* the screen under the overlay is not drawn: the overlay registers as a full-screen cover (ui/cover.js, §37.413) */
 
 /* ---- narrow / short viewports ------------------------------------------------------------------------------------------- */
 /* tighter tabs below 1200 px: the co-op briefing's countdown, chips and buttons beside three English tabs */
@@ -1352,4 +1351,25 @@ button.diy-dc__box:disabled { opacity: .4; cursor: var(--sp-cursor-default, defa
 @media (prefers-reduced-motion: reduce) {
   .lo--deck .lo__bg, .lo--deck .lo-top, .lo--deck .lo-top__center, .lo--deck .lo-top__right, .lo--deck .lo-note, .lo--deck .lo-tgroup,
   .lo--deck .lo-idx, .lo--deck .own, .lo--deck .diy { animation: none; }
+}
+
+/* ---- 自选编队：已选但本版数据里没有这张干员卡时，仍显示名字（维护者 2026-12-02）----
+   以前这种槽位整格退回空白「+」，玩家以为没选中（保存其实是成功的）。
+   .diy-ov__add 是 position: relative，名字绝对定位在格子底部，不改变原有布局。 */
+.diy-ov__pickname {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--ch) * .035);
+  padding: 0 calc(var(--ch) * .03);
+  font-size: calc(.11 * var(--t));
+  line-height: 1.15;
+  font-weight: 700;
+  text-align: center;
+  color: #f2c98a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }

@@ -6,7 +6,10 @@
 import { html } from './components.js';
 import { PlayerAvatar } from './gameComponents.js';
 import { chessPortraitUrl } from './assetUrls.js';
-import { cardOperators, cardContext, seatOperator } from './seatArt.js';
+import { cardOperators, cardContext, seatOperator, seatCardSkin, CARD_KEY, cardStore } from './seatArt.js';
+import { useStore } from '../store.js';
+import { skinsStore, SKINS_KEY } from './skins.js';
+import { settingsStore } from './settingsStore.js';
 import { useEffect, useState } from '../../vendor/hooks.module.v2.js';
 import { data } from '../data.js';
 import { t } from '../../../shared/i18n.js';
@@ -41,6 +44,11 @@ export function ReadyCards({ players, seats = null, myId = null, matchKey, elaps
     const id = setTimeout(() => setOn(false), READY_MS);
     return () => clearTimeout(id);
   }, [on]);
+  // ★ 2026-12-02（维护者）：横幅要显示玩家自己选的名片干员与皮肤。
+  //   必须放在早返回之前 —— on 会从 true 变 false，放在后面会导致 hook 数量变化。
+  const myCard = useStore((s2) => s2[CARD_KEY], Object.is, cardStore);
+  const localSkins = useStore((s2) => s2[SKINS_KEY], Object.is, skinsStore);
+  const otherSkins = useStore((s2) => s2.otherSkins !== false, Object.is, settingsStore);
   if (!on) return null;
   const m = data.get('assets');
   const ctx = cardContext(cardOperators(data.list ? data.list('chess') : [], data.get('backups')));
@@ -49,8 +57,13 @@ export function ReadyCards({ players, seats = null, myId = null, matchKey, elaps
     <div class="rcards__row">
       ${list.map((p, i) => {
         const seat = (Array.isArray(seats) ? seats.find((s) => s && s.playerId === p.playerId) : null) || { playerId: p.playerId };
-        const op = seatOperator({ ...seat, isBot: false }, ctx, { myId });
-        const src = op?.chess ? chessPortraitUrl(m, op.chess) : null;
+        // ★ 2026-12-02（维护者）：这个横幅要显示玩家自己选的名片干员与皮肤。
+        //   0.4.1 原样只画默认立绘（既不传 myCard，也不传 skin）。
+        const op = seatOperator({ ...seat, isBot: false }, ctx, { myId, myCard });
+        const skin = op?.chess
+          ? seatCardSkin(seat, op.chess.charId, { myId, localSkins, players: list, otherSkins })
+          : null;
+        const src = op?.chess ? chessPortraitUrl(m, op.chess, { skin }) : null;
         return html`<div key=${p.playerId} class="rcards__card" style=${`--i:${i}`}>
           ${src ? html`<img class="rcards__art" src=${src} alt="" draggable="false" />` : html`<i class="rcards__art is-empty"></i>`}
           <span class="rcards__bar"><span class="rcards__face"><${PlayerAvatar} player=${p} self=${p.playerId === myId} /></span><b>${p.name || ''}</b></span>

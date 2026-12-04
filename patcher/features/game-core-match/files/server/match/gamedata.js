@@ -626,8 +626,11 @@ export class GameData {
     const b = this.config.bandDraft && typeof this.config.bandDraft === 'object' ? this.config.bandDraft : {};
     return {
       skipsPerPlayer: Number.isInteger(b.skipsPerPlayer) && b.skipsPerPlayer >= 0 ? b.skipsPerPlayer : DEFAULTS.bandDraft.skipsPerPlayer,
-      timeoutBandId: typeof b.timeoutBandId === 'string' && this.band(b.timeoutBandId)
-      && !(this.disableDuckLord && b.timeoutBandId === 'band_ducklord') ? b.timeoutBandId : this.defaultBandId,
+      // a strategy this mode offers: the configured one, else the default band, else the mode's first (GitHub #1048:
+      // 规程's data named 盟约's band_bldsk, which 规程 does not have)
+      // 本服：「禁用鸭爵策略」打开时，休整期的超时策略也不能是鸭爵（与 allowedBands 的前端过滤同一规则）。
+      timeoutBandId: [b.timeoutBandId, this.defaultBandId, ...this.bandIds()].find((id) => typeof id === 'string'
+        && this.bandAllowed(id) && !(this.disableDuckLord && id === 'band_ducklord')) ?? this.defaultBandId,
     };
   }
 

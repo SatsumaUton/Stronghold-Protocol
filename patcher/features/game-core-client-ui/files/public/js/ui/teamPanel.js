@@ -521,6 +521,14 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     onlineRef.current = online;
     if (online === true && was === false) setBondsOpen(false);
   }, [online]);
+  // ★ 2026-12-03：5–20 人房（.team--many）的花名册可以折起（rosterOpen）。行一旦 `hidden`，
+  // `.team__row[data-pid]` 的高度就量成 0，而浮窗的行高是照着这些行镜像的 ——
+  // 于是浮窗会留在原地、和 0 高度的行错位，还挡住整块战场。
+  // 行都看不见了就没法点头像，这里直接把这次速查收起（服务端订阅也就随之解除）。
+  useEffect(() => {
+    if (rosterOpen) return;
+    setBondsOpen(false);
+  }, [rosterOpen]);
   const players = sortedPlayers(pub);
   // The flyout rows sit beside the roster rows: mirror their measured heights, so an expanded 「前往查看」 row (or a
   // line wrapping in a name) moves the flyout too instead of shifting every row after it. ResizeObserver covers the
@@ -697,6 +705,12 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
           ${inTeam ? html`<span class=${cx('team__frame', !frameArt && 'team__frame--plain')} style=${frameArt ? `--frame:url("${frameArt}")` : undefined} aria-hidden="true"></span>` : null}
           <span class="team__seat num">P${(p.seat ?? 0) + 1}</span>
           ${p.isBot ? html`<span class="team__ai">AI</span>` : null}
+          ${/* ★ 2026-12-03（玩家：「默认由 AI 接管，也没有看到」）：掉线接管的**真人座位**和 AI 座位不同 ——
+             `p.isBot` 仍是 false（座位是人的，只是由 AI 代打），所以上面那个「AI」徽章不会亮，
+             队伍栏上完全看不出谁被接管了。服务端早已下发 `offlineTakeover: true`
+             （views.js：掉线 + 已接管，与「投票移出」同一口径），这里把它显示出来。
+             徽章写成「托管」而不是「AI」：这是掉线代打，不是房间里的 AI 队友。 */ null}
+          ${p.offlineTakeover === true ? html`<span class="team__ai team__ai--offline" title=${t('该博士已掉线，由 AI 托管其席位')}>${t('托管')}</span>` : null}
           ${self ? html`<span class=${cx('team__you', streakLevel > 0 && 'is-low')}><${Icon} name="user" /></span>` : null}
           ${streakLevel > 0 ? html`<${WinStreakBadge} pack=${badges?.pack || null} level=${streakLevel} streak=${p.winStreak} still=${!!badges?.still} />` : null}
           ${spMarks?.get(p.playerId) === 'done' ? html`<span class="team__spmark is-done" title=${t('已完成选择')}><${Icon} name="check" /></span>`
@@ -732,5 +746,14 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
       </div>`;
     })}
     </div>
+    ${/* ★ 2026-12-03（玩家：「新增『同盟盟约速查』…这个功能我没有看到」）：官方 0.4.1 的
+       「同盟盟约速查」浮窗在这里渲染（PR #922 / §37.347、§37.380、§37.384、§37.386）。
+       本服此前整段漏掉：BondsFlyout 函数写着（第 380 行）却从没被调用；
+       加上 game.js 也没传 onFlyToggle / flyOps / seatBonds / onBond / onOp ——
+       两道断点叠在一起，点队友头像什么都不出现。
+       .team__fly-bg 是那块「从屏幕左边连到队伍栏后面」的深色底板，必须和浮窗一起渲染。 */ null}
+    ${bondsOpen ? html`<div class="team__fly-bg" aria-hidden="true"></div>` : null}
+    <${BondsFlyout} players=${players} myId=${myId} open=${bondsOpen}
+      onBond=${onBond} flyOps=${flyOps} seatBonds=${seatBonds} onOp=${onOp} rowH=${rowH} layersDisabled=${layersDisabled} />
   </aside>`;
 }
