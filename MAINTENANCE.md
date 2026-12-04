@@ -9488,3 +9488,32 @@ docs-consistency + docs-paths 32/32
 - 本次处理：把仓库版本（16 条、`服务器已同步至 0.4.2 版本` date 2026-12-05 置顶，旧 0.4.1 公告保留为历史）同步到 `D:\Stronghold-Protocol\content\announcements.json`；`/api/announcements` 本地 3090 与公网 `https://stronghold.luobomiao.love/mm/api/announcements` 均验证为 16 条、0.4.2 在首条。
 - 登录横幅是另一个文件 `guard/announcement.json`（单条，enabled=false 时整条关闭）；本次未启用。
 
+
+### 9.68 观战出现「两个自己」与一人多席位（2026-12-05）
+
+**现象**（维护者观战 HTMN）：进去看到两个「自己」，退出后还剩一个；担心同一账号两条记录会堵住开始。
+
+#### 根因（两层，先后都命中了）
+
+1. **0.4.1 的 spectate 双 push（旧代码，node-1 当时还在跑）**：0.4.1 合并时本服观战重做流程后面残留了 base 的旧尾巴（`solo`/满员判定、`removeMember`、第二次 `spectators.push`）。普通观战会把同一人 push 两次；退出时 `removeMember` 只清一条，于是「还剩一个」。已在 0.4.2 合并提交 `cf65eeecd` 删除旧尾巴。**HTMN 在 node-1，重启后自动生效**（node-1 当时带对局，按 §9.9 暂缓）。
+2. **0.4.2 新代码里还有一条「座位 + 观战」路径**：玩家在对局中离开后，座位以 `left=true` 留在 `seats` 里（给重连/结算）；此时再去观战**同一间房**，旧逻辑会**再挂一条观战席** → 界面两个自己；退出后座位那条留下。上游 0.4.2 的守卫能挡（`room.seatOf || room.spectatorOf`），但它被放在了我们重做流程的 push **之后**，会先看到刚插入的观战席而误拒（并把那一条留下）——所以当初只能撤下。现在把等价守卫放在**去重/push 之前**，并按「身份」判定。
+
+#### 修复（`server/lobby.js`）
+
+| 项 | 做法 |
+|---|---|
+| 统一身份判定 | 新增 `_sameIdentity(session, entry)`：**accountId → 会话反查 accountId → 游客 reconnect token**，绝不按名字（重名玩家必须都能进）。`accountRoomConflict` 对无账号身份（游客/令牌在途）也补上 token 匹配 |
+| 观战前拦座位 | `spectate` 在去重前检查：这间房里已有**同一身份的玩家座位**（含对局中离开留下的 `left` 座位）→ `ROOM_STARTED` 拒绝，**不插入任何观战行**；要回房请走 `room.join` / `account.resume` 接管 |
+| 观战席可接管 | 同账号在这间房已有观战席（刷新/换设备/旧会话遗留）→ 撤掉旧行、按当前会话重新落座（以前直接 `SESSION_IN_USE`，旧席既进不去也撤不掉） |
+| 清理断线观战席 | 新增 `dropStaleSpectators()`：与 `dropStaleAccountSeats` 同口径清掉同一身份在任意房间的断线观战席（旧会话仍在线绝不动） |
+| 观战转玩家 | `join` 落座前 `_purgeIdentitySpectators`；同账号「座位/观战」冲突分别按接管/撤离处理；`becomeSpectator` 转观战前也清重复行 |
+| 离房/被踢 | `removeMember` 无论离开的是座位还是观战席，都清掉同身份的其它遗留观战行（直接针对「退出后还有一个我」） |
+
+#### 回归测试（`test/match/spectate-identity.test.js`，8 条全绿）
+
+同会话重复观战 1 条；同账号新会话接管观战席 1 条；游客同 token 刷新 1 条；座位（含 left）在场时拒绝观战且不新增行；观战转玩家只留座位；同账号先观战后加入仍 1 条、两人准备 → `start` 正常；游客从 A 房座位切去 B 房观战会离开 A 座位；离开观战后无残留。
+
+同一批回归：`spectator` / `spectator-dedupe` / `room-hidden-watch` / `lobby-rejoin-started` / `echo-public-queue` / `echo-version-lock` / `prep-watch` / `boss-cross-watch` / `feedback5-watch-follow` / `watch-bonds` 全绿（69 通过）。`lobby-integration` 的 5 条是**既有**的「游客不能建房」与上游测试冲突（本服 client-guest-create 功能），与本次无关。
+
+> 部署：`server/lobby.js` 属节点独立副本，需 sync-nodes 分发并**重启空闲节点**；带对局的节点（如当时的 node-1/HTMN）等空闲后由滚动重启生效。重复的观战行随节点重启/房间结束消失，不会写进存档。
+

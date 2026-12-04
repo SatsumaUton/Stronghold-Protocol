@@ -2213,6 +2213,11 @@ case 'room.list': return this.roomList(msg);
     //
     // 正确做法：同房间的座位应当**接管**（下面的 takeover 分支会把 playerId 换成当前会话、
     // 关掉旧 socket），清理只用于「账号在**别的**房间留下的座位」。
+    if (conflict && conflict.room === room && conflict.kind === 'spectator') {
+      // 同账号在这间房里先挂着观战席（刷新/换设备/从观战转上场）：落座前撤掉，避免「座位 + 观战」两条
+      this._purgeIdentitySpectators(room, session);
+      conflict = this.accountRoomConflict(session);
+    }
     if (conflict && conflict.room === room && conflict.kind === 'player') {
       // 同房间：无论对局是否在跑，都走接管（旧设备让位），绝不删除座位。
     } else if (conflict && conflict.stale) {
@@ -2288,6 +2293,8 @@ case 'room.list': return this.roomList(msg);
       return fail(ERR.ROOM_STARTED);
     }
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
+    // 同一身份在这间房还挂着观战席（同会话或刷新出的新会话）：落座前撤掉，保证一人一条记录。
+    this._purgeIdentitySpectators(room, session);
     const idx = room.freeSeat();
     if (idx < 0) {
       // 满员。若这次会话还没有账号身份（刷新后立刻点「加入同盟」，accountToken 尚未送到），
@@ -2349,6 +2356,12 @@ case 'room.list': return this.roomList(msg);
       return OK;
     }
     if (cur && cur.match) return fail(ERR.ROOM_STARTED, 'leave your running match first');
+    // 同一身份在这间房里已经有**玩家座位**（包括对局中离开后留下的座位，seat.left）：
+    // 再挂一条观战席就会在界面上出现两个「自己」，退出观战后还会剩下座位那一条。
+    // 座位在场时请走 room.join / account.resume 接管（同账号换设备/刷新），不要用观战。
+    if (room.seats.some((s) => s && !s.isBot && this._sameIdentity(session, s))) {
+      return fail(ERR.ROOM_STARTED, 'you are already seated in this room');
+    }
     // 一个账号只能在一个房间里（玩家席或观战席），与 create / join 同一条规则。
     // 以前观战没有这道检查：账号可以「在 A 房打对局的同时去 B 房观战」，或者
     // 静默退出原房间后才进观战席。现在与 join 一致：已在别的房间就先离开。
@@ -2356,8 +2369,15 @@ case 'room.list': return this.roomList(msg);
     if (!wantHidden) {
       let conflict = this.accountRoomConflict(session);
       // 同账号的遗留座位（刷新/换设备后的旧会话）先清掉，不再挡观战。
+      if (conflict && conflict.room === room && conflict.kind === 'spectator') {
+        // 同账号在这间房的观战席（刷新/换设备/旧会话遗留）：接管——撤掉旧行，按当前会话重新落座。
+        // 以前这里直接 SESSION_IN_USE，玩家的旧观战席既进不去也撤不掉。
+        room.spectators = room.spectators.filter((s) => !this._sameIdentity(session, s));
+        conflict = this.accountRoomConflict(session);
+      }
       if (conflict && conflict.stale) {
         this.dropStaleAccountSeats(session);
+        this.dropStaleSpectators(session);
         conflict = this.accountRoomConflict(session);
       }
       if (conflict) return inUseFail(conflict);
@@ -2451,6 +2471,7 @@ case 'room.list': return this.roomList(msg);
     this.clearGrace(session.playerId);
     this.dropReplay(room, session.playerId);
     room.seats[seat.seat] = null;
+    this._purgeIdentitySpectators(room, session);
     room.spectators.push({
       playerId: session.playerId, name: session.name, connected: session.connected,
       // Keep the content report so settingsCs still stamps a needsContent room's cs while they watch.
@@ -5052,6 +5073,42 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     return null;
   }
 
+  /**
+   * 「这条座位/观战席是不是这个会话本人」——账号优先，其次服务端签发的 reconnect token（游客唯一身份），
+   * 座位上的 accountId 可能没回填，再按会话反查一次。绝不按名字（重名玩家必须都能进）。
+   * @param {any} session @param {any} entry seat or spectator
+   */
+  _sameIdentity(session, entry) {
+    if (!session || !entry) return false;
+    if (entry.playerId === session.playerId) return true;
+    let old = null;
+    try { old = this.registry.byId(entry.playerId); } catch { old = null; }
+    const acc = (x) => (x && x.accountId != null ? String(x.accountId) : null);
+    if (session.accountId) {
+      const mine = String(session.accountId);
+      if (acc(entry) === mine) return true;
+      if (old && acc(old) === mine) return true;
+      return false;
+    }
+    // 游客（或账号令牌还没到）：只认 reconnect token。token 是服务端自己发的，刷新前后一致。
+    const tok = (x) => (x && x.token ? String(x.token) : null);
+    if (session.token && tok(entry) === String(session.token)) return true;
+    if (session.token && old && tok(old) === String(session.token)) return true;
+    return false;
+  }
+
+  /** 把这间房里「同一身份」的其它观战席清掉（一人一条记录；座位不动）。 */
+  _purgeIdentitySpectators(room, session, exceptPlayerId = null) {
+    if (!room || !session) return 0;
+    const before = room.spectators.length;
+    room.spectators = room.spectators.filter((s) => {
+      if (!s) return false;
+      if (exceptPlayerId && s.playerId === exceptPlayerId) return true; // 保留正在处理的那条
+      return !this._sameIdentity(session, s);
+    });
+    return before - room.spectators.length;
+  }
+
   accountRoomConflict(session) {
     const accountId = session.accountId;
     // 座位上的 accountId 可能是 null：建房/落座时 hello 里还没带账号令牌（令牌是异步补发的），
@@ -5070,7 +5127,10 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
         if (!seat || seat.isBot || seat.left) continue;
         if (seat.playerId === session.playerId) continue;
         // 有 accountId 时按账号比对（原有逻辑）；没有时退回「幽灵座位」判定（见 sameGhostSeat）
-        if (accountId ? seatAccountId(seat) !== accountId : !this.sameGhostSeat(session, seat, room)) continue;
+        if (accountId ? seatAccountId(seat) !== accountId
+          : !(session.token && (seat.token || (this.registry.byId(seat.playerId) || {}).token)
+              && String(seat.token || (this.registry.byId(seat.playerId) || {}).token) === String(session.token))
+            && !this.sameGhostSeat(session, seat, room)) continue;
         // 同一账号的另一处座位：判断是不是「已经没人的旧会话」
         const old = this.registry.byId(seat.playerId);
         const stale = !old || old.connected !== true;
@@ -5079,7 +5139,10 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
       }
       for (const spec of room.spectators) {
         if (!spec || spec.playerId === session.playerId) continue;
-        if (accountId ? seatAccountId(spec) !== accountId : !this.sameGhostSeat(session, spec, room)) continue;
+        if (accountId ? seatAccountId(spec) !== accountId
+          : !(session.token && (spec.token || (this.registry.byId(spec.playerId) || {}).token)
+              && String(spec.token || (this.registry.byId(spec.playerId) || {}).token) === String(session.token))
+            && !this.sameGhostSeat(session, spec, room)) continue;
         const old = this.registry.byId(spec.playerId);
         const stale = !old || old.connected !== true;
         return { room, kind: 'spectator', seat: spec, stale, hold: null };
@@ -5231,6 +5294,34 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     return removed;
   }
 
+  /**
+   * 清掉同一身份（账号 / 游客 reconnect token）在**任意房间**里留下的断线观战席。
+   * 与 dropStaleAccountSeats 同理：旧会话还连着就绝不动；对局是否进行中都不影响观战席（它不承载对局状态）。
+   */
+  dropStaleSpectators(session) {
+    if (!session) return [];
+    const cleaned = [];
+    for (const room of [...this.rooms.values()]) {
+      if (!room || room.disposed) continue;
+      const before = room.spectators.length;
+      room.spectators = room.spectators.filter((s) => {
+        if (!s) return false;
+        if (s.playerId === session.playerId) return true;
+        if (!this._sameIdentity(session, s)) return true;
+        const old = this.registry.byId(s.playerId);
+        if (s.connected !== false && old && old.connected === true) return true;
+        if (old && old.connected === true) return true;
+        return false;
+      });
+      if (room.spectators.length !== before) {
+        cleaned.push(room.code);
+        this.log?.info?.(`[lobby] ${room.code} 清理同身份的断线观战席 ${before - room.spectators.length} 条`);
+        this.broadcastState(room);
+      }
+    }
+    return cleaned;
+  }
+
   dropStaleAccountSeats(session) {
     const accountId = session.accountId;
     if (!accountId) return [];
@@ -5330,7 +5421,15 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     if (session && session.roomCode === room.code) session.roomCode = null;
     this.clearGrace(playerId);
     this.dropReplay(room, playerId);
-    if (this.freeSpectatorSeat(room, playerId)) return;
+    if (this.freeSpectatorSeat(room, playerId)) {
+      // 一条观战席离开时，同身份的其它遗留行（刷新/旧版本重复 push）一并收掉——「退出后还有一个我」
+      if (session) {
+        const n = this._purgeIdentitySpectators(room, session, playerId);
+        if (n > 0) this.broadcastState(room);
+      }
+      return;
+    }
+    if (session) this._purgeIdentitySpectators(room, session);
     const seat = room.seatOf(playerId);
     if (!seat || seat.isBot || seat.left || room.disposed) return;
     // ★ 2026-12-03（维护者：「确保重启后的保存房间不会被误删或者其他方式销毁」）：
