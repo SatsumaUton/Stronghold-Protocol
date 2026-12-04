@@ -41,7 +41,9 @@
     "check:named-imports": "node tools/check-named-imports.mjs",
     "check:vendor": "node tools/check-vendor-singleton.mjs",
     "check:css-gaps": "node tools/audit-css-gaps.mjs",
-    "check:upstream": "node tools/check-named-imports.mjs --quiet && node tools/check-vendor-singleton.mjs --strict && node tools/audit-css-gaps.mjs --strict"
+    "check:upstream": "node tools/check-named-imports.mjs --quiet && node tools/check-vendor-singleton.mjs --strict && node tools/audit-css-gaps.mjs --strict",
+    "golden": "node tools/golden.mjs",
+    "golden:update": "node tools/golden.mjs --update"
   },
   "engines": {
     "node": ">=22"

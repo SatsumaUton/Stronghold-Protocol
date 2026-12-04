@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "hash": "976bbc401389",
+  "hash": "fb2aaf93ea4d",
   "generator": "tools/fetch-assets.mjs",
   "stats": {
     "files": 21239,
@@ -19,8 +19,8 @@
     "modules": 133,
     "ui": 639,
     "sfxUnits": 641,
-    "voiceChars": 245,
-    "voiceJpChars": 245,
+    "voiceChars": 248,
+    "voiceJpChars": 248,
     "voiceEnChars": 238,
     "voiceKrChars": 238,
     "voiceNativeChars": 51
@@ -105302,6 +105302,506 @@
           "avatarE2": "https://assets.luobomiao.love/assets/char/avatar/char_618_acrbot_2.png"
         }
       }
+    },
+    "char_4078_bdhkgt": {
+      "avatar": "/assets/char/avatar/char_4078_bdhkgt.png",
+      "avatarE2": "/assets/char/avatar/char_4078_bdhkgt_2.png",
+      "portrait": "/assets/char/portrait/char_4078_bdhkgt_1.png",
+      "portraitE2": "/assets/char/portrait/char_4078_bdhkgt_2.png",
+      "spine": {
+        "front": {
+          "skel": "/assets/spine/op/char_4078_bdhkgt/front/char_4078_bdhkgt.skel",
+          "atlas": "/assets/spine/op/char_4078_bdhkgt/front/char_4078_bdhkgt.atlas",
+          "textures": [
+            "/assets/spine/op/char_4078_bdhkgt/front/char_4078_bdhkgt.png"
+          ],
+          "pma": false,
+          "anims": {
+            "idle": "Idle",
+            "deploy": "Start",
+            "attack": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null
+            },
+            "attackDown": {
+              "begin": null,
+              "loop": "Attack_Down",
+              "end": null
+            },
+            "skill": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null,
+              "via": "attack",
+              "index": 0,
+              "idle": null
+            },
+            "die": "Die",
+            "move": null,
+            "stun": null,
+            "skills": {
+              "0": {
+                "begin": null,
+                "loop": "Attack",
+                "end": null,
+                "via": "attack",
+                "index": 0,
+                "idle": null
+              },
+              "1": {
+                "begin": "Skill_2_Begin",
+                "loop": "Skill_2_Loop",
+                "end": "Skill_2_End",
+                "index": 1,
+                "idle": null
+              }
+            }
+          },
+          "animations": {
+            "Attack": 2.8,
+            "Attack_Down": 2.8,
+            "Default": 0,
+            "Die": 1,
+            "Idle": 2.667,
+            "Skill_2_Begin": 1.533,
+            "Skill_2_Die": 1,
+            "Skill_2_End": 0.9,
+            "Skill_2_Loop": 4,
+            "Skill_Down_2_Begin": 1.533,
+            "Skill_Down_2_End": 0.9,
+            "Skill_Down_2_Loop": 4,
+            "Start": 1
+          },
+          "events": [
+            "OnAttack",
+            "OnStart"
+          ],
+          "hits": {
+            "Attack": [
+              0.5
+            ],
+            "Attack_Down": [
+              0.5
+            ],
+            "Skill_2_Begin": [
+              0.367
+            ],
+            "Skill_Down_2_Begin": [
+              0.367
+            ]
+          },
+          "bounds": {
+            "x": -174.024,
+            "y": -5.821,
+            "width": 753.883,
+            "height": 410.588
+          }
+        },
+        "back": {
+          "skel": "/assets/spine/op/char_4078_bdhkgt/back/char_4078_bdhkgt.skel",
+          "atlas": "/assets/spine/op/char_4078_bdhkgt/back/char_4078_bdhkgt.atlas",
+          "textures": [
+            "/assets/spine/op/char_4078_bdhkgt/back/char_4078_bdhkgt.png"
+          ],
+          "pma": false,
+          "anims": {
+            "idle": "Idle",
+            "deploy": "Start",
+            "attack": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null
+            },
+            "attackDown": null,
+            "skill": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null,
+              "via": "attack",
+              "index": 0,
+              "idle": null
+            },
+            "die": null,
+            "move": null,
+            "stun": null,
+            "skills": {
+              "0": {
+                "begin": null,
+                "loop": "Attack",
+                "end": null,
+                "via": "attack",
+                "index": 0,
+                "idle": null
+              },
+              "1": {
+                "begin": "Skill_2_Begin",
+                "loop": "Skill_2_Loop",
+                "end": "Skill_2_End",
+                "index": 1,
+                "idle": null
+              }
+            }
+          },
+          "animations": {
+            "Attack": 2.8,
+            "Default": 0,
+            "Idle": 2.667,
+            "Skill_2_Begin": 1.533,
+            "Skill_2_End": 0.9,
+            "Skill_2_Loop": 4,
+            "Start": 1
+          },
+          "events": [
+            "OnAttack",
+            "OnStart"
+          ],
+          "hits": {
+            "Attack": [
+              0.5
+            ],
+            "Skill_2_Begin": [
+              0.367
+            ]
+          },
+          "bounds": {
+            "x": -174.024,
+            "y": -5.821,
+            "width": 753.883,
+            "height": 410.588
+          }
+        }
+      }
+    },
+    "char_4152_morphs": {
+      "avatar": "/assets/char/avatar/char_4152_morphs.png",
+      "avatarE2": "/assets/char/avatar/char_4152_morphs_2.png",
+      "portrait": "/assets/char/portrait/char_4152_morphs_1.png",
+      "portraitE2": "/assets/char/portrait/char_4152_morphs_2.png",
+      "spine": {
+        "front": {
+          "skel": "/assets/spine/op/char_4152_morphs/front/char_4152_morphs.skel",
+          "atlas": "/assets/spine/op/char_4152_morphs/front/char_4152_morphs.atlas",
+          "textures": [
+            "/assets/spine/op/char_4152_morphs/front/char_4152_morphs.png"
+          ],
+          "pma": false,
+          "anims": {
+            "idle": "Idle",
+            "deploy": "Start",
+            "attack": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null
+            },
+            "attackDown": null,
+            "skill": {
+              "begin": null,
+              "loop": "Skill_1",
+              "end": null,
+              "index": 0,
+              "idle": null
+            },
+            "die": "Die",
+            "move": null,
+            "stun": null,
+            "skills": {
+              "0": {
+                "begin": null,
+                "loop": "Skill_1",
+                "end": null,
+                "index": 0,
+                "idle": null
+              },
+              "1": {
+                "begin": "Skill_2_Begin",
+                "loop": "Skill_2_Loop",
+                "end": "Skill_2_End",
+                "index": 1,
+                "idle": "Skill_2_Idle"
+              },
+              "2": {
+                "begin": "Skill_3_Begin",
+                "loop": "Skill_3_Loop",
+                "end": "Skill_3_End",
+                "index": 2,
+                "idle": "Skill_3_Idle"
+              }
+            }
+          },
+          "animations": {
+            "Attack": 1.6,
+            "Default": 0,
+            "Die": 1,
+            "Idle": 4.8,
+            "Skill_1": 1.6,
+            "Skill_2_Begin": 0.2,
+            "Skill_2_End": 0.2,
+            "Skill_2_Idle": 1.6,
+            "Skill_2_Loop": 1.6,
+            "Skill_3_Begin": 0.4,
+            "Skill_3_End": 0.2,
+            "Skill_3_Idle": 1.6,
+            "Skill_3_Loop": 1.6,
+            "Start": 1
+          },
+          "events": [
+            "OnAttack",
+            "OnStart"
+          ],
+          "hits": {
+            "Attack": [
+              0.533
+            ],
+            "Skill_1": [
+              0.533
+            ],
+            "Skill_2_Loop": [
+              0.5
+            ],
+            "Skill_3_Loop": [
+              0.533
+            ]
+          },
+          "bounds": null
+        },
+        "back": {
+          "skel": "/assets/spine/op/char_4152_morphs/back/char_4152_morphs.skel",
+          "atlas": "/assets/spine/op/char_4152_morphs/back/char_4152_morphs.atlas",
+          "textures": [
+            "/assets/spine/op/char_4152_morphs/back/char_4152_morphs.png"
+          ],
+          "pma": false,
+          "anims": {
+            "idle": "Idle",
+            "deploy": "Start",
+            "attack": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null
+            },
+            "attackDown": null,
+            "skill": {
+              "begin": null,
+              "loop": "Skill_1",
+              "end": null,
+              "index": 0,
+              "idle": null
+            },
+            "die": null,
+            "move": null,
+            "stun": null,
+            "skills": {
+              "0": {
+                "begin": null,
+                "loop": "Skill_1",
+                "end": null,
+                "index": 0,
+                "idle": null
+              },
+              "1": {
+                "begin": "Skill_2_Begin",
+                "loop": "Skill_2_Loop",
+                "end": "Skill_2_End",
+                "index": 1,
+                "idle": "Skill_2_Idle"
+              },
+              "2": {
+                "begin": "Skill_3_Begin",
+                "loop": "Skill_3_Loop",
+                "end": "Skill_3_End",
+                "index": 2,
+                "idle": "Skill_3_Idle"
+              }
+            }
+          },
+          "animations": {
+            "Attack": 1.6,
+            "Default": 0,
+            "Idle": 4.8,
+            "Skill_1": 1.6,
+            "Skill_2_Begin": 0.2,
+            "Skill_2_End": 0.2,
+            "Skill_2_Idle": 1.6,
+            "Skill_2_Loop": 1.6,
+            "Skill_3_Begin": 0.4,
+            "Skill_3_End": 0.2,
+            "Skill_3_Idle": 1.6,
+            "Skill_3_Loop": 1.6,
+            "Start": 1
+          },
+          "events": [
+            "OnAttack",
+            "OnStart"
+          ],
+          "hits": {
+            "Attack": [
+              0.533
+            ],
+            "Skill_1": [
+              0.533
+            ],
+            "Skill_2_Loop": [
+              0.5
+            ],
+            "Skill_3_Loop": [
+              0.533
+            ]
+          },
+          "bounds": null
+        }
+      }
+    },
+    "char_4169_caledo": {
+      "avatar": "/assets/char/avatar/char_4169_caledo.png",
+      "avatarE2": "/assets/char/avatar/char_4169_caledo_2.png",
+      "portrait": "/assets/char/portrait/char_4169_caledo_1.png",
+      "portraitE2": "/assets/char/portrait/char_4169_caledo_2.png",
+      "spine": {
+        "front": {
+          "skel": "/assets/spine/op/char_4169_caledo/front/char_4169_caledo.skel",
+          "atlas": "/assets/spine/op/char_4169_caledo/front/char_4169_caledo.atlas",
+          "textures": [
+            "/assets/spine/op/char_4169_caledo/front/char_4169_caledo.png"
+          ],
+          "pma": false,
+          "anims": {
+            "idle": "Idle",
+            "deploy": "Start",
+            "attack": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null
+            },
+            "attackDown": null,
+            "skill": {
+              "begin": null,
+              "loop": "Skill_1",
+              "end": null,
+              "index": 0,
+              "idle": null
+            },
+            "die": "Die",
+            "move": null,
+            "stun": null,
+            "skills": {
+              "0": {
+                "begin": null,
+                "loop": "Skill_1",
+                "end": null,
+                "index": 0,
+                "idle": null
+              },
+              "1": {
+                "begin": "Skill_2_Begin",
+                "loop": "Skill_2_Loop",
+                "end": "Skill_2_End",
+                "index": 1,
+                "idle": "Skill_2_Idle"
+              }
+            }
+          },
+          "animations": {
+            "Attack": 1.533,
+            "Default": 0,
+            "Die": 1,
+            "Idle": 2,
+            "Skill_1": 1.533,
+            "Skill_2_Begin": 0.5,
+            "Skill_2_End": 0.667,
+            "Skill_2_Idle": 2,
+            "Skill_2_Loop": 1.533,
+            "Start": 1
+          },
+          "events": [
+            "OnAttack",
+            "OnStart"
+          ],
+          "hits": {
+            "Attack": [
+              0.433
+            ],
+            "Skill_1": [
+              0.433
+            ],
+            "Skill_2_Loop": [
+              0.433
+            ]
+          },
+          "bounds": null
+        },
+        "back": {
+          "skel": "/assets/spine/op/char_4169_caledo/back/char_4169_caledo.skel",
+          "atlas": "/assets/spine/op/char_4169_caledo/back/char_4169_caledo.atlas",
+          "textures": [
+            "/assets/spine/op/char_4169_caledo/back/char_4169_caledo.png"
+          ],
+          "pma": false,
+          "anims": {
+            "idle": "Idle",
+            "deploy": "Start",
+            "attack": {
+              "begin": null,
+              "loop": "Attack",
+              "end": null
+            },
+            "attackDown": null,
+            "skill": {
+              "begin": null,
+              "loop": "Skill_1",
+              "end": null,
+              "index": 0,
+              "idle": null
+            },
+            "die": null,
+            "move": null,
+            "stun": null,
+            "skills": {
+              "0": {
+                "begin": null,
+                "loop": "Skill_1",
+                "end": null,
+                "index": 0,
+                "idle": null
+              },
+              "1": {
+                "begin": "Skill_2_Begin",
+                "loop": "Skill_2_Loop",
+                "end": "Skill_2_End",
+                "index": 1,
+                "idle": "Skill_2_Idle"
+              }
+            }
+          },
+          "animations": {
+            "Attack": 1.533,
+            "Default": 0,
+            "Idle": 2,
+            "Skill_1": 1.533,
+            "Skill_2_Begin": 0.5,
+            "Skill_2_End": 0.667,
+            "Skill_2_Idle": 2,
+            "Skill_2_Loop": 1.533,
+            "Start": 1
+          },
+          "events": [
+            "OnAttack",
+            "OnStart"
+          ],
+          "hits": {
+            "Attack": [
+              0.433
+            ],
+            "Skill_1": [
+              0.433
+            ],
+            "Skill_2_Loop": [
+              0.433
+            ]
+          },
+          "bounds": null
+        }
+      }
     }
   },
   "enemies": {
@@ -123156,7 +123656,16 @@
             "loop": "Move_1",
             "end": null
           },
-          "stun": null
+          "stun": null,
+          "skills": {
+            "0": {
+              "begin": null,
+              "loop": "Skill_1",
+              "end": null,
+              "index": 0,
+              "idle": null
+            }
+          }
         },
         "animations": {
           "Attack_1": 1.2,
@@ -123454,7 +123963,16 @@
             "loop": "Move",
             "end": null
           },
-          "stun": null
+          "stun": null,
+          "skills": {
+            "0": {
+              "begin": null,
+              "loop": "Skill_1",
+              "end": null,
+              "index": 0,
+              "idle": null
+            }
+          }
         },
         "animations": {
           "Attack": 1.333,
@@ -131140,6 +131658,119 @@
         },
         "bounds": null
       }
+    },
+    "enemy_1111_ucommd_2": {
+      "icon": "/assets/enemy/icon/enemy_1111_ucommd_2.png",
+      "spine": {
+        "skel": "/assets/spine/enemy/enemy_1111_ucommd_2/enemy_1111_ucommd_2.skel",
+        "atlas": "/assets/spine/enemy/enemy_1111_ucommd_2/enemy_1111_ucommd_2.atlas",
+        "textures": [
+          "/assets/spine/enemy/enemy_1111_ucommd_2/enemy_1111_ucommd_2.png"
+        ],
+        "pma": true,
+        "anims": {
+          "idle": "Default",
+          "deploy": "Default",
+          "attack": {
+            "begin": null,
+            "loop": "Attack",
+            "end": null
+          },
+          "attackDown": null,
+          "skill": {
+            "begin": null,
+            "loop": "Attack",
+            "end": null,
+            "via": "attack",
+            "index": 0,
+            "idle": null
+          },
+          "die": "Die",
+          "move": {
+            "begin": null,
+            "loop": "Move",
+            "end": null
+          },
+          "stun": null
+        },
+        "animations": {
+          "Attack": 1.167,
+          "Combat": 1.167,
+          "Default": 0,
+          "Die": 0.9,
+          "Idile": 1.333,
+          "Move": 0.833
+        },
+        "events": [
+          "OnAttack"
+        ],
+        "hits": {
+          "Attack": [
+            0.567
+          ],
+          "Combat": [
+            0.6
+          ]
+        },
+        "bounds": {
+          "x": -211.383,
+          "y": -0.909,
+          "width": 667.101,
+          "height": 404.158
+        }
+      }
+    },
+    "enemy_1401_pogpro_2": {
+      "icon": "/assets/enemy/icon/enemy_1401_pogpro_2.png",
+      "spine": {
+        "skel": "/assets/spine/enemy/enemy_1401_pogpro_2/enemy_1401_pogpro_2.skel",
+        "atlas": "/assets/spine/enemy/enemy_1401_pogpro_2/enemy_1401_pogpro_2.atlas",
+        "textures": [
+          "/assets/spine/enemy/enemy_1401_pogpro_2/enemy_1401_pogpro_2.png"
+        ],
+        "pma": true,
+        "anims": {
+          "idle": "Idle",
+          "deploy": "Idle",
+          "attack": {
+            "begin": null,
+            "loop": "Attack",
+            "end": null
+          },
+          "attackDown": null,
+          "skill": {
+            "begin": null,
+            "loop": "Attack",
+            "end": null,
+            "via": "attack",
+            "index": 0,
+            "idle": null
+          },
+          "die": "Die",
+          "move": {
+            "begin": null,
+            "loop": "Move",
+            "end": null
+          },
+          "stun": null
+        },
+        "animations": {
+          "Attack": 1.067,
+          "Default": 0,
+          "Die": 1,
+          "Idle": 1.333,
+          "Move": 0.667
+        },
+        "events": [
+          "OnAttack"
+        ],
+        "hits": {
+          "Attack": [
+            0.467
+          ]
+        },
+        "bounds": null
+      }
     }
   },
   "tokens": {
@@ -136602,7 +137233,56 @@
         "bounds": null
       }
     },
-    "token_10071_aglna2_agairp": {}
+    "token_10071_aglna2_agairp": {},
+    "token_10073_morphs_ghost": {
+      "avatar": "/assets/token/avatar/token_10073_morphs_ghost.png",
+      "spineLocal": {
+        "group": "spine/token/token_10073_morphs_ghost",
+        "skel": "token_10073_morphs_ghost.skel",
+        "atlas": "token_10073_morphs_ghost.atlas",
+        "textures": [
+          "token_10073_morphs_ghost.png"
+        ],
+        "pma": false,
+        "anims": {
+          "idle": "Idle",
+          "deploy": "Start",
+          "attack": {
+            "begin": null,
+            "loop": "Attack",
+            "end": null
+          },
+          "attackDown": null,
+          "skill": {
+            "begin": null,
+            "loop": "Attack",
+            "end": null,
+            "via": "attack",
+            "index": 0,
+            "idle": null
+          },
+          "die": "Die",
+          "move": null,
+          "stun": null
+        },
+        "animations": {
+          "Attack": 1.6,
+          "Default": 0,
+          "Die": 1.6,
+          "Idle": 1.6,
+          "Start": 0.8
+        },
+        "events": [
+          "OnAttack"
+        ],
+        "hits": {
+          "Attack": [
+            0.4
+          ]
+        },
+        "bounds": null
+      }
+    }
   },
   "bonds": {
     "yanShip": "/assets/bond/yanShip.png",
@@ -137446,7 +138126,14 @@
     "skchr_acspec_1": "/assets/skill/skchr_acspec_1.png",
     "skchr_pithst_1": "/assets/skill/skchr_pithst_1.png",
     "skchr_sharp2_1": "/assets/skill/skchr_sharp2_1.png",
-    "skchr_acrbot_1": "/assets/skill/skchr_acrbot_1.png"
+    "skchr_acrbot_1": "/assets/skill/skchr_acrbot_1.png",
+    "skchr_bdhkgt_1": "/assets/skill/skchr_bdhkgt_1.png",
+    "skchr_bdhkgt_2": "/assets/skill/skchr_bdhkgt_2.png",
+    "skchr_morphs_1": "/assets/skill/skchr_morphs_1.png",
+    "skchr_morphs_2": "/assets/skill/skchr_morphs_2.png",
+    "skchr_morphs_3": "/assets/skill/skchr_morphs_3.png",
+    "skchr_caledo_1": "/assets/skill/skchr_caledo_1.png",
+    "skchr_caledo_2": "/assets/skill/skchr_caledo_2.png"
   },
   "skillsById": {
     "skchr_kalts_1": "skchr_kalts_1",
@@ -138086,7 +138773,14 @@
     "skchr_acspec_1": "skchr_acspec_1",
     "skchr_pithst_1": "skchr_pithst_1",
     "skchr_sharp2_1": "skchr_sharp2_1",
-    "skchr_acrbot_1": "skchr_acrbot_1"
+    "skchr_acrbot_1": "skchr_acrbot_1",
+    "skchr_bdhkgt_1": "skchr_bdhkgt_1",
+    "skchr_bdhkgt_2": "skchr_bdhkgt_2",
+    "skchr_morphs_1": "skchr_morphs_1",
+    "skchr_morphs_2": "skchr_morphs_2",
+    "skchr_morphs_3": "skchr_morphs_3",
+    "skchr_caledo_1": "skchr_caledo_1",
+    "skchr_caledo_2": "skchr_caledo_2"
   },
   "modules": {
     "WAH-Y": "/assets/module/wah-y.png",
@@ -138221,7 +138915,8 @@
     "wah-x": "/assets/module/wah-x.png",
     "wdm-x": "/assets/module/wdm-x.png",
     "wdm-y": "/assets/module/wdm-y.png",
-    "xah-x": "/assets/module/xah-x.png"
+    "xah-x": "/assets/module/xah-x.png",
+    "alc-y": "/assets/module/alc-y.png"
   },
   "ui": {
     "garrisonTypeIcon/icon_battle": "/assets/ui/garrisonTypeIcon/icon_battle.png",
@@ -139155,6 +139850,76 @@
           "boss_10": {
             "loop": "/assets/audio/bgm/m_bat_prtsstage1_loop.mp3",
             "intro": "/assets/audio/bgm/m_bat_prtsstage1_intro.mp3"
+          },
+          "boss_11": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_12": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_13": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_14": {
+            "loop": "/assets/audio/bgm/m_boss2_act3autochess_loop.mp3"
+          },
+          "boss_15": {
+            "loop": "/assets/audio/bgm/m_boss2_act3autochess_loop.mp3"
+          },
+          "boss_16": {
+            "loop": "/assets/audio/bgm/m_boss2_act3autochess_loop.mp3"
+          },
+          "boss_17": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          }
+        }
+      },
+      "act3autochess@V3_1_1": {
+        "bgm": {
+          "lobby": {
+            "loop": "/assets/audio/bgm/m_sys_act3autochess_loop.mp3"
+          },
+          "combatAlts": [
+            {
+              "loop": "/assets/audio/bgm/m_bat_sandbox_2_boss_loop.mp3"
+            },
+            {
+              "loop": "/assets/audio/bgm/m_bat_act28side_loop.mp3",
+              "intro": "/assets/audio/bgm/m_bat_act28side_intro.mp3"
+            }
+          ],
+          "unite": {
+            "loop": "/assets/audio/bgm/m_bat_act12side_01_loop.mp3",
+            "intro": "/assets/audio/bgm/m_bat_act12side_01_intro.mp3"
+          }
+        },
+        "bossBgm": {
+          "boss_1": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_2": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_3": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_4": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_6": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_7": {
+            "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
+          },
+          "boss_8": {
+            "loop": "/assets/audio/bgm/m_boss2_act3autochess_loop.mp3"
+          },
+          "boss_9": {
+            "loop": "/assets/audio/bgm/m_boss2_act3autochess_loop.mp3"
+          },
+          "boss_10": {
+            "loop": "/assets/audio/bgm/m_boss2_act3autochess_loop.mp3"
           },
           "boss_11": {
             "loop": "/assets/audio/bgm/m_boss1_act3autochess_loop.mp3"
@@ -144078,6 +144843,66 @@
         "resultThree": "/assets/audio/voice/cn/char_4232_hbound/cn_030.mp3",
         "resultTwo": "/assets/audio/voice/cn/char_4232_hbound/cn_031.mp3",
         "resultLose": "/assets/audio/voice/cn/char_4232_hbound/cn_032.mp3"
+      },
+      "char_4078_bdhkgt": {
+        "start": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/cn/char_4078_bdhkgt/cn_021.mp3",
+          "/assets/audio/voice/cn/char_4078_bdhkgt/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/cn/char_4078_bdhkgt/cn_023.mp3",
+          "/assets/audio/voice/cn/char_4078_bdhkgt/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_025.mp3",
+        "skill2": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_026.mp3",
+        "skill3": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_027.mp3",
+        "skill4": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/cn/char_4078_bdhkgt/cn_032.mp3"
+      },
+      "char_4169_caledo": {
+        "start": "/assets/audio/voice/cn/char_4169_caledo/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/cn/char_4169_caledo/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/cn/char_4169_caledo/cn_021.mp3",
+          "/assets/audio/voice/cn/char_4169_caledo/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/cn/char_4169_caledo/cn_023.mp3",
+          "/assets/audio/voice/cn/char_4169_caledo/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/cn/char_4169_caledo/cn_025.mp3",
+        "skill2": "/assets/audio/voice/cn/char_4169_caledo/cn_026.mp3",
+        "skill3": "/assets/audio/voice/cn/char_4169_caledo/cn_027.mp3",
+        "skill4": "/assets/audio/voice/cn/char_4169_caledo/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/cn/char_4169_caledo/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/cn/char_4169_caledo/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/cn/char_4169_caledo/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/cn/char_4169_caledo/cn_032.mp3"
+      },
+      "char_4152_morphs": {
+        "start": "/assets/audio/voice/cn/char_4152_morphs/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/cn/char_4152_morphs/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/cn/char_4152_morphs/cn_021.mp3",
+          "/assets/audio/voice/cn/char_4152_morphs/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/cn/char_4152_morphs/cn_023.mp3",
+          "/assets/audio/voice/cn/char_4152_morphs/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/cn/char_4152_morphs/cn_025.mp3",
+        "skill2": "/assets/audio/voice/cn/char_4152_morphs/cn_026.mp3",
+        "skill3": "/assets/audio/voice/cn/char_4152_morphs/cn_027.mp3",
+        "skill4": "/assets/audio/voice/cn/char_4152_morphs/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/cn/char_4152_morphs/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/cn/char_4152_morphs/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/cn/char_4152_morphs/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/cn/char_4152_morphs/cn_032.mp3"
       }
     },
     "voiceJp": {
@@ -148978,6 +149803,66 @@
         "resultThree": "/assets/audio/voice/jp/char_4232_hbound/cn_030.mp3",
         "resultTwo": "/assets/audio/voice/jp/char_4232_hbound/cn_031.mp3",
         "resultLose": "/assets/audio/voice/jp/char_4232_hbound/cn_032.mp3"
+      },
+      "char_4078_bdhkgt": {
+        "start": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/jp/char_4078_bdhkgt/cn_021.mp3",
+          "/assets/audio/voice/jp/char_4078_bdhkgt/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/jp/char_4078_bdhkgt/cn_023.mp3",
+          "/assets/audio/voice/jp/char_4078_bdhkgt/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_025.mp3",
+        "skill2": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_026.mp3",
+        "skill3": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_027.mp3",
+        "skill4": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/jp/char_4078_bdhkgt/cn_032.mp3"
+      },
+      "char_4169_caledo": {
+        "start": "/assets/audio/voice/jp/char_4169_caledo/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/jp/char_4169_caledo/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/jp/char_4169_caledo/cn_021.mp3",
+          "/assets/audio/voice/jp/char_4169_caledo/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/jp/char_4169_caledo/cn_023.mp3",
+          "/assets/audio/voice/jp/char_4169_caledo/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/jp/char_4169_caledo/cn_025.mp3",
+        "skill2": "/assets/audio/voice/jp/char_4169_caledo/cn_026.mp3",
+        "skill3": "/assets/audio/voice/jp/char_4169_caledo/cn_027.mp3",
+        "skill4": "/assets/audio/voice/jp/char_4169_caledo/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/jp/char_4169_caledo/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/jp/char_4169_caledo/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/jp/char_4169_caledo/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/jp/char_4169_caledo/cn_032.mp3"
+      },
+      "char_4152_morphs": {
+        "start": "/assets/audio/voice/jp/char_4152_morphs/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/jp/char_4152_morphs/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/jp/char_4152_morphs/cn_021.mp3",
+          "/assets/audio/voice/jp/char_4152_morphs/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/jp/char_4152_morphs/cn_023.mp3",
+          "/assets/audio/voice/jp/char_4152_morphs/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/jp/char_4152_morphs/cn_025.mp3",
+        "skill2": "/assets/audio/voice/jp/char_4152_morphs/cn_026.mp3",
+        "skill3": "/assets/audio/voice/jp/char_4152_morphs/cn_027.mp3",
+        "skill4": "/assets/audio/voice/jp/char_4152_morphs/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/jp/char_4152_morphs/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/jp/char_4152_morphs/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/jp/char_4152_morphs/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/jp/char_4152_morphs/cn_032.mp3"
       }
     },
     "voiceEn": {
@@ -153738,6 +154623,26 @@
         "resultThree": "/assets/audio/voice/en/char_4226_veen/cn_030.mp3",
         "resultTwo": "/assets/audio/voice/en/char_4226_veen/cn_031.mp3",
         "resultLose": "/assets/audio/voice/en/char_4226_veen/cn_032.mp3"
+      },
+      "char_4078_bdhkgt": {
+        "start": "/assets/audio/voice/en/char_4078_bdhkgt/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/en/char_4078_bdhkgt/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/en/char_4078_bdhkgt/cn_021.mp3",
+          "/assets/audio/voice/en/char_4078_bdhkgt/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/en/char_4078_bdhkgt/cn_023.mp3",
+          "/assets/audio/voice/en/char_4078_bdhkgt/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/en/char_4078_bdhkgt/cn_025.mp3",
+        "skill2": "/assets/audio/voice/en/char_4078_bdhkgt/cn_026.mp3",
+        "skill3": "/assets/audio/voice/en/char_4078_bdhkgt/cn_027.mp3",
+        "skill4": "/assets/audio/voice/en/char_4078_bdhkgt/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/en/char_4078_bdhkgt/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/en/char_4078_bdhkgt/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/en/char_4078_bdhkgt/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/en/char_4078_bdhkgt/cn_032.mp3"
       }
     },
     "voiceKr": {
@@ -158498,6 +159403,26 @@
         "resultThree": "/assets/audio/voice/kr/char_4226_veen/cn_030.mp3",
         "resultTwo": "/assets/audio/voice/kr/char_4226_veen/cn_031.mp3",
         "resultLose": "/assets/audio/voice/kr/char_4226_veen/cn_032.mp3"
+      },
+      "char_4078_bdhkgt": {
+        "start": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_019.mp3",
+        "faceEnemy": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_020.mp3",
+        "select": [
+          "/assets/audio/voice/kr/char_4078_bdhkgt/cn_021.mp3",
+          "/assets/audio/voice/kr/char_4078_bdhkgt/cn_022.mp3"
+        ],
+        "place": [
+          "/assets/audio/voice/kr/char_4078_bdhkgt/cn_023.mp3",
+          "/assets/audio/voice/kr/char_4078_bdhkgt/cn_024.mp3"
+        ],
+        "skill1": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_025.mp3",
+        "skill2": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_026.mp3",
+        "skill3": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_027.mp3",
+        "skill4": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_028.mp3",
+        "resultFour": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_029.mp3",
+        "resultThree": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_030.mp3",
+        "resultTwo": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_031.mp3",
+        "resultLose": "/assets/audio/voice/kr/char_4078_bdhkgt/cn_032.mp3"
       }
     },
     "voiceNative": {
@@ -166960,6 +167885,86 @@
           "pools": {
             "attack": "battle.ON_ABILITY_START.enemy_9040_accrit.combat.0",
             "hit": "battle.ON_ABILITY_HIT.enemy_9040_accrit.combat.0"
+          }
+        },
+        "char_4078_bdhkgt": {
+          "attack": "/assets/audio/sfx/player/p_atk/p_atk_flywhl.mp3",
+          "hit": "/assets/audio/sfx/player/p_imp/p_imp_flywhl_n.mp3",
+          "pools": {
+            "attack": "battle.ON_ABILITY_START.char_4078_bdhkgt.attack",
+            "hit": "battle.ON_PROJECTILE_HIT.projectile_chr_bdhkgt"
+          }
+        },
+        "char_4152_morphs": {
+          "pools": {
+            "attack": "battle.ON_ABILITY_START.char_4152_morphs.attack.0",
+            "hit": "battle.ON_PROJECTILE_HIT.projectile_chr_morphs"
+          },
+          "skill": "/assets/audio/sfx/battle/b_char/b_char_atkboost.mp3",
+          "skills": {
+            "0": "/assets/audio/sfx/battle/b_char/b_char_atkboost.mp3",
+            "1": "/assets/audio/sfx/player/p_skill/p_skill_ltfwdgmp_h.mp3",
+            "2": "/assets/audio/sfx/player/p_skill/p_skill_ltfwdgmp_s.mp3"
+          },
+          "attackPools": {
+            "1": "battle.ON_ABILITY_ON.char_4152_morphs.attack.1",
+            "2": "battle.ON_ABILITY_START.char_4152_morphs.attack.2"
+          },
+          "attack": "/assets/audio/sfx/player/p_atk/p_atk_ltfwdgmp_n.mp3",
+          "hit": "/assets/audio/sfx/player/p_imp/p_imp_ltfwdgmp_n.mp3",
+          "attacks": {
+            "1": "/assets/audio/sfx/player/p_atk/p_atk_ltfwdgmp_h.mp3",
+            "2": "/assets/audio/sfx/player/p_atk/p_atk_ltfwdgmp_s.mp3"
+          }
+        },
+        "char_4169_caledo": {
+          "attack": "/assets/audio/sfx/player/p_atk/p_atk_mrfgnt_n.mp3",
+          "hit": "/assets/audio/sfx/player/p_imp/p_imp_mrfgnt_n.mp3",
+          "pools": {
+            "attack": "battle.ON_ABILITY_START.char_4169_caledo.attack.0",
+            "hit": "battle.ON_ABILITY_HIT.char_4169_caledo.attack.0"
+          },
+          "attacks": {
+            "1": "/assets/audio/sfx/player/p_atk/p_atk_mrfgnt_h.mp3"
+          },
+          "hits": {
+            "1": "/assets/audio/sfx/player/p_imp/p_imp_mrfgnt_h.mp3"
+          },
+          "attackPools": {
+            "1": "battle.ON_ABILITY_START.char_4169_caledo.attack"
+          },
+          "hitPools": {
+            "1": "battle.ON_ABILITY_HIT.char_4169_caledo.attack"
+          }
+        },
+        "token_10073_morphs_ghost": {
+          "pools": {
+            "attack": "battle.ON_ABILITY_START.token_10073_morphs_ghost.attack.0",
+            "hit": "battle.ON_ABILITY_HIT.token_10073_morphs_ghost.attack.0"
+          },
+          "attack": "/assets/audio/sfx/player/p_atk/p_atk_ltfwdgmptk_n.mp3",
+          "hit": "/assets/audio/sfx/player/p_imp/p_imp_ltfwdgmptk_n.mp3",
+          "born": "/assets/audio/sfx/player/p_atk/p_atk_ltfwdgmptks.mp3"
+        },
+        "enemy_1111_ucommd_2": {
+          "attack": "/assets/audio/sfx/enemy/e_atk/e_atk_sword_n.mp3",
+          "hit": "/assets/audio/sfx/enemy/e_imp/e_imp_sword_h.mp3",
+          "pools": {
+            "attack": "battle.ON_ABILITY_START.enemy_1111_ucommd.attack",
+            "hit": "battle.ON_ABILITY_HIT.enemy_1111_ucommd.combat"
+          }
+        },
+        "enemy_1401_pogpro_2": {
+          "attack": "/assets/audio/sfx/enemy/e_atk/e_atk_gopro_1.mp3",
+          "hit": "/assets/audio/sfx/enemy/e_imp/e_imp_general_w.mp3",
+          "pools": {
+            "attack": "battle.ON_ABILITY_ON.enemy_1401_pogpro_2.combat.0",
+            "hit": "battle.ON_ABILITY_HIT.enemy_1401_pogpro_2.combat.0"
+          },
+          "mix": {
+            "attack": {
+              "p": 0.2
+            }
           }
         }
       },
@@ -180923,6 +181928,213 @@
               "minPitch": 0.8,
               "maxPitch": 1.2,
               "delay": 0
+            }
+          }
+        },
+        "battle": {
+          "ON_ABILITY_START": {
+            "char_4078_bdhkgt": {
+              "attack": {
+                "maxSoundAllowed": 2,
+                "popOldest": true,
+                "sounds": {
+                  "player/p_atk/p_atk_flywhl.mp3": {
+                    "minPitch": 0.8,
+                    "maxPitch": 1.2,
+                    "delay": 0
+                  }
+                }
+              }
+            },
+            "char_4152_morphs": {
+              "attack": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_atk/p_atk_ltfwdgmp_n.mp3": {
+                      "minPitch": 0.9,
+                      "maxPitch": 1.1,
+                      "delay": 0
+                    }
+                  }
+                },
+                "2": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_atk/p_atk_ltfwdgmp_s.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            },
+            "char_4169_caledo": {
+              "attack": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_atk/p_atk_mrfgnt_n.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            },
+            "token_10073_morphs_ghost": {
+              "attack": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_atk/p_atk_ltfwdgmptk_n.mp3": {
+                      "minPitch": 0.9,
+                      "maxPitch": 1.1,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            },
+            "enemy_1111_ucommd": {
+              "attack": {
+                "maxSoundAllowed": 2,
+                "popOldest": true,
+                "sounds": {
+                  "enemy/e_atk/e_atk_sword_n.mp3": {
+                    "minPitch": 0.8,
+                    "maxPitch": 1.2,
+                    "delay": 0
+                  }
+                }
+              }
+            }
+          },
+          "ON_PROJECTILE_HIT": {
+            "projectile_chr_bdhkgt": {
+              "maxSoundAllowed": 2,
+              "popOldest": true,
+              "sounds": {
+                "player/p_imp/p_imp_flywhl_n.mp3": {
+                  "minPitch": 0.8,
+                  "maxPitch": 1.2,
+                  "delay": 0
+                }
+              }
+            },
+            "projectile_chr_morphs": {
+              "maxSoundAllowed": 2,
+              "popOldest": true,
+              "sounds": {
+                "player/p_imp/p_imp_ltfwdgmp_n.mp3": {
+                  "minPitch": 0.8,
+                  "maxPitch": 1.2,
+                  "delay": 0
+                }
+              }
+            }
+          },
+          "ON_ABILITY_ON": {
+            "char_4152_morphs": {
+              "attack": {
+                "1": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_atk/p_atk_ltfwdgmp_h.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            },
+            "enemy_1401_pogpro_2": {
+              "combat": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "enemy/e_atk/e_atk_gopro_1.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    },
+                    "enemy/e_atk/e_atk_gopro_2.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "ON_ABILITY_HIT": {
+            "char_4169_caledo": {
+              "attack": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_imp/p_imp_mrfgnt_n.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            },
+            "token_10073_morphs_ghost": {
+              "attack": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "player/p_imp/p_imp_ltfwdgmptk_n.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
+            },
+            "enemy_1111_ucommd": {
+              "combat": {
+                "maxSoundAllowed": 2,
+                "popOldest": true,
+                "sounds": {
+                  "enemy/e_imp/e_imp_sword_h.mp3": {
+                    "minPitch": 0.8,
+                    "maxPitch": 1.2,
+                    "delay": 0
+                  }
+                }
+              }
+            },
+            "enemy_1401_pogpro_2": {
+              "combat": {
+                "0": {
+                  "maxSoundAllowed": 2,
+                  "popOldest": true,
+                  "sounds": {
+                    "enemy/e_imp/e_imp_general_w.mp3": {
+                      "minPitch": 0.8,
+                      "maxPitch": 1.2,
+                      "delay": 0
+                    }
+                  }
+                }
+              }
             }
           }
         }
