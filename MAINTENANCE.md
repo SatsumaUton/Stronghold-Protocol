@@ -9608,3 +9608,29 @@ docs-consistency + docs-paths 32/32
 
 **下次判断「新干员没有精二」先看两处**：① 生产默认版本是 `act3autochess@V3_1_1`（`shared/versions.js LOBBY_DEFAULT_VERSION`），该房里三人都在房间自己的列表里，走 `cardOperators` 已是精二；② 若玩家在**其他时期**的房间看到精一，那就是本条修复前的 `card-roster.json`（浏览器缓存或旧节点），刷新 / 重新分发即可。
 
+### 9.74 深渊图鉴浮层取版本：跟深潜这一屏实际版本，而不是裸的 localStorage 偏好（2026-12-05）
+
+0.4.2 把大厅默认版本改成 `act3autochess@V3_1_1` 后，`public/js/ui/echoCodex.js`（深渊回响大厅右上角的「深渊图鉴」浮层）成了唯一没跟上「版本由 `versions.js echoLobbyVersion` 决定」这口的界面块——它自己读：
+
+```js
+let ver = null;
+try { ver = globalThis.localStorage?.getItem('sp.pref.lobby.version'); } catch {}
+const q = ver && ver !== 'act2autochess' ? '?version=' + encodeURIComponent(ver) : '';
+```
+
+两处错：
+
+- 读的是**大厅偏好**，不是**这一屏深潜实际会用的版本**（房版本 → 大厅版本 → 第二期下半，`echoLobbyVersion(s)`）。玩家在大厅停在 V3_1_1、进的是 第二期下半 的深潜房时，图鉴去取 V3_1_1 的数据（10 条盟约投影，应为 8 条）；反过来也一样错。
+- 把 `act2autochess` 当成「缺省」直接不带 `?version=`。生产默认已是 V3_1_1，一个从没点过版本标签页的新浏览器（偏好为空）也取到 V3_1_1，而不是它所在深潜房的第二期下半。
+
+榜、「我的最佳」、深潜建房、快速匹配都用 `echoLobbyVersion` 了（§9.71），图鉴却另读一份偏好 —— 同一局里图鉴和榜可能不是一个版本。
+
+**修复**：`EchoCodex` 取版本改为 `echoLobbyVersion(store.get() || {})`（`import { store } from '../store.js'`、`import { echoLobbyVersion } from '../versions.js'`），其余逻辑不变；服务端 `/api/deepecho/codex` 本就支持 `?version=`（0.4.1 起），不需要动。
+
+- **独占文件**：`public/js/ui/echoCodex.js` 是深潜独占文件（`.gitignore public/js/ui/echo*.js`），**只进私有仓库** `Stronghold-Protocol-Deepecho`，公开仓库不提交。改动同时写进该私有仓库的 `public/js/ui/echoCodex.js` 与 `patcher/features/deepecho/files/...` 快照。
+- **分发**：刷新生效（`public/js`），30 台节点逐台刷新（原子写 + 保 mtime，不断连接、不重启）。线上 `GET /js/ui/echoCodex.js` 已含 `echoLobbyVersion(store.get())`，`Cache-Control: no-cache`。
+- **回归**：私有仓库新增 `test/ui/echo-codex-version.test.js`（锁「必须用 `echoLobbyVersion`、不许读 `sp.pref.lobby.version`」），已登记进 `patcher_check-deepecho.mjs` 的 TESTS 清单。
+- 服务端 `test/match/codex-version.test.js`（公开仓库）原有的三个用例继续覆盖 `?version=` 的路由解析与投影条数，**全绿**。
+
+**下次判断「图鉴不对」**：图鉴的版本跟「这一屏深潜会玩的版本」走，不是跟 `sp.pref.lobby.version` 走；服务端返回的条数（第二期下半 8 条 / 第三期上·下半 10 条 / 第一期 6 条）可用来对账。
+
