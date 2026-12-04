@@ -9480,3 +9480,11 @@ docs-consistency + docs-paths 32/32
 | 榜单 | 榜键 `dive:board:<难度>:<版本>` 通用，第三期下半独立成榜（初始为空，潜了就有）；明细里带 `version` |
 | 测试 | `test/match/dive-regulation` 参数化到两个规程版本（开房/战场池 + 深度扫 1/8/16/24/30 的波次全解析、只数单调）；`dive-board-version` 增加 V3_1_1 榜键/版本过滤用例；`echo-version-lock` 增加两个规程版本的 create/proposeVersion 允许用例。深潜全批 **134 通过 / 0 失败** |
 
+
+#### 公告板：0.4.2 公告与「真实来源」坑（2026-12-05）
+
+- **公告板的真实数据源是服务器根目录的 `content/announcements.json`**：`matchmaker`（`/mm/api/announcements`，默认 127.0.0.1:3090）每次请求直接读 `SP_ROOT/content/announcements.json`（`server.js` 里 `readFileSync(ROOT_DIR/content/announcements.json)`），客户端 `cache: no-store`。改完立刻生效，不需要重启 matchmaker。
+- `repo-sync/content/announcements.json`、`node-1/content/...` 与 patcher 快照只是**源/备份**：只改仓库不会出现在玩家公告板上（本次就踩了这一步——仓库里 0.4.2 公告早已写好，线上根文件还是 0.4.1 那条）。
+- 本次处理：把仓库版本（16 条、`服务器已同步至 0.4.2 版本` date 2026-12-05 置顶，旧 0.4.1 公告保留为历史）同步到 `D:\Stronghold-Protocol\content\announcements.json`；`/api/announcements` 本地 3090 与公网 `https://stronghold.luobomiao.love/mm/api/announcements` 均验证为 16 条、0.4.2 在首条。
+- 登录横幅是另一个文件 `guard/announcement.json`（单条，enabled=false 时整条关闭）；本次未启用。
+
