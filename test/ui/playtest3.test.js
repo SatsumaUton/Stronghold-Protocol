@@ -343,28 +343,19 @@ describe('3: the temp overflow row (临时整备区)', () => {
     assert.match(css, /\.tempnote \{ position: fixed; inset: 0; z-index: 2; pointer-events: none; \}/, 'over the field, under the HUD, never takes the pointer');
   });
 
-  test('the effects column sits at the bottom of the right-hand HUD column, so it cannot cover a control there', () => {
-    // 2026-11-08（维护者：「暂停游戏按钮被策略显示图标压住了」）：效果栏以前是 .gm__hud 底下一块
-    // 自己钉 `top: 2.4rem` 的绝对定位，而右上角那一列是竖排 flex —— 这一列每加一颗按钮，下沿就往下长，
-    // top 却不动。加了「暂停游戏」之后第一个图标（策略）正好盖在按钮上。
-    // 现在它排进那一列的最后（game.js 的 effectsSlot → ui/hud.js TopBar 的 .gtop__right），跟着一起让位。
+  test('the effects column starts under the countdown cluster (0.4.2 --gm-cd-foot), clearing every topbar control', () => {
+    // 2026-11-08（维护者：「暂停游戏按钮被策略显示图标压住了」）：当时本服把效果栏排进右上角列（effectsSlot）。
+    // 0.4.2 上游换了一套解法，本服采用上游：效果栏回到 .gm__hud 根下绝对定位，top 从
+    // max(2.4rem, --gm-cd-foot + .3rem) 起算——官方主题的倒计时/就绪脸抬高列下沿（ui/prefab/hud.js countdownFoot），
+    // 列跟着挪，不再压任何顶栏控件（同样的诉求，更稳的实现）。
     const game = read('public/js/screens/game.js');
-    assert.match(game, /effectsSlot=\$\{html`<div class="gm__effects">/, '效果栏作为 slot 传给 TopBar');
-    const hud = read('public/js/ui/hud.js');
-    assert.match(hud, /\$\{effectsSlot\}/, '效果栏排在那一列的最后');
-    // 顺序：准备就绪 → 暂停游戏 → 效果栏（后者永远在最后，不会压住按钮）
-    const ready = hud.indexOf('<${ReadyToggle}');
-    const vote = hud.indexOf('<${PauseVote} pub=');
-    const slot = hud.indexOf('${effectsSlot}');
-    assert.ok(ready > 0 && vote > ready && slot > vote, '准备就绪 → 暂停游戏 → 效果栏');
-    // 不再自己钉 top（那正是被压住的原因）
+    assert.doesNotMatch(game, /effectsSlot=/, 'effects 不再作为 slot 传给 TopBar（0.4.2 起）');
+    assert.match(game, /^\s*<div class="gm__effects"><\$\{EffectsList\}/m, '效果栏是 .gm__hud 的直接子节点');
     const css = read('public/css/screens/game.css');
-    assert.doesNotMatch(css, /\.gm__effects \{ position: absolute; right: \.3rem; top: 2\.4rem; \}/, '旧的固定定位不能再回来');
-    // 上游 0.4.1 自己就有这条（readiness 原因行把效果栏推下去），本服已按官方补回来：
-  // 所以这里只要求它必须是**上游那一份**，不是本服当年临时写的固定 rem。
-  assert.match(css, /\.gm\.has-readywhy \.gm__effects \{ top: calc\(2\.4rem \+ max\(/, 'has-readywhy 必须是上游那条 calc 规则');
-  assert.doesNotMatch(css, /\.gm\.has-readywhy \.gm__effects \{ top: 2\.4rem; \}/, '本服当年那句固定 top 不能再回来');
-    assert.match(css, /\.gm__effects \{ align-self: flex-end;/, '在自己那一列里右对齐');
+    assert.match(css, /\.gm__effects \{ position: absolute; right: \.3rem; top: max\(2\.4rem, calc\(var\(--gm-cd-foot, 0rem\) \+ \.3rem\)\); \}/, '上游的 --gm-cd-foot 定位');
+    assert.match(css, /\.gm\.has-readywhy \.gm__effects \{ top: calc\(max\(2\.4rem, calc\(var\(--gm-cd-foot, 0rem\) \+ \.3rem\)\) \+ max\(\.3rem, 16px\)\); \}/, 'has-readywhy 是上游那条 calc 规则');
+    // 手机的防压屏滚动上限保留（本服 2026-12-01）
+    assert.match(css, /\.effects \{ display: flex; flex-direction: column; align-items: flex-end; gap: \.08rem;\n  max-height: min\(26vh, 3\.6rem\); overflow-y: auto;/, '效果列高度上限与内部滚动保留');
   });
 });
 

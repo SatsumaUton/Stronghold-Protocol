@@ -92,6 +92,9 @@ export function BandOffNote({ names = [] }) {
  * @param {string|null} [modeId] the room's mode
  */
 export function allowedBands(bands, modeType, disableDuckLord = false, modeId = null) {
+  // 0.4.2 合并兼容：上游签名是 (bands, modeType, modeId)（r98-band-modes 等测试按三参调用），
+  // 本服第三参是布尔 disableDuckLord。第三参为字符串时按上游语义当作 modeId（本服调用传的是布尔）。
+  if (typeof disableDuckLord === 'string') { modeId = disableDuckLord; disableDuckLord = false; }
   const sid = (b) => (Number.isFinite(b.sortId) ? b.sortId : 99);
   return (Array.isArray(bands) ? bands : [])
     // 「禁用鸭爵策略」（5–20 人大厅的实验选项）在这里把鸭爵从候选里去掉——

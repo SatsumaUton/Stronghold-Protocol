@@ -525,7 +525,7 @@
 .bonds-toggle:focus-visible { outline: 2px solid var(--mint-500); outline-offset: -4px; }
 .bstrip { display: flex; align-items: flex-start; gap: .1rem; flex-wrap: nowrap; }
 .bstrip.is-frozen .bslot { opacity: .5; filter: saturate(.4); }
-.bstrip--empty { display: inline-flex; align-items: center; gap: .12rem; padding: .08rem .16rem; font-size: .15rem; color: var(--text-dim); background: rgba(8, 11, 10, .6); border: 1px dashed var(--line-2); }
+.bstrip--empty { display: inline-flex; align-items: center; gap: .12rem; padding: .08rem .16rem; font-size: .15rem; color: var(--text-dim); background: rgba(8, 11, 10, .6); background: color-mix(in srgb, var(--bg-ink) 60%, transparent); border: 1px dashed var(--line-2); }
 /* a watched teammate's bonds (DESIGN §20.15): an amber "👁 name" pill in front of the discs, amber rings. Horizontal at
    every width with a pixel floor (a vertical .12rem name was ~6-8 px per glyph on desktop / tablet, ~5 px on phones
    where 1rem is clamped at 40 px); centred on the discs, clear of the team panel below */
@@ -541,7 +541,7 @@
   .bstrip__eye { font-size: max(.15rem, 10px); }
 }
 .bstrip.is-other .bond__core { box-shadow: 0 0 0 1px rgba(246, 163, 41, .45); }
-.bstrip__more { align-self: center; font-size: .16rem; color: var(--text-lo); padding: .04rem .08rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .7); }
+.bstrip__more { align-self: center; font-size: .16rem; color: var(--text-lo); padding: .04rem .08rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .7); background: color-mix(in srgb, var(--bg-ink) 70%, transparent); }
 .bslot { position: relative; display: flex; flex-direction: column; align-items: center; width: .74rem; }
 /* ★ 2026-12-01（维护者：「很多盟约时依然会挡住 BUFF 栏」）：盟约名**不许换行**。
    换行会让 `.bslot` 变高 → 整条盟约栏的下沿越过 `HUD_REM.bondStripBottom`，
@@ -552,18 +552,18 @@
 .bslot .bond__name { font-size: .14rem; font-weight: 500; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
 .bslot__count {
   position: absolute; top: -.04rem; right: .02rem; font-size: .13rem; font-weight: 700; color: var(--text-hi);
-  background: rgba(8, 11, 10, .92); border: 1px solid var(--line-2); padding: 0 .04rem; line-height: 1.35;
+  background: rgba(8, 11, 10, .92); background: color-mix(in srgb, var(--bg-ink) 92%, transparent); border: 1px solid var(--line-2); padding: 0 .04rem; line-height: 1.35;
 }
 .bslot__count small { color: var(--text-dim); font-size: .11rem; }
 .bslot__count.is-max { border-color: var(--mint-700); color: var(--mint-400); }
 .bslot.is-active .bslot__count { border-color: var(--mint-700); }
-.bslot.is-open .bond__core { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .6); }
+.bslot.is-open .bond__core { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .6); box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem color-mix(in srgb, var(--mint-glow) 60%, transparent); }
 /* a bond the mode never activates, with members (the server's `off` entry): the briefing's grey ✕ disc, the chips'
    struck name, 本局禁用 under it instead of the count */
 .bslot.is-off .bond__name { color: var(--text-dim); text-decoration: line-through; text-decoration-color: rgba(255, 84, 84, .6); }
 .bslot.is-off .bslot__off {
   position: static; margin-top: .02rem; font-size: .11rem; font-weight: 500; color: var(--text-dim); white-space: nowrap;
-  background: rgba(8, 11, 10, .85); border: 1px dashed rgba(255, 255, 255, .25);
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px dashed rgba(255, 255, 255, .25);
 }
 
 /* ---- team panel ------------------------------------------------------------------------------------------- */
@@ -835,15 +835,16 @@
 .pavatar__x .icon, .pavatar__door .icon { width: 60%; height: 60%; filter: drop-shadow(0 0 4px #000); }
 
 /* ---- effects ---------------------------------------------------------------------------------------------- */
-/* 效果栏（策略 / 机变 / 团队增益 / 道具，ui/effectsList.js）：排在右上角那一列的最后
-   （ui/hud.js TopBar 的 .gtop__right，由 screens/game.js 的 effectsSlot 传进去），不再是 .gm__hud 底下
-   一块自己钉 top 的绝对定位 —— 否则「暂停游戏」/「2 倍速」一加就被策略图标压住（维护者 2026-11-08）。 */
-.gm__effects { align-self: flex-end; display: flex; justify-content: flex-end; }
-/* ★ 2026-12-01（维护者：「手机布局有些位置因为挤压无法点其他的按钮」）：
-   效果图标（策略 / 机变 / 团队增益…）在顶栏右侧那一列的最后，**每多一颗就往下长一格**。
-   手机上一局打久了能有七八颗，这一列会一路顶到屏幕中段：既盖住下面的战场，
-   也会和 buff 栏 / 队伍面板挤在一起，被压到的按钮就点不动。
-   给它一个高度上限并允许内部滚动 —— 桌面（高度充裕）通常根本滚不到。 */
+/* ---- effects ---------------------------------------------------------------------------------------------- */
+/* The strategy column (its commands are dragged or clicked) starts under the top bar's right column: 2.4rem under the
+   hand-made clock; under an official pack's countdown and the ready face on it, .3rem below their foot (--gm-cd-foot,
+   ui/prefab/hud.js countdownFoot; .3rem = the top bar's .2rem top padding + a .1rem gap). 可露希尔's TV reaches 3.15rem
+   and its ready face (z-index 3) lay over the command and the first icon.
+   ★ 0.4.2 合并采用上游（本服 2026-11-08 的 flex 方案被上游 --gm-cd-foot 方案替代；手机防压屏的 .effects 滚动上限保留）。 */
+.gm__effects { position: absolute; right: .3rem; top: max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem)); }
+/* 准备就绪 refused (the temp row holds pieces): its reason shows under the button and pushes the ready count down —
+   the effects column follows, or the count runs into it on phones */
+.gm.has-readywhy .gm__effects { top: calc(max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem)) + max(.3rem, calc(16px * var(--sp-ui, 1)))); }
 .effects { display: flex; flex-direction: column; align-items: flex-end; gap: .08rem;
   max-height: min(26vh, 3.6rem); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent; }
@@ -1521,7 +1522,7 @@
 .danmaku__item {
   position: absolute; left: 100%; top: calc(var(--dm-lane, 0) * var(--dm-lane-h) + 2px); height: calc(var(--dm-lane-h) - 4px);
   display: flex; align-items: center; gap: 6px; padding: 0 8px 0 2px; white-space: nowrap;
-  background: rgba(8, 11, 10, .66); border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: calc(var(--dm-lane-h) / 2);
+  background: rgba(8, 11, 10, .66); background: color-mix(in srgb, var(--bg-ink) 66%, transparent); border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: calc(var(--dm-lane-h) / 2);
   animation: danmaku-fly var(--dm-dur, 6000ms) linear forwards; will-change: transform;
 }
 .danmaku__item.is-self { border-color: var(--mint-500); background: rgba(13, 44, 36, .78); }
@@ -1698,7 +1699,7 @@
 .team__players { display: flex; flex-direction: column; gap: .14rem; min-height: 0; }
 .team__players[hidden] { display: none; }
 .team__head { pointer-events: auto; }
-.team__toggle { display: inline-flex; align-items: center; gap: .06rem; height: .3rem; padding: 0 .1rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .82); color: var(--text-md); font: inherit; font-size: .13rem; cursor: pointer; }
+.team__toggle { display: inline-flex; align-items: center; gap: .06rem; height: .3rem; padding: 0 .1rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .82); background: color-mix(in srgb, var(--bg-ink) 82%, transparent); color: var(--text-md); font: inherit; font-size: .13rem; cursor: pointer; }
 .team__toggle .icon { width: .15rem; height: .15rem; }
 .team__toggle b { color: var(--mint-400); font-family: var(--font-num); }
 .team__chev { transform: rotate(90deg); transition: transform var(--t-fast); }
@@ -1711,11 +1712,11 @@
 .team--many::-webkit-scrollbar { width: .05rem; }
 .team--many::-webkit-scrollbar-thumb { background: var(--mint-800); border-radius: 1rem; }
 .team__pool { display: inline-flex; align-items: center; height: .21rem; padding: 0 .05rem; border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: .04rem; color: var(--mint-400); font-size: .12rem; line-height: 1; white-space: nowrap; }
-.team__pool-summary { display: flex; align-items: center; gap: .05rem; max-width: 100%; padding: .04rem .08rem; border: 1px solid rgba(var(--mint-500-rgb), .18); background: rgba(8, 11, 10, .6); color: var(--text-dim); font-size: .12rem; line-height: 1.4; pointer-events: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team__pool-summary { display: flex; align-items: center; gap: .05rem; max-width: 100%; padding: .04rem .08rem; border: 1px solid rgba(var(--mint-500-rgb), .18); background: rgba(8, 11, 10, .6); background: color-mix(in srgb, var(--bg-ink) 60%, transparent); color: var(--text-dim); font-size: .12rem; line-height: 1.4; pointer-events: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .team__pool-summary b { color: var(--mint-400); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .team__notice:empty { display: none; }
 
-.team__plan { flex: none; border-color: rgba(var(--mint-500-rgb), .25); background: rgba(12, 15, 14, .6); }
+.team__plan { flex: none; border-color: rgba(var(--mint-500-rgb), .25); background: rgba(12, 15, 14, .6); background: color-mix(in srgb, var(--bg-0) 60%, transparent); }
 .team__plan .bglyph { width: .18rem; height: .18rem; }
 
 /* ===== 管理员工具（本服新增 2026-10-31）=====
@@ -1966,4 +1967,3 @@ html.sp-deepecho .gicon img {
 }
 
 /* 0.4.1: 规程的「为何不能准备」提示把特效列往下推（上游 game.css 原样） */
-.gm.has-readywhy .gm__effects { top: calc(2.4rem + max(.3rem, calc(16px * var(--sp-ui, 1)))); }

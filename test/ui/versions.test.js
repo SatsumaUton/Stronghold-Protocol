@@ -147,7 +147,9 @@ test('the client renders no research texts of the data (spec / implFormula / how
   // 本服自己的 `note` 不是资料文本：大厅「邀请附言」把它带给落地页（sp.joinNote），
   // 深渊图鉴的每个分页也有自己的一句说明（echoCodex 的 sections[].note）。
   const unrelated = (h) => /^public\/js\/screens\/lobby\.js:\d+: if \(opts\.note\) sessionStorage\.setItem\('sp\.joinNote'/.test(h)
-    || /^public\/js\/ui\/echoCodex\.js:\d+: <p class="echo-codex__note">\$\{t\(current\.note\)\}<\/p>/.test(h);
+    || /^public\/js\/ui\/echoCodex\.js:\d+: <p class="echo-codex__note">\$\{t\(current\.note\)\}<\/p>/.test(h)
+    // 本服深渊引导的 r.note 同样是深潜数据自己的分页说明（不是版本资料的英文注记）
+    || /^public\/js\/ui\/echoDeepGuide\.js:\d+: <span class="echo-guide__note">\$\{r\.note\}<\/span>$/.test(h);
   assert.deepEqual(hits.filter((h) => /\.(implFormula|howToPlay|note)\b/.test(h) && !allowed(h) && !unrelated(h)), [], 'no research text is read');
 });
 

@@ -120,7 +120,7 @@ test('the shared rules replace the overlays\' own ones; touch devices draw no ba
   assert.match(theme, /\.app-root > \.lobby-screen ~ \.app-bg, \.app-root > \.settle ~ \.app-bg, \.app-root > \.screen\[data-opaque\] ~ \.app-bg \{ visibility: hidden; \}/);
   assert.doesNotMatch(theme, /:has\(/, 'no :has() (Firefox ESR 115, Safari < 15.4: client-static.test.js)');
   // the sibling rule needs the backdrop after the screen; its z-index (0 < --z-screen 1) keeps it under every screen
-  assert.match(read('public/js/main.js'), /<\$\{Screen\} key=\$\{route\} \/>`\}\n {4}<div class="app-bg" aria-hidden="true"><\/div>/);
+  assert.match(read('public/js/main.js'), /<\$\{Screen\} key=\$\{route(\s*\+\s*'[^\r\n]*)?\} \/>`\}\n {4}<div class="app-bg" aria-hidden="true"><\/div>/);
   assert.match(theme, /--z-screen: 1;/);
   const app = read('public/js/render/app.js');
   assert.match(app, /board3dCanvas = c3;\n {6}markOpaque\(true\);/, 'the 3D field marks its screen while it is on');

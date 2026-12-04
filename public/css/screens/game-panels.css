@@ -844,7 +844,7 @@
 .bplan-dlg__tip { margin: 0 0 .12rem; font-size: max(calc(.13 * var(--t)), calc(12px * var(--ui))); }
 .bplan-dlg__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(1.3rem, 1fr)); gap: .08rem; }
 .bplan-card { position: relative; display: flex; flex-direction: column; align-items: center; gap: .04rem; padding: .1rem .06rem;
-  background: rgba(12, 15, 14, .82); border: 1px solid var(--line); color: var(--text-md); cursor: pointer;
+  background: rgba(12, 15, 14, .82); background: color-mix(in srgb, var(--bg-0) 82%, transparent); border: 1px solid var(--line); color: var(--text-md); cursor: pointer;
   transition: border-color var(--t-fast), background var(--t-fast); }
 .bplan-card:hover { border-color: var(--line-3); }
 .bplan-card:disabled { cursor: default; }
@@ -856,7 +856,7 @@
 .bplan-card__who .icon { width: .12rem; height: .12rem; flex: none; }
 .bplan-card__mine { position: absolute; right: .04rem; top: .04rem; color: var(--mint-400); }
 .bplan-card__mine .icon { width: .16rem; height: .16rem; }
-.bplan-card.is-sel { border-color: var(--mint-400); background: linear-gradient(180deg, rgba(var(--mint-500-rgb), .18), rgba(12, 15, 14, .85)); }
+.bplan-card.is-sel { border-color: var(--mint-400); background: linear-gradient(180deg, rgba(var(--mint-500-rgb), .18), rgba(12, 15, 14, .85)); background: linear-gradient(180deg, rgba(var(--mint-500-rgb), .18), color-mix(in srgb, var(--bg-0) 85%, transparent)); }
 .bplan-card.is-off .bglyph { opacity: .6; }
 /* the order row's tag sits under the state line, in the card's text column */
 .dorder__plan { margin-top: .03rem; }

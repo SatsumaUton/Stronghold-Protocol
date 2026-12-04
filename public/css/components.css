@@ -1148,7 +1148,7 @@
   gap: .14rem;
   width: 6rem;
   padding: .36rem .4rem;
-  background: rgba(16, 20, 18, .95);
+  background: rgba(16, 20, 18, .95); background: color-mix(in srgb, #101412 95%, transparent);
   border: 1px solid var(--line-2);
   --bk-c: var(--red-premium);
 }

@@ -44,7 +44,9 @@
 /* the reward row in the shop row's slots (game-shop.css): the cards' gap, the header a 规程 card's width after the
    equipment slot's padding, its type shrunk with the card (1.87rem tall against the 盟约 card's 2.24rem) */
 .shopbar--reg .shopbar__rwfronts, .shopbar--reg .shopbar__reward, .shopbar--reg .shopbar__rwcards { gap: .06rem; }
-.shopbar--reg .rwtag { --rw-k: .83; width: 1.55rem; margin-left: .06rem; }
+/* ★ 0.4.2 合并：牌头=一张卡宽（上游 shop-reward-row 几何不变式）。本服的 1.55rem 固定值
+   与卡的 max(1.2rem,32px,…) 不一致（奖励行比普通行宽 35px），按 .scard 同式改成一致。 */
+.shopbar--reg .rwtag { --rw-k: .83; width: max(1.2rem, 32px, calc(88px * var(--sp-ui, 1))); margin-left: .06rem; }
 
 /* Freeze (blue) and refresh (gold) sit on the right end of the group. */
 .shopbar--reg .shopbar__tools { gap: .06rem .08rem; }
