@@ -74,11 +74,23 @@ export function cardOperators(chessList, backups = null) {
     if (by.has(id)) continue;
     const rec = Object.hasOwn(ops, id) ? ops[id] : null;
     const unit = Object.hasOwn(units, id) ? units[id] : null;
+    // 名片要画这名干员的「精二立绘」：自选/单元里没进 chess 表的干员（如第三期下半的莫菲丝），
+    // 单元本身带着 *_Golden 贴图（avatarGolden / portraitGolden），照 chess 的精锐记录形状带进列表；
+    // 没有精二图（或字段缺失）就保持基础图，绝不凭空拼一个不存在的 _2 路径。
+    const ua = unit && unit.assets && typeof unit.assets === 'object' ? unit.assets : null;
+    const eliteArt = ua && (ua.portraitGolden || ua.avatarGolden)
+      ? {
+        avatar: ua.avatarGolden || ua.avatar || id,
+        portrait: ua.portraitGolden || ua.portrait || id,
+        ...(typeof ua.spine === 'string' ? { spine: ua.spine } : {}),
+      }
+      : null;
     by.set(id, {
       charId: id,
       name: rec && typeof rec.name === 'string' ? rec.name : id,
       rarity: rec && Number.isFinite(rec.rarity) ? rec.rarity : 0,
       appellation: unit && typeof unit.appellation === 'string' ? unit.appellation : '',
+      ...(eliteArt ? { isGolden: true, assets: eliteArt } : {}),
     });
   }
   return [...by.values()].sort((a, b) => ((b.rarity ?? 0) - (a.rarity ?? 0)) || String(a.name).localeCompare(String(b.name), 'zh'));

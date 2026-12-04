@@ -58,7 +58,16 @@ test('the 自选编队 pool joins the list (#877): backups.diy.ownedPool, named 
       const rec = list.find((c) => c.charId === id);
       assert.equal(rec.name, ops[id].name);
       assert.equal(rec.rarity, ops[id].rarity);
-      assert.equal(rec.assets, undefined, 'no chess record leaked in');
+      // 0.4.2（维护者 2026-12-05：「新干员只看到基础立绘」）：自选/单元里的干员没有 chess 记录，
+      // 名片要画精二立绘——单元自带 *_Golden 贴图时按精锐记录形状带上；没有精二图的保持基础图（无 assets）。
+      const ua = BACKUPS.units?.[id]?.assets;
+      if (ua && (ua.portraitGolden || ua.avatarGolden)) {
+        assert.equal(rec.isGolden, true, `${id}: elite record for its E2 art`);
+        assert.equal(rec.assets.portrait, ua.portraitGolden || ua.portrait);
+        assert.equal(rec.assets.avatar, ua.avatarGolden || ua.avatar);
+      } else {
+        assert.equal(rec.assets, undefined, `${id}: no E2 art, no chess record leaked in`);
+      }
     }
   }
   // a pool id that also has a chess record keeps the chess one (its elite art), never a second entry
@@ -299,6 +308,21 @@ test('an AI teammate\'s name split for the plate: 「AI·」 + the rest; a numbe
 });
 
 // ---- #877 (DESIGN §37.325): other periods' operators on the cards --------------------------------------------------
+test('自选池里带精二贴图的新干员：名片用 *_2 立绘（0.4.2 莫菲丝只显示基础图的修复）', () => {
+  const BACKUPS2 = { diy: { ownedPool: ['char_4152_morphs'], operators: { char_4152_morphs: { name: '莫菲丝', rarity: 6 } } },
+    units: { char_4152_morphs: { charId: 'char_4152_morphs', name: '莫菲丝', appellation: 'Morpheus', rarity: 6,
+      assets: { avatar: 'char_4152_morphs', avatarGolden: 'char_4152_morphs_2', portrait: 'char_4152_morphs_1', portraitGolden: 'char_4152_morphs_2', spine: 'char_4152_morphs' } } } };
+  const list = cardOperators([], BACKUPS2);
+  assert.equal(list.length, 1);
+  const rec = list[0];
+  assert.equal(rec.isGolden, true);
+  assert.equal(rec.assets.portrait, 'char_4152_morphs_2');
+  assert.equal(rec.assets.avatar, 'char_4152_morphs_2');
+  const m = { chars: { char_4152_morphs: { avatar: '/a/1.png', avatarE2: '/a/2.png', portrait: '/p/1.png', portraitE2: '/p/2.png' } } };
+  assert.equal(chessPortraitUrl(m, rec), '/p/2.png', '名片画精二立绘');
+  assert.equal(chessAvatarUrl(m, rec), '/a/2.png');
+});
+
 test('a 自选编队 pool record carries its appellation from backups.units, so the picker finds it by its code name (#877)', () => {
   const list = cardOperators(CHESS, BACKUPS);
   const kalts = list.find((c) => c.charId === 'char_003_kalts');

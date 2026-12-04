@@ -9517,3 +9517,27 @@ docs-consistency + docs-paths 32/32
 
 > 部署：`server/lobby.js` 属节点独立副本，需 sync-nodes 分发并**重启空闲节点**；带对局的节点（如当时的 node-1/HTMN）等空闲后由滚动重启生效。重复的观战行随节点重启/房间结束消失，不会写进存档。
 
+
+### 9.69 0.4.2 新干员只有基础立绘（2026-12-05）
+
+**现象**（维护者）：0.4.2 新增的干员里，只看到基础（E1）立绘，看不到精二（E2）立绘。
+
+#### 根因
+
+- 三个新干员里，镜匠 `char_4169_caledo`、截云 `char_4078_bdhkgt` 在 chess 表里有记录（含 `_b` 精锐），显示正常；莫菲丝 `char_4152_morphs` 只作为**自选编队持有干员**（`backups.diy.ownedPool`）存在，**没有 chess 记录**。
+- 名片候选 `ui/seatArt.js cardOperators()` 给自选池干员现造记录时只带名字 / 稀有度 / 代号，不带 `assets`；自选编队卡片 `screens/diyDeck.js` 的 `DeckCard` 直接用 `backups.units[].assets.portrait` / `avatar`（基础图）。两处都绕过了 `composeUnitRecord`（`shared/standIn.js`，它本来就会对精锐记录取 `*Golden`）。
+- 资源本身齐全：`shared/assets/char/{portrait,avatar}/*_2.png` 6 个文件都在（约 130 KB 立绘 / 68 KB 头像），`shared/data/assets.json` 的 `avatarE2` / `portraitE2` 已登记，不是 404，也不是资源站缺文件。
+
+#### 修复
+
+| 位置 | 做法 |
+|---|---|
+| `ui/seatArt.js cardOperators` | 自选池干员的单元带 `assets.portraitGolden` / `avatarGolden` 时，按精锐记录形状返回 `isGolden: true` + `assets`（`_2` 立绘 / 头像）；没有精二图就保持基础图，**绝不凭空拼不存在的 `_2` 路径** |
+| `screens/diyDeck.js DeckCard` | 官方自选编队卡片用同一规则（`uArt`），不再固定基础图 |
+| `screens/diy.js` | `avatarRecord(unit, elite)` 优先 `avatarGolden`；经典自选列表行改用精锐头像 |
+| `data/card-roster.json` | 不改：roster 的 `golden` 语义仍是「任一时期有可见精锐 chess 记录」，自选-only 行保持 E1；房间自己的 `cardOperators` 列表优先，所以新干员在本服房间 / 名片 / 自选里都画精二 |
+
+#### 回归
+
+`test/ui/seat-art.test.js` 20/20（新增莫菲丝 E2 用例；自选池记录的断言改为「有精二图才带 assets」）。同一批 `diy-ui` / `diy-check` / `diy-slot-shown` / `diy-kitted-fallback` / `bandDraft` / `loadout*` / `shop-diy` / `standin-ui` / `card-sync` / `skin-picker` / `assetUrls` 全绿。
+

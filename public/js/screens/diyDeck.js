@@ -78,6 +78,15 @@ export function cardKit(ch, pick) {
 export function DiyCard({ m, tier, opt, ch, pick, chosen = false, no = null, touched = false, takenTier = null, bad = false, ops = {},
   onTouch = null, onToggle = null, testId = null }) {
   const u = opt.unit;
+  // 自选编队的卡片画这名干员的精二贴图（单元自带 *_Golden；没有就保持基础图，不拼不存在的路径）。
+  const ua = u && u.assets && typeof u.assets === 'object' ? u.assets : null;
+  const uArt = ua && (ua.portraitGolden || ua.avatarGolden)
+    ? { ...u, isGolden: true, assets: {
+      ...ua,
+      portrait: ua.portraitGolden || ua.portrait,
+      avatar: ua.avatarGolden || ua.avatar,
+    } }
+    : u;
   const name = u?.name || opt.charId;
   const kit = cardKit(ch, pick);
   const sk = ch ? ch.skills.find((s) => s.index === kit.skill) || null : null;
@@ -108,7 +117,7 @@ export function DiyCard({ m, tier, opt, ch, pick, chosen = false, no = null, tou
         ${cv ? html`<${PotMark} cv=${cv} />` : null}
       </div>
       <button type="button" class="lo-op__pick diy-dc__pick" data-testid="diy-deck-card" aria-pressed=${touched ? 'true' : 'false'} title=${note || name} onClick=${own(touch)}>
-        <span class="lo-op__art"><${OperatorImage} m=${m} chess=${u} portrait avatarFallback fallback=${html`<span class="lo-op__glyph">${[...name][0]}</span>`} /></span>
+        <span class="lo-op__art"><${OperatorImage} m=${m} chess=${uArt} portrait avatarFallback fallback=${html`<span class="lo-op__glyph">${[...name][0]}</span>`} /></span>
         <${Img} src=${subProfIconUrl(m, u)} class="lo-op__sub" />
         ${opt.proto ? html`<span class="diy-dc__proto" title=${t('原型')}><${Img} src=${localAsset('ui/outer', 'operator_rhodes')}
           fallback=${html`<i class="diy-dc__protocss"><${Icon} name="rook" /></i>`} /></span>` : null}
