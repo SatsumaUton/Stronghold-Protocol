@@ -9586,3 +9586,25 @@ docs-consistency + docs-paths 32/32
 
 **测试**：`test/ai-takeover-version.test.js` 增加源码断言（无客户端版本门、插件房仍拒绝）。该文件的服务端版本宿主用例与 `lobby-integration` 一样需要账号身份（本服「游客不能建房」），在当前测试环境会以 `游客不能创建同盟模拟房间` 失败，非本次逻辑回归。
 
+### 9.73 跨周期名片与房间自选池的精二口径统一（莫菲丝）（2026-12-05）
+
+§9.69 修好了「房间自己的名片列表」（`ui/seatArt.js cardOperators`）对自选池干员取 `*_Golden` 的能力，但**跨周期名册** `data/card-roster.json` 的 `golden` 仍按生成时的旧规则写入：`shared/cardRoster.js cardEntries()` 对「自选编队池专用」干员**硬编码 `golden: false`**。
+
+结果是一条干员在两种界面里画不同的图：
+
+| 界面 | 取图路径 | 莫菲丝（`char_4152_morphs`） |
+|---|---|---|
+| 第三期下半（**生产大厅默认版本**）房间 | `cardOperators`（§9.69 已读单元 `*_Golden`） | 精二 |
+| 其他时期房间 / 跨周期名片选择器 | `rosterOperators` ← `card-roster.json` 的 `golden` | **精一** |
+
+两点已核实，所以这不是「缺图」：① 三个新干员（镜匠 / 截云 / 莫菲丝）在 `shared/data/assets.json` 都有 `avatarE2` / `portraitE2`，`shared/assets` 6 个 E2 文件在本地、30 台节点、公网 `stronghold.luobomiao.love` 的 md5 全一致，镜像站也有同一张图（重编码）；② 34 个 `golden:false` 全是「自选池专用、无 chess 记录」的老干员，逐个检查**每一个**单元都带 `*_Golden`、`assets.json` 也都有 E2 对，没有一个会因翻转而指向不存在的 `_2`。
+
+**修复**：`shared/cardRoster.js cardEntries()` 改为和 `cardOperators` 同一口径——自选池单元带 `portraitGolden` / `avatarGolden` 时 `golden: true`，否则 `false`（绝不凭空拼 `_2`）。`npm run build:roster` 后 253 行全 golden（原 219 + 34）。
+
+- `data/card-roster.json`、`shared/data/card-roster.json`（节点 junction 目标）与 `patcher/features/game-core-data/files/data/card-roster.json` 三份同步重建。
+- `shared/cardRoster.js` 同步进 `patcher/features/game-core-shared/files/shared/cardRoster.js`。
+- 文档：`docs/DATA.md` 的「Cross-period 名片干员 roster」段（`golden` 语义 + Counts 253 / 50 022 bytes / 6 423 gzip）与「Source」段改为「单元带 golden 贴图即 golden，与 `cardOperators` 同一规则」。
+- 回归：`test/card-roster.test.js`（counts 253/0，`cardEntries` 增「有 golden 贴图→golden、无→false」两例）、`test/ui/seat-art.test.js`（莫菲丝 `isGolden: true`，其余按 roster 逐行）。**32 + 121 全绿**。
+
+**下次判断「新干员没有精二」先看两处**：① 生产默认版本是 `act3autochess@V3_1_1`（`shared/versions.js LOBBY_DEFAULT_VERSION`），该房里三人都在房间自己的列表里，走 `cardOperators` 已是精二；② 若玩家在**其他时期**的房间看到精一，那就是本条修复前的 `card-roster.json`（浏览器缓存或旧节点），刷新 / 重新分发即可。
+

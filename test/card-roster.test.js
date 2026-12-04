@@ -93,14 +93,17 @@ test('buildCardRoster: a name, rarity or appellation that differs between period
   assert.throws(() => buildCardRoster([src('act1autochess', { name: '' })]), /name/);
 });
 
-test('the elite rule: 蜜蜡 (第二期上半 only, an elite record) is golden; 凯尔希 (自选 in every period) is not', () => {
+test('the elite rule: 蜜蜡 (第二期上半 only, an elite record) is golden; 凯尔希 (自选 pool, golden art) is golden too', () => {
   const rows = new Map(readRoster().operators.map((o) => [o.charId, o]));
   assert.deepEqual([rows.get('char_344_beewax').golden, rows.get('char_344_beewax').periods], [true, ['act2autochess@V2_1']]);
-  assert.deepEqual([rows.get('char_003_kalts').golden, rows.get('char_003_kalts').periods], [false, [...CARD_PERIOD_ORDER]]);
+  // 0.4.2 (maintainer 2026-12-05, 莫菲丝 showed its E1 art in a default room): a 自选-only operator whose unit carries
+  // golden art is golden in every room, exactly as the room's own list (ui/seatArt.js cardOperators) draws it, so one
+  // operator never reads E1 in a default room and E2 in its own period's room.
+  assert.deepEqual([rows.get('char_003_kalts').golden, rows.get('char_003_kalts').periods], [true, [...CARD_PERIOD_ORDER]]);
   assert.equal(rows.get('char_003_kalts').appellation, 'Kal\'tsit', 'a 自选-only row has its appellation (backups.units)');
   const counts = { golden: 0, plain: 0 };
   for (const o of rows.values()) counts[o.golden ? 'golden' : 'plain']++;
-  assert.deepEqual(counts, { golden: 219, plain: 34 });
+  assert.deepEqual(counts, { golden: 253, plain: 0 });
 });
 
 test('no hidden preset and no stand-in body: char_616_pithst and char_600_cpione are in no period', () => {
@@ -141,10 +144,20 @@ test('cardEntries keeps the old whitelist (visible non-自选 chess ∪ the 自�
   assert.deepEqual(cardPoolIds({ diy: { ownedPool: ['char_1_a', '', 7, null] } }), ['char_1_a']);
   assert.deepEqual(cardPoolIds(null), []);
   assert.equal(cardEntries(null, null).size, 0);
-  // a pool operator: name and rarity from diy.operators (else units), the appellation from units, never golden
+  // a pool operator: name and rarity from diy.operators (else units), the appellation from units; `golden` true only
+  // when the unit carries golden art (the same rule ui/seatArt.js cardOperators applies), else false
   const e = cardEntries({}, { units: { char_1_a: { name: 'U', rarity: 4, appellation: 'Ua' }, char_2_b: { name: 'V', rarity: 3 } },
     diy: { ownedPool: ['char_1_a', 'char_2_b'], operators: { char_1_a: { name: 'D', rarity: 6 } } } });
   assert.deepEqual(Object.fromEntries(e), { char_1_a: { name: 'D', appellation: 'Ua', rarity: 6, golden: false }, char_2_b: { name: 'V', appellation: '', rarity: 3, golden: false } });
+  // a pool unit with golden art (莫菲丝's shape) is golden, so a default room's roster draws its E2 art
+  const g0 = cardEntries({}, { units: { char_3_c: { charId: 'char_3_c', name: 'C', rarity: 6, appellation: 'Cx',
+    assets: { avatar: 'char_3_c', avatarGolden: 'char_3_c_2', portrait: 'char_3_c_1', portraitGolden: 'char_3_c_2' } } },
+    diy: { ownedPool: ['char_3_c'], operators: { char_3_c: { name: 'C', rarity: 6 } } } });
+  assert.equal(g0.get('char_3_c').golden, true);
+  // a pool unit with no golden art stays false: never invent an E2 path the unit lacks
+  const g1 = cardEntries({}, { units: { char_4_d: { name: 'N', rarity: 4, assets: { avatar: 'char_4_d', portrait: 'char_4_d_1' } } },
+    diy: { ownedPool: ['char_4_d'], operators: { char_4_d: { name: 'N', rarity: 4 } } } });
+  assert.equal(g1.get('char_4_d').golden, false);
   // a chess operator: the elite record's fields when there is one
   const g = cardEntries({ a: { charId: 'char_1_a', name: 'A', rarity: 5, isGolden: false }, b: { charId: 'char_1_a', name: 'A', rarity: 5, isGolden: true } }, null);
   assert.equal(g.get('char_1_a').golden, true);

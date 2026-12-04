@@ -1159,15 +1159,18 @@ DESIGN §37.325. The waiting room's seat card may show any official period's car
 `data/card-roster.json` — `{ format: 1, periods, operators }`, one operator per line (sorted by charId, a newline at
 the end: a readable diff), each `{ charId, name, appellation, rarity, golden, periods }`. `periods` are the official
 periods (registry ids, oldest first: `act1autochess@V1_1`, `act1autochess`, `act2autochess@V2_1`, `act2autochess`,
-`act3autochess@V3_1` — `shared/cardRoster.js CARD_PERIOD_ORDER`) whose data lists it; `golden` is true when any of them
-has a visible elite chess record (its E2 art), false for an operator only a 自选编队 pool lists (its E1 art, as in its
-own period's rooms).
+`act3autochess@V3_1` — `shared/cardRoster.js CARD_PERIOD_ORDER`) whose data lists it; `golden` is true when it draws its
+E2 art — a visible elite chess record, or a 自选编队 pool unit whose `assets` carry `portraitGolden` / `avatarGolden`;
+false for a pool-only operator with no golden art (its E1 art). The room's own list (`ui/seatArt.js cardOperators`) reads
+the same unit art the same way, so one operator never draws E1 in a default room and E2 in its own period's room (0.4.2,
+莫菲丝).
 
 - **Source**: per period, `cardEntries(chess, backups)` (`shared/cardRoster.js`) — the visible, non-自选 chess records
   (an elite record preferred) and `backups.diy.ownedPool` (name and rarity from `backups.diy.operators`, else
-  `backups.units`; appellation from `backups.units`) — the same candidates the room's picker lists and `room.card` accepts
-  for a room's own content. Merged by charId; a name, rarity or appellation that differs between periods, an unknown or
-  repeated period id, a missing name or a rarity outside 1–6 is an error.
+  `backups.units`; appellation from `backups.units`; `golden` from the unit's `assets.portraitGolden` / `avatarGolden`)
+  — the same candidates and the same art rule the room's picker lists and `room.card` accepts for a room's own content.
+  Merged by charId; a name, rarity or appellation that differs between periods, an unknown or repeated period id, a
+  missing name or a rarity outside 1–6 is an error.
 - **Build**: `node tools/build-card-roster.mjs [--check] [--data <dir>]` (`npm run build:roster`) reads `chess.json` and
   `backups.json` of the default data and of every version's directory (`server/data.js versionDataDir`), writes atomically
   (temp file + rename); `--check` compares only and exits 1 with "run npm run build:roster" when the file is stale.
@@ -1180,9 +1183,9 @@ own period's rooms).
   (`server/plugins/identity.js PRESENTATION_DATA`, like `assets.json`): outside the content hash, `/cs/` manifests,
   plugin content sets and the version directories (not in `DATA_FILES`). A data directory without it (a test fixture)
   falls back to each room's own candidates.
-- **Counts** (current data): 250 operators — 第二期下半 187, 第二期上半 182, 第一期下半 167, 第一期上半 166, 规程 200; 217
-  golden, 33 only in a 自选 pool; 45 059 bytes, 6 477 gzipped. Every row has its avatar and portrait in `data/assets.json`
-  (a golden row also `avatarE2` / `portraitE2`).
+- **Counts** (current data): 253 operators — 第二期下半 187, 第二期上半 182, 第一期下半 167, 第一期上半 166, 规程·第三期上半 200,
+  规程·第三期下半 202; all 253 golden (every 自选-pool operator that appears has golden art), 50 022 bytes, 6 423 gzipped.
+  Every row has its avatar and portrait in `data/assets.json` (a golden row also `avatarE2` / `portraitE2`).
 
 ### Per-form equipment capacity and special recruitment
 

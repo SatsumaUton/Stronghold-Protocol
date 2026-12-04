@@ -346,12 +346,13 @@ test('rosterOperators: the roster\'s operators the room lacks, as picker records
     const [a, b] = [others[i - 1], others[i]];
     assert.ok(a.rarity > b.rarity || (a.rarity === b.rarity && a.zh.localeCompare(b.zh, 'zh') <= 0), `${a.charId} before ${b.charId}`);
   }
-  // 莫菲丝 is the one 6★ only 第三期下半 lists (自选, golden false); the whole roster still starts at 6★
+  // 莫菲丝 is the one 6★ only 第三期下半 lists (自选); its unit carries golden art, so the roster says golden (0.4.2:
+  // the same E2 the room's own list draws, never E1 in a default room), and the whole roster still starts at 6★
   assert.equal(others[0].charId, 'char_4152_morphs');
   assert.equal(others[0].rarity, 6);
-  assert.equal(others[0].isGolden, false);
+  assert.equal(others[0].isGolden, true);
   assert.equal(rosterOperators(ROSTER)[0].rarity, 6);
-  // a 自选-only operator of another period draws its E1 art (golden false), as in its own period's room
+  // every roster record draws what its row says: golden (E2) or plain (E1)
   const golden = new Map(ROSTER.operators.map((o) => [o.charId, o.golden]));
   for (const c of others) assert.equal(c.isGolden, golden.get(c.charId), c.charId);
   // the art: E2 of the roster's own charId (ui/assetUrls.js reads charId and isGolden, no chess record needed)
