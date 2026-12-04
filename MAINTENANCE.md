@@ -9354,3 +9354,91 @@ schtasks /run /tn "SP-Nginx-Reload"                 # SYSTEM 权限 reload
 | 30 个节点 `healthz` | 30/30 ✓ |
 
 改动前的配置备份在 `nginx/conf/nginx.conf.bak-nodirectip-20261203-012200`。
+
+---
+
+### 9.67 上游 0.4.2 合并（2026-12-04/05）
+
+**结论：合并完成，功能零丢失；六套测试 0 个新增失败，闸门全绿。** 基线（合并前）ui 2246/14 · render 1492/17 · match 2471/154 · persist 146/0 · net 5/0 · dashboard 8/0 → 合并后 ui 2312/13（还修好了 versions 那条）、render 1521/17、match 2477/154（数字比基线更好），persist/net/dashboard 不变。golden 快集 9/9（roster-009 按 0.4.2 规则重录）。
+
+#### 合并方式（网络不可用时的可靠做法，记下来）
+
+`ghfast.top` 与直连 `github.com` 全部连接重置，`git fetch` 无法使用。做法：
+
+1. 用维护者提供的官方包 `安装包\Stronghold-Protocol-0.4.2.tar.gz`（GitHub tag 归档，根树 sha 校验一致）。
+2. `git worktree add tmp\up042wt --detach 3af8a386d`（0.4.1 官方树）→ tar 覆盖 → `git add -A` → 提交。
+3. **`git rev-parse HEAD^{tree}` 必须等于上游 0.4.2 根树 `31c12aa6a3eb7ecea7e8480e8930fb82c2a70526`**——这是「合成树=官方树」的一锤定音判据（本地 commit `3180640e3`，真实上游提交 `41776f6cc7b644a809ea5133502fdd92b9baf5cc` 记录在案）。
+4. `refs/remotes/upstream/master` 更新到合成提交（否则 audit-css-gaps 这类按 upstream/master 对比的闸门全是假警报）。
+5. `git merge --no-ff synth-upstream-042`：冲突候选 114（双方都改）→ **真实冲突 34 个**，逐文件手解（见下）。
+6. ⚠ GitHub compare API 的 files 数组**分页上限 300**——0.4.1→0.4.2 实际是 **329** 个文件；以本地 `git diff 3af8a386d <synth>` 为准。
+
+#### 34 个冲突的处置（速查）
+
+| 文件 | 处置 |
+|---|---|
+| CSS 配色行（components/emotes/briefing/draft/guide/result） | **全部取上游**（0.4.2 是「字面量+同属性 color-mix 兜底」的主题跟随模式；本服早年 var(--mint-500-rgb) 形式弃用，§9.59-2 正好说过） |
+| title.css | 两边都留（本服备案号块 + 上游新行） |
+| game.css `.team__ai` | 上游 z-index:3 + 本服 `.team__ai--offline` 掉线接管徽章（两边合并） |
+| game.css `.gm__effects` | **整块取上游**（0.4.2 的 --gm-cd-foot 方案），本服 2026-11-08 flex 方案废弃、.effects 手机滚动上限保留（见下「效果栏」） |
+| game-reghud.css 手机媒体查询 | 本服块保留（维护者 2026-11-20 手机商店贴右/大卡片），上游 #1025 的 toolbtn 尺寸帽插在共享 44px 组之前 |
+| game.js（hud 根） | 本服深潜五件套 + Danmaku 保留，hud div 加上游 `style=${cdFootStyle}` |
+| lobby.js | 本服已把 ProtocolSelect/ClassicProtocol/regRows 挪走 → 冲突位**保持空**；`cover="full"` 补到本服自己的副本上（三处），`data-covered` 属性按上游删除 |
+| gameLogic/settings | 本服 confirmDestroy + 上游 themeOwnUi（默认 true）都保留 |
+| ShopCanvas/stagePreview/diyCheck 的 import | hooks 一律 `.v2`；上游新命名的 useMemo/Fragment/Img/profMarkUrl 补进导入 |
+| bondStrip | BondPopup 签名 = 本服 echo/echoBanned/meId + 上游 dimUnowned；成员卡 dim=上游式 + 红色 ✕（禁用盟约成员重新列出） |
+| bandDraft | allowedBands 签名 `(bands,modeType,disableDuckLord=false,modeId=null)` + 第三参字符串视为 modeId 的兼容（上游测试按三参调用） |
+| main.js | 本服 AutoRemount 保留；app-bg 移到 Screen 后（上游层级，cover.test 断言） |
+| server/lobby.js | 本服观战重做整块保留；上游「离开本房对局不能观战本房」守卫**撤下**（与本服深潜公开房语义相反）；**顺带删掉 0.4.1 合并残留的旧流程尾巴**（见下） |
+| server/match/gamedata.js | timeoutBandId = 上游 #1048 的 bandAllowed 链 + 本服鸭爵禁令（[…].find → bandAllowed && 非 band_ducklord） |
+| op-haruka.js | 上游 lifesteal 排除 + 本服 heal↔damaged 重入守卫 |
+| data/assets.json | 取本服（生产生成），随后**并进上游新增的 52 个叶子键**（见下） |
+| test/、golden、README | 测试判据=上游；golden diy.json 取上游后重录 |
+
+#### 合并复核时抓到并修掉的 0.4.1 遗留 bug（生产一直在跑的问题）
+
+1. **`spectate()` 拼接残留**：0.4.1 合并时本服观战重做流程后面还挂着 base 的旧尾巴（solo 判定、`(room.maxSpectators ?? MAX_SPECTATORS)` 满员判定、`removeMember`、二次 `spectators.push`）→ 普通观战把自己 push 两遍。本次删掉旧尾巴；上游新守卫与之冲突一并撤下（有 `echo-public-queue` 测试锁语义）。
+2. **main.js app-bg 次序**：0.4.2 要求 Screen 在前、app-bg 在后（层级：全屏 cover 盖住 screen）。
+
+#### 0.4.2 带来的结构变化（本服已跟随）
+
+- **效果栏方案变更（维护者注意）**：0.4.2 上游把 .gm__effects 改为绝对定位 + `--gm-cd-foot`（官方主题的倒计时/就绪脸抬高列下沿，ui/prefab/hud.js countdownFoot）。本服 2026-11-08「排进顶栏右列」方案**已废弃**，改用上游方案；.effects 的 `max-height: min(26vh,3.6rem)` 手机滚动上限（2026-12-01 诉求）保留。game.js 的 effects div 在 .gm__hud 根、**不再有 effectsSlot**；本服 .gtop__right 里的暂停/就绪不受影响。§9.62 的效果栏偏离条目以此替代。
+- 自制界面跟随主题（themeOwnUi，默认开）：本服新增样式里残留的旧调色板字面量（深潜/接管徽章/队伍面板等 12 处）逐条补了同属性 color-mix 兜底；own-ui-theme 测试的 components.css 白名单改为**按声明片段匹配**（本服行号必然漂移）。
+- 奖励牌头 `.rwtag` 宽度必须与卡同式（否则奖励行比普通行宽，上游 shop-reward-row 几何不变式）。
+- Modal 新 `cover="full"`（全屏 cover 机制，ui/cover.js 新文件已 .v2 化并登记进 client-vendor-v2-paths）。
+- 新版本 v3_1_1「第三期下半」随 data/ 整包进来；大厅默认版本切换由上游 versions.js 处理。
+
+#### 数据与生成物
+
+| 项 | 处理 |
+|---|---|
+| `data/assets.json`（repo 与 shared/data 同步） | 并进上游新增 52 叶子键：镜匠/截云/莫菲丝的 chars、skills、audio（cn/jp/en/kr/sfx/pools）、强化敌人 enemy_1405/1409 与 token_10073_morphs_ghost、mod alc-y；`hash` 用 `tools/assets/manifest.mjs contentHash` 重算（客户端以此做缓存版本） |
+| `data/char-names.json` | `node tools/build-char-names.mjs` 重生成（370 条）；**生成器加了兜底**：.cache 官方数据表（随提取时点固定）没有的 id 从 `data/versions/*/backups.json` 的 `units[].name` 取名（莫菲丝即此路径）。voice-roster-names 测试恢复绿 |
+| `test/golden/roster.json` | roster-009 snaps 按 0.4.2 规则重录：`node tools/golden.mjs --update --only roster-009`；package.json 补上上游的 `golden` / `golden:update` script |
+| `public/assets/local/themes/<id>/theme.json`、`public/assets/local/fx/index.json` | **仍是 0.4.1 客户端提取物**：bond-tint（无 skinLightColor）与 vfx-bdhkgt（无 bdhkgt 条目）对它们跳过；用 0.4.2 客户端重新提取（`local-extract`）后这些覆盖自然恢复 |
+
+#### 数据侧注意（部署时）
+
+- `data/` 是 30 节点共用 junction：assets.json/char-names.json 的更新**改 shared/data 即全节点生效**（本次两文件已按「本站优先」原则并集，hash 已重算）。
+- `MANIFEST` 无变化；`UPDATE.json` 是打包专用文件，不进 git。
+
+#### 测试与闸门（最终）
+
+```
+七条闸门：未进补丁 0 · 24/24 功能 · 分仓干净 · check-imports 3 条既有注记 · 具名导入 0 · vendor 单实例 · CSS 缺口 0
+i18n 四语 3595/3595 = 100%（本服 ko 并集 3818 键）
+client-undefined-symbols：过（CSSAnimation 加入 eslint-no-undef 白名单）
+golden（快集）9/9
+六套：ui 2312/13 · render 1521/17 · match 2477/154 · persist 146/0 · net 5/0 · dashboard 8/0
+      —— 13/17/154 条全是升级前就红的存量项（对照基线逐名核对，0 个新增），ui 还比基线少 1 条
+docs-consistency + docs-paths 32/32
+```
+
+#### 症状速查增补
+
+| 症状 | 最可能的原因 | 去哪看 |
+|---|---|---|
+| compare API 只有 300 个文件 | 分页上限（实际 329） | §9.67 合并方式 |
+| audit-css-gaps 全线假警报 | refs/remotes/upstream/master 还指着旧版本 | §9.67 第 4 步 |
+| official 主题素材类测试红了 | 本地提取物还是 0.4.1 客户端的（theme.json 无 skinLightColor / fx index 无新条目） | §9.67 数据侧 |
+| 观战席出现两条同账号记录 | 0.4.1 遗留 spectate 旧流程尾巴（已修） | §9.67 遗留 bug 1 |
+| 对局内效果栏/暂停按钮压住 | 效果栏方案换成上游 --gm-cd-foot 了 | §9.67 效果栏 |
