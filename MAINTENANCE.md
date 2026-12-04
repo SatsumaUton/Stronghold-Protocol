@@ -8094,6 +8094,7 @@ git stash pop                            # 确认无误后恢复
 | 对局内某个组件位置和官方不同 | 多半是维护者要求的合法偏离（注释里有日期） | §9.62 |
 | 换到另一台已登录的设备，物资调配处还是本机配置 | `welcome` 不下发玩家设置（只存 session/seat） | §9.63 |
 | 换设备后皮肤/自选编队/技能模组变空 | 同上；同局换设备走座位接管，大厅换设备没走 | §9.63 |
+| 保存过的干员调配「被还原」/ 反复 409 | welcome 的会话视图被当成整份设置；v1 载荷清空 `byChar`；guard 数错表；409 不广播 | §9.63 回归 |
 | 某张地图特别亮/特别暗、某块地板没有纹理 | `scene.json` 引用的纹理没登记进清单（静默跳过） | §9.64 |
 
 
@@ -8914,6 +8915,48 @@ grep -n '__spAdoptFromWelcome' public/js/ui/loadoutSync.js
 
 **这次改动 `server/**` 必须重启节点**（2026-12-02 已重启全部 30 个，
 `app=0.4.1`，`net.js` / `lobby.js` 的新代码在 node-1/5/15/30 均已确认。
+
+---
+
+##### ⚠ 回归：welcome 的会话视图把「按干员的设置」覆盖成子集（2026-12-03，已修）
+
+玩家「12」反馈**保存的干员调配被还原**。根因是 §9.63 的「采用」这一半写得太宽：
+
+1. `welcome.loadout` 是 **session 上那一局 / 那个内容版本的视图**（按棋盘 id），
+   **不是**账号按干员保存的 `byChar`。
+2. `__spAdoptFromWelcome` 旧代码无条件 `byChar = null`。下一次 `prepare → migrateSettings`
+   就把这份子集当成整份设置、用 **`DEFAULT_VERSION`（第二期下半 / act2）** 的映射重建。
+   act3 的棋盘 id 经 act2 映射会缩水 / 串到别的干员 —— 条目数掉到阈值以下。
+3. `PUT /api/prefs/loadout` 的 `mass_removal_guard` 于是回 **409**。旧客户端把服务端那份
+   （完整旧值）写回 `localStorage` 却**不广播** `sp-prefs-pulled`，游戏页 store 仍是内存里的
+   新值 → 界面看着被还原、云端被旧值保护，下一次改动继续推子集、继续 409。
+
+三处一起修（都是**刷新生效**，`matchmaker/**` 还需重启 matchmaker）：
+
+| 位置 | 修法 |
+|---|---|
+| `public/js/ui/loadoutSync.js` `__spAdoptFromWelcome` | 已有非空 `byChar`（本地 v2 或云端 pullPrefs 已到）时**不采用** welcome 的会话视图；`entries` 由 `refreshViews` 从 `byChar` 重算 |
+| `public/js/ui/accountSettingsBridge.js` `adoptCloudSettings` | 只有 `loadout.v === 2` 才用 `byChar`；v1 载荷（只有 `entries`）**绝不**把已有 `byChar` 清成 `{}` |
+| `matchmaker/account.cjs` `mass_removal_guard` | 按**载荷形态**计数：v2 数 `byChar`（`entries` 只是旧版本客户端的视图），v1 才数 `entries` |
+| `matchmaker/public/account-title.js` `schedulePush` 409 分支 | 写回服务端那份后**广播** `sp-prefs-pulled`，让 store 从 `localStorage` 重读（否则界面与云端分叉、一直重推被拒绝的数据） |
+
+**为什么 409 一定是 `mass_removal_guard` 而不是 `version_conflict`**：409 紧跟在一次
+`GET /api/prefs`（版本已重新同步）之后，`baseVersion` 是对的。线上取证：1527 在
+`2026-12-03 06:19:44` 保存 v111（200），随后 4 次 409，响应 1773 字节 = 完整旧 loadout 回显。
+
+**验证**：
+
+```bash
+node --test test/ui/loadout-welcome-canonical.test.js test/ui/account-settings-sync.test.js
+```
+
+`test/ui/loadout-welcome-canonical.test.js` 复现「welcome 带子集 → 不得覆盖已有 byChar；
+全新设备仍要采用」；`account-settings-sync.test.js` 锁住 v1 不清 `byChar`、409 要广播、
+guard 按形态计数。
+
+> 仍有遗留（未在本次修）：`migrateSettings` 始终用 `DEFAULT_VERSION` 的 map 迁移。
+> 全新设备在 act3 下没有云端 `byChar`、只能采用 welcome 时，仍会走 act2 映射。
+> 已有云端 `byChar` 的玩家不受影响（第 1 条会跳过采用，`migrateSettings` 也提前返回）。
 
 ---
 

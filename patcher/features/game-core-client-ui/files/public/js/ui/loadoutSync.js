@@ -621,14 +621,30 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
     };
     const specs = MAP[msgType] || [];
     let adopted = false;
+    /**
+     * ★ 2026-12-03（玩家 12：保存的干员调配设置被还原）：
+     *   welcome 带的是**这一局 / 这一内容版本的视图**（session.loadout 是按棋盘 id 的那份），
+     *   不是账号按干员保存的设置（`byChar`）。以前这里无条件 `byChar = null`，于是下一次
+     *   持久化就把这份缩减后的视图当成整份设置写回（v1），再经 migrateSettings 用
+     *   「第二期下半」的 chess 映射重建 —— 跨版本（规程 / 深渊回响）的棋盘 id 会串到别的
+     *   干员上、条目也会变少，服务端 `/api/prefs/loadout` 的 mass_removal_guard 于是 409，
+     *   而客户端 409 处理又把云端旧值写回 localStorage —— 玩家看到的就是「被还原」。
+     *   已经有一份按干员的设置（来自 localStorage / 账号云端 pullPrefs）时，它是权威：
+     *   welcome 的视图不采用，`entries` 由 refreshViews 从 byChar 重算。
+     */
+    const hasCanonicalByChar = () => {
+      const byChar = target.get().byChar;
+      return !!byChar && Object.keys(byChar).length > 0;
+    };
     for (const [field2, storeKey, clean] of specs) {
       const v = msg[field2];
       if (v === undefined || v === null) continue;
-      const patch = {};
       // card 的 welcome 字段叫 card、store 键是 CARD_KEY（= 'card'）
       const k = storeKey || field2;
+      if (k === 'entries' && hasCanonicalByChar()) continue; // 权威设置优先，别用会话视图覆盖
+      const patch = {};
       patch[k] = clean(v);
-      if (k === 'entries') patch.byChar = null;          // v1 视图作废，强制按干员重建
+      if (k === 'entries') patch.byChar = null;          // 只有没有权威设置时，才用服务端视图重建
       if (k === 'notOwned') patch.notOwnedChars = null;
       target.set(patch);
       adopted = true;

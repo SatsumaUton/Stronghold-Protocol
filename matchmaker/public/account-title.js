@@ -800,6 +800,12 @@
           // 应用服务端版本时不触发再次上传（否则会把刚写回的数据重复 PUT、白涨版本）
           applyingRemote = true;
           try { localStorage.setItem(key, JSON.stringify(r.body.server.payload)); } finally { applyingRemote = false; }
+          // ★ 2026-12-03（玩家 12：保存的干员调配被还原）：
+          //   以前只把服务端那份写回 localStorage，游戏页的 store 仍停在内存里那份「新值」——
+          //   界面显示的和云端保存的分叉。下一次任何改动都会再推一遍那份被服务端拒绝的数据，
+          //   于是一直 409、看起来像「保存后被还原」。落盘后必须像 pullPrefs 一样广播，让
+          //   store 从 localStorage（服务端那份）重读。
+          try { window.dispatchEvent(new Event('sp-prefs-pulled')); } catch { /* ignore */ }
           setSyncState('idle');
         } else setSyncState('error');
       } catch { setSyncState('error'); }

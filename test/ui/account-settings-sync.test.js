@@ -62,3 +62,26 @@ test('两个设备同时改不会静默丢数据：PUT 带 baseVersion，409 时
   assert.match(TITLE, /r\.status === 409/, '客户端要处理 409 冲突');
   assert.match(TITLE, /localStorage\.setItem\(key, JSON\.stringify\(r\.body\.server\.payload\)\)/, '409 时采纳服务端那份并落盘');
 });
+
+// 玩家 12「保存的干员调配被还原」（2026-12-03）：v1 载荷只有 entries（按某个版本的棋盘 id），
+// 不能拿它把按干员的 byChar 覆盖成空表；否则界面回落默认，且下一次推送经 mass_removal_guard 409。
+test('云端下发的 v1 载荷不能把已有的 byChar 清空', () => {
+  assert.match(BRIDGE, /if \(loadout && loadout\.v === 2\) patch\.byChar = byChar;/,
+    '只有 v2 才直接采用 byChar；v1 交给迁移路径');
+});
+
+test('mass_removal_guard 按载荷形态取真正的设置表（v2 数 byChar）', () => {
+  assert.match(ACCOUNT, /const countOf = \(p\) =>/, '服务端要统一计数');
+  assert.match(ACCOUNT, /p\.v === 2 && p\.byChar/, 'v2 用 byChar（entries 只是旧版本视图）');
+  assert.match(ACCOUNT, /const newN = countOf\(body\.payload\)/, '新载荷也按同一规则计数');
+});
+
+// 409 只把服务端那份写回 localStorage，游戏页 store 还停在内存里的「新值」→ 界面与云端分叉，
+// 下一次改动继续推那份被拒绝的数据。落盘后要像 pullPrefs 一样广播 sp-prefs-pulled。
+test('409 采纳服务端那份后要广播，让 store 重读（避免界面与云端分叉）', () => {
+  assert.match(
+    TITLE,
+    /finally \{ applyingRemote = false; \}[\s\S]{0,600}dispatchEvent\(new Event\('sp-prefs-pulled'\)\)/,
+    '409 写回 localStorage 之后要广播 sp-prefs-pulled',
+  );
+});

@@ -28,7 +28,13 @@ export function adoptCloudSettings() {
       const byChar = parseStoredByChar(loadout);
       const ops = parseStoredOps(loadout);
       const patch = {};
-      if (byChar) patch.byChar = byChar;
+      /**
+       * ★ 2026-12-03：只有 v2 才直接采用 byChar。v1（只有 entries，按**某个版本**的棋盘 id）
+       *   不是按干员的设置 —— 以前 parseStoredByChar(v1) 返回 `{}`，这里照设，等于把已有的
+       *   byChar 清空，界面随即回落默认（玩家看到的「被还原」）。v1 交给 migrateSettings
+       *   的迁移路径，或等下一次 v2 落盘，绝不在这里用空表覆盖。
+       */
+      if (loadout && loadout.v === 2) patch.byChar = byChar;
       if (ops) patch.ops = obj(ops);
       if (Object.keys(patch).length) loadoutStore.set(patch);
     }

@@ -2124,8 +2124,22 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
           try {
             const [op] = await db().query('SELECT payload FROM user_prefs WHERE user_id = ? AND domain = ?', [u.id, domain]);
             const oldP = typeof op[0].payload === 'string' ? decodePrefPayload(op[0].payload) : op[0].payload;
-            const oldN = Object.keys((oldP && oldP.entries) || {}).length;
-            const newN = Object.keys((body.payload && body.payload.entries) || {}).length;
+            /**
+             * 2026-12-03（玩家 12：保存的干员调配被还原）：
+             *   v2 的权威设置按干员存在 `byChar`，`entries` 只是给旧版本客户端的视图（还可能缺省 / 只是
+             *   某一版本的子集）。以前这里只数 `entries`，于是一份「v2 但没带 entries」或「entries
+             *   是子集」的正常载荷会被当成大量删除而 409 —— 客户端再把云端旧值写回，玩家看到「被还原」。
+             *   按载荷形态取真正的设置表：v2 用 byChar，v1 用 entries。
+             */
+            const countOf = (p) => {
+              if (!p || typeof p !== 'object') return 0;
+              const map = p.v === 2 && p.byChar && typeof p.byChar === 'object'
+                ? p.byChar
+                : (p.entries && typeof p.entries === 'object' ? p.entries : {});
+              return Object.keys(map).length;
+            };
+            const oldN = countOf(oldP);
+            const newN = countOf(body.payload);
             if (oldN >= 4 && newN < Math.ceil(oldN / 2)) {
               return sendJson(res, 409, { ok: false, error: 'mass_removal_guard', server: { payload: oldP, version: cur } });
             }
