@@ -9442,3 +9442,15 @@ docs-consistency + docs-paths 32/32
 | official 主题素材类测试红了 | 本地提取物还是 0.4.1 客户端的（theme.json 无 skinLightColor / fx index 无新条目） | §9.67 数据侧 |
 | 观战席出现两条同账号记录 | 0.4.1 遗留 spectate 旧流程尾巴（已修） | §9.67 遗留 bug 1 |
 | 对局内效果栏/暂停按钮压住 | 效果栏方案换成上游 --gm-cd-foot 了 | §9.67 效果栏 |
+
+#### 0.4.2 上线结果（2026-12-05 00:30 前后）
+
+| 步骤 | 结果 |
+|---|---|
+| 镜像 node-1（server/shared/public/js… + css/i18n 穿透 shared） | 完成；`deploy/check-node1-drift.mjs` 放行项之外 0 差异；server 全树 621 文件 hash 抽验 0 漂移 |
+| sync-nodes --apply（node-2..30） | 复制 3103 个文件，复检 **共 0 处差异** |
+| data 切换 | `shared/data`：assets.json（+52 键、voiceChars/voiceJpChars=248、hash 重算）、char-names.json（370 条）、v3_1_1/ 16 文件、v3_1 config/waves、card-roster——全部 additive，旧代码兼容，即时生效 |
+| 滚动重启（§9.9 纪律） | rolling-restart（手动 3 轮 + 每 30 分钟计划任务）：空房节点全部转 0.4.2；**node-1 带对局（rooms=1 matches=1）按纪律暂缓**，计划任务等它空闲后自动转 |
+| 健康抽查 | node-2..30 `healthz app=0.4.2`；日志：`[versions] act3autochess@V3_1_1 (第三期下半, default)`、`v3_1_1 data loaded (16 files)`、`[persist] checkpoints on`；**重启后 error 日志无新条目**（文件尾全是升级前时间戳的旧条目） |
+| HTTP 抽查 | /data/assets.json、/data/char-names.json、/data/versions/act3autochess-v3_1_1/config.json、/js/ui/cover.js、/js/screens/game.js、/i18n/{en,ja,ko,zh-TW}.json 全 200（cover.js 已是 .v2 引用版） |
+
