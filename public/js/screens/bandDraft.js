@@ -84,17 +84,21 @@ export function BandOffNote({ names = [] }) {
 }
 
 /**
- * Bands selectable in a mode (modeTypeList contains the mode's type), sorted by sortId.
+ * Bands selectable in a mode (modeTypeList contains the mode's type; 规程 also turns bands off per mode, `inactiveModeIds`:
+ * 30 strategies are not offered in 极速模拟 — the server refuses them, server/match/gamedata.js bandAllowed; GitHub #1048),
+ * sorted by sortId.
  * @param {any[]} bands
  * @param {string|null} modeType 'SINGLE'|'MULTI'
+ * @param {string|null} [modeId] the room's mode
  */
-export function allowedBands(bands, modeType, disableDuckLord = false) {
+export function allowedBands(bands, modeType, disableDuckLord = false, modeId = null) {
   const sid = (b) => (Number.isFinite(b.sortId) ? b.sortId : 99);
   return (Array.isArray(bands) ? bands : [])
-    // 「禁用鸭爵策略」(5–20 人大厅的实验选项) 在这里把鸭爵从候选里去掉：
+    // 「禁用鸭爵策略」（5–20 人大厅的实验选项）在这里把鸭爵从候选里去掉——
     // 服务端 gd.disableDuckLord 已经生效，前端也必须一致，否则玩家还能看到并选中一个服务端会拒的策略。
     .filter((b) => b && !(disableDuckLord === true && b.bandId === 'band_ducklord')
-      && (!modeType || !Array.isArray(b.modeTypeList) || b.modeTypeList.includes(modeType)))
+      && (!modeType || !Array.isArray(b.modeTypeList) || b.modeTypeList.includes(modeType))
+      && !(modeId && Array.isArray(b.inactiveModeIds) && b.inactiveModeIds.includes(modeId)))
     .sort((a, b) => sid(a) - sid(b) || (a.bandId < b.bandId ? -1 : a.bandId > b.bandId ? 1 : 0));
 }
 
@@ -326,7 +330,7 @@ export function BandDraftScreen({ held = null } = {}) {
   const solo = roomSolo || mode?.type === 'SINGLE' || String(pub?.modeId || '').includes('single');
   // 「禁用鸭爵策略」：只在 5–20 人大厅房生效（服务端 gd.disableDuckLord 同一条件）
   const disableDuckLord = !solo && pub?.playerCapacity > 4 && pub?.experimental?.disableDuckLord === true;
-  const bands = useMemo(() => allowedBands(gd.list('bands'), mode?.type || (solo ? 'SINGLE' : 'MULTI'), disableDuckLord), [gd.ready, mode?.type, solo, disableDuckLord, data.locale(), data.contentId()]);
+  const bands = useMemo(() => allowedBands(gd.list('bands'), mode?.type || (solo ? 'SINGLE' : 'MULTI'), disableDuckLord, pub?.modeId || null), [gd.ready, mode?.type, solo, disableDuckLord, pub?.modeId, data.locale(), data.contentId()]);
   // 本局的战场（左栏小地图，ui/stagePreview.js）与它的池说明
   const stage = pub?.stageId ? gd.stage(pub.stageId) : null;
   // 规程（第三期）在选策略这一步不再画战场小地图（维护者 2026-11-15）：
@@ -612,7 +616,7 @@ export function BandDraftScreen({ held = null } = {}) {
       status=${infoStatus ? html`<span class=${cx('minfo-dlg__turn', `is-${infoStatus.tone}`)}>
         <${Icon} name=${infoStatus.tone === 'mint' ? 'check' : 'hourglass'} />${infoStatus.text}${infoStatus.secs != null ? html`<b class="num">${infoStatus.secs}s</b>` : null}
       </span>` : null} />
-        <${MatchBondDialog} bondId=${infoOpen ? bondId : null} onClose=${() => setBondId(null)} priv=${priv} banned=${info?.banned} off=${!!info?.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)}
+        <${MatchBondDialog} dimUnowned=${false} bondId=${infoOpen ? bondId : null} onClose=${() => setBondId(null)} priv=${priv} banned=${info?.banned} off=${!!info?.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)}
           echo=${pub?.echo || null} meId=${myId} />
         <${BondPlanPicker} open=${planOpen && canPlan} onClose=${() => setPlanOpen(false)} bonds=${planBonds} value=${myPlan}
           holders=${bondPlanHolders(players, myId)} off=${offBonds} busy=${planBusy} onPick=${pickPlan} />

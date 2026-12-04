@@ -29,7 +29,7 @@ export default [
         FormData: 'readonly', Blob: 'readonly', File: 'readonly', FileReader: 'readonly', URL: 'readonly',
         URLSearchParams: 'readonly', TextEncoder: 'readonly', TextDecoder: 'readonly', Image: 'readonly', Audio: 'readonly',
         ImageData: 'readonly', Path2D: 'readonly', CanvasRenderingContext2D: 'readonly', WebGL2RenderingContext: 'readonly',
-        WebGLRenderingContext: 'readonly', OffscreenCanvas: 'readonly', createImageBitmap: 'readonly',
+        WebGLRenderingContext: 'readonly', CSSAnimation: 'readonly', CSSKeyframesRule: 'readonly', Animation: 'readonly', OffscreenCanvas: 'readonly', createImageBitmap: 'readonly',
         AudioContext: 'readonly', AudioBuffer: 'readonly', AudioWorkletNode: 'readonly', OfflineAudioContext: 'readonly',
         VideoFrame: 'readonly', FontFace: 'readonly', CSS: 'readonly', DOMParser: 'readonly', XMLSerializer: 'readonly',
         Notification: 'readonly', WebSocket: 'readonly', Worker: 'readonly', BroadcastChannel: 'readonly',
