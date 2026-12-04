@@ -626,7 +626,9 @@ test('official versions (DESIGN §35.23): the cards of the version shown, the wa
   assert.ok(byClass(failed, 'diff-card').every((c) => c.props.disabled === true));
   // the lobby: the version only on a server that enables versions; the shown difficulty (the fallback) is the one sent
   // — create() resolves it into `difficulty` (深潜房也带 version（服务端用 ECHO_VERSIONS 白名单校验）)
-  assert.match(lobbySrc, /mode, difficulty, \.\.\.\(testMode && asTest \? \{ test: true \} : \{\}\),[\s\S]{0,240}?\.\.\.\(versions \? \{ version \} : \{\}\)/);
+  // 0.4.2（第三期下半）：深潜房用 echoLobbyVersion（房间 → 大厅 → 第二期下半），普通房仍是大厅版本
+  assert.match(lobbySrc, /const createVersion = variant === 'deepecho' \? echoLobbyVersion\(store\.getState\?\.\(\) \|\| \{\}\) : version;/);
+  assert.match(lobbySrc, /mode, difficulty, \.\.\.\(testMode && asTest \? \{ test: true \} : \{\}\),[\s\S]{0,500}?\.\.\.\(versions \? \{ version: createVersion \} : \{\}\)/);
   assert.match(lobbySrc, /: \(mode === 'solo' \? shownSolo : shownCoop\);/);
   assert.match(lobbySrc, /const shownSolo = fallbackDifficulty\(solo, difficulty\);/);
   assert.match(lobbySrc, /const pickDifficulty = \(d\) => \{ setDifficulty\(d\); savePref\('lobby\.difficulty', d\); \};/, 'the pref changes only on a pick');

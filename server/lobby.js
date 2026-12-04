@@ -2179,6 +2179,9 @@ case 'room.list': return this.roomList(msg);
     const room = norm.length === ROOM_CODE_LEN ? this.rooms.get(norm) : undefined;
     if (!room) return fail(ERR.ROOM_NOT_FOUND);
     if (room.test && testAck !== true) return fail(ERR.TEST_CONFIRM);
+    // 这个会话原本在这间房观战吗？落座前会撤掉自己的观战席（一人一条记录），
+    // 但它见过切换版本投票，投票被这次落座取消时要照样收到提示（voidVersionVote 的 also）。
+    const wasSpectator = !!(room.spectatorOf(session.playerId) || room.hiddenSpectatorOf(session.playerId));
     const cur = this.roomOf(session);
     // idempotent for members; a spectator of this room goes on below: it may take a free player seat (header)
     // ★ 2026-11-06：**只有真的坐着**才算 idempotent。若会话仍挂在本房间、座位却已经没了
@@ -2308,8 +2311,10 @@ case 'room.list': return this.roomList(msg);
       return fail(ERR.ROOM_FULL);
     }
     // a human takes a player seat: the version vote is void (header "Official versions") — before the seat is taken, so
-    // its toast reaches the members who saw the vote (a spectator sitting down too), never a joiner who did not
-    if (room.versionVote) this.voidVersionVote(room, 'members');
+    // its toast reaches the members who saw the vote (a spectator sitting down too), never a joiner who did not.
+    // A spectator sitting down has just been dropped from the spectator list (one record per identity), so it is also
+    // named explicitly: it saw the vote and must still get the toast.
+    if (room.versionVote) this.voidVersionVote(room, 'members', '', wasSpectator ? [session] : null);
     if (cur) {
       this.removeMember(cur, session.playerId, { reason: 'switch' });
       // 同 create：换到别的房间时，旧房若已没人（只剩 AI、没有对局在跑）就当场收掉，不留空壳房
@@ -3361,8 +3366,10 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
    * started; every member), `cancelled` (by the host; everyone but the host). A declined or expired vote holds the next
    * proposal back versionRetryMs. room.state is broadcast — but for `members`: every such caller broadcasts it next.
    * @param {Room} room @param {'declined' | 'expired' | 'members' | 'cancelled'} reason @param {string} [name]
+   * @param {any[] | null} [also] extra sessions to toast even though they are no longer in the room's seats /
+   *   spectators (a spectator that has just sat down: its spectator row was dropped first)
    */
-  voidVersionVote(room, reason, name = '') {
+  voidVersionVote(room, reason, name = '', also = null) {
     const vote = room.versionVote;
     if (!vote) return;
     clearTimeout(vote.timer);
@@ -3376,7 +3383,11 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
         : reason === 'cancelled' ? msg('创建者取消了切换版本投票')
           : msg('同盟成员有变动，切换版本投票已取消');
     const toast = { t: 'm.toast', kind: reason === 'cancelled' ? 'info' : 'warn', ...wireMessage(text) };
-    if (reason !== 'cancelled') { this.broadcastRoom(room, toast); return; }
+    if (reason !== 'cancelled') {
+      this.broadcastRoom(room, toast);
+      if (Array.isArray(also)) for (const s of also) { try { if (s) sendSession(s, toast); } catch { /* ignore */ } }
+      return;
+    }
     for (const s of [...room.seats, ...room.spectators]) if (s && !/** @type {any} */ (s).isBot && s.playerId !== room.hostId) this.sendToPlayer(room, s.playerId, toast);
   }
 
@@ -3435,6 +3446,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       if (s.card && !this.cardAllowed(room, s.card)) s.card = null;
     }
     this.log.info(`[lobby] ${room.code} version → ${version} (${how})`);
+    this.roomListCache = null;
     this.broadcastState(room);
     return OK;
   }
@@ -3566,6 +3578,9 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
   quickMatch(session, { difficulty, seats, rules, variant, version } = {}) {
     // 「深渊回响」（深潜）：自己的匹配池。深潜房只和深潜房配，普通房永远进不来（反之亦然）。
     const wantVariant = variant === 'deepecho' ? 'deepecho' : null;
+    // 版本也是匹配池的一维（2026-12-05，第三期下半）：大厅选的版本带进匹配，不会把人配进另一个版本的
+    // 匹配房，也不会把两个版本的人凑进同一局；不传版本的旧客户端按本服默认版本。
+    const wantVersion = typeof version === 'string' && version ? version : this.defaultVersion();
     if (session.adminId !== true && !maintenanceGate().match) return fail(ERR.MATCH_DISABLED);
     if (this.roomOf(session)) return fail(ERR.SESSION_IN_USE, 'already in a room');
     const asked = DIFFICULTIES.includes(difficulty) ? difficulty : null;
@@ -3592,6 +3607,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     for (const room of this.rooms.values()) {
       if (!room.matchmaking || room.mode !== 'coop') continue;
       if ((room.variant === 'deepecho') !== (wantVariant === 'deepecho')) continue;
+      // 同名版本才算同一个池（room.state.version 缺省 = 第二期下半）
+      if ((room.version || DEFAULT_VERSION) !== wantVersion) continue;
       if (!this.roomOpen(room)) continue;
       // ★ 2026-11-28：roomOpen 现在也包含「已开局但还能观战」的房 —— 多人匹配**绝不能**把人配进去，
       //   它只该匹配「还没开局、有空位」的房（否则 join 会拿 ROOM_STARTED）。
@@ -3611,7 +3628,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     // ★ 2026-11-21：把建房者大厅选的版本带进队列（房间默认版本 = 他所在大厅的版本）
     const queued = this.quickEnqueue(session, {
       difficulty: asked, seats, rules, wantMulti, wantFour, wantExperimental, variant: wantVariant,
-      version: typeof version === 'string' && version ? version : null,
+      version: wantVersion,
     });
     // 排队失败（游客 / 维护开关）要原样返回，不能套进 reply，否则前端只看得到 ok:true
     if (queued && queued.error) return queued;
@@ -3651,7 +3668,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       // 「深渊回响」（深潜）：池键多一维，深潜与普通同盟不混坐
       variant: variant === 'deepecho' ? 'deepecho' : null,
       // ★ 2026-11-21：建房者大厅选的版本（建房时作为 askedVersion 用）
-      version: typeof version === 'string' && version ? version : null,
+      // 2026-12-05：版本同时是池键的一维（sweepQuickQueue），不传按本服默认版本
+      version: typeof version === 'string' && version ? version : this.defaultVersion(),
       // 池键：难度 + 人数 + 规则。'standard' / 'experimental' 不能混坐（规则不一样打不了）。
       capacity,
       standard: !wantExperimental,
@@ -3668,7 +3686,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       return { state: 'matched', code: entry.room.code, difficulty: entry.room.difficulty, capacity: entry.room.capacity };
     }
     const pool = [...(this.quickQueue?.values() || [])]
-      .filter((x) => !x.room && x.difficulty === entry.difficulty && x.capacity === entry.capacity && x.standard === entry.standard && (x.variant || null) === (entry.variant || null))
+      .filter((x) => !x.room && x.difficulty === entry.difficulty && x.capacity === entry.capacity && x.standard === entry.standard
+        && (x.variant || null) === (entry.variant || null) && (x.version || null) === (entry.version || null))
       .sort((a, b) => a.createdAt - b.createdAt);
     const waiting = pool.length;
     const position = pool.findIndex((x) => x.ticket === entry.ticket) + 1;
@@ -3718,7 +3737,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     }
     const pools = new Map();
     for (const entry of this.quickQueue.values()) {
-      const key = `${entry.difficulty || 'any'}|${entry.capacity}|${entry.standard ? 'std' : 'exp'}|${entry.variant || 'std'}`;
+      // 池键：难度 + 人数 + 规则 + 模式（深潜/同盟）+ 版本（2026-12-05，第三期上下各自成局）
+      const key = `${entry.difficulty || 'any'}|${entry.capacity}|${entry.standard ? 'std' : 'exp'}|${entry.variant || 'std'}|${entry.version || ''}`;
       if (!pools.has(key)) pools.set(key, []);
       pools.get(key).push(entry);
     }

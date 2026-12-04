@@ -21,10 +21,10 @@ const VERSION = 'act3autochess@V3_1';
 const CODE = 'PRST';
 
 /** A lobby whose `versions` service keeps the version's set the way server/versions.js does. */
-function versionLobby() {
+function versionLobby(version = VERSION, versionCs = VERSION_CS) {
   const registry = new SessionRegistry();
   const versions = {
-    content: (id) => (id === VERSION ? Object.freeze({ cs: VERSION_CS, vanilla: true, version: id, plugins: Object.freeze([]) }) : null),
+    content: (id) => (id === version ? Object.freeze({ cs: versionCs, vanilla: true, version: id, plugins: Object.freeze([]) }) : null),
     data: () => DATA,
     available: () => true,
   };
@@ -94,3 +94,33 @@ test('lobbyState 仍导出本文件依赖的东西', () => {
   assert.equal(typeof roomDoc, 'function');
   assert.ok(Array.isArray(SESSION_FIELDS));
 });
+
+test('第三期下半（V3_1_1）的深潜房同样恢复自己的内容集与版本', () => {
+  const VERSION311 = 'act3autochess@V3_1_1';
+  const CS311 = 'f1'.repeat(32);
+  const seat = { seat: 0, playerId: 'p_host', name: 'H', isBot: false, ready: false, left: false, connected: true, skins: {} };
+  const code = 'P311';
+  const doc = {
+    v: LOBBY_DOC_VERSION, kind: 'local', savedAt: Date.now(),
+    sessions: [sessionDoc('p_host', code)],
+    rooms: [{
+      code, mode: 'coop', difficulty: 'HARD', aiPicksLast: false, hostId: 'p_host', capacity: 4, version: VERSION311,
+      variant: 'deepecho', experimental: null, source: 'private', ownerKey: null, ownerKeys: null,
+      matchKey: null, matchKeys: null, matchCount: 1, createdAt: Date.now(), ttlMs: null, noExpire: false, adminCreated: false,
+      matchLive: true, liveRound: 1, livePhase: 'PREP', maxSpectators: 2,
+      seats: [seat, null, null, null],
+      spectators: [],
+      match: { kind: 'local', id: 'L.P311.1.1', seed: 9, matchNo: 1, round: 1, phase: 'PREP' },
+    }],
+  };
+  const { lobby, registry } = versionLobby(VERSION311, CS311);
+  const out = restoreLobby({ doc, registry, lobby, log: quiet });
+  assert.equal(out.ok, true, `restoreLobby 应当成功（${out.reason ?? ''}）`);
+  const room = lobby.rooms.get(code);
+  assert.ok(room, '房间在 lobby.rooms 里');
+  assert.equal(room.version, VERSION311, '版本跟着房间一起恢复');
+  assert.equal(room.variant, 'deepecho', '深潜标记一起恢复');
+  assert.equal(room.content?.cs, CS311, '内容集是第三期下半自己的，不是默认版本的 vanilla');
+  assert.equal(out.matches.length, 1);
+});
+

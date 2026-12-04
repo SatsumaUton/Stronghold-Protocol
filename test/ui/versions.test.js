@@ -122,6 +122,28 @@ test('inPeriodOrder: version lists run 第一期 → 第二期 → 第三期, �
   for (const v of VERSIONS) assert.ok(V.VERSION_PERIODS[v.id], `${v.id} has an official period`);
 });
 
+test('echoLobbyVersion: 深潜榜/我的最佳跟房间版本，其次大厅版本（支持深潜时），否则第二期下半', () => {
+  const list = V.sanitizeVersions([
+    { id: 'act2autochess', cs: CS('a') },
+    { id: 'act1autochess', cs: CS('b') },
+    { id: 'act3autochess@V3_1', cs: CS('c') },
+    { id: 'act3autochess@V3_1_1', cs: CS('d'), default: true },
+  ]);
+  const V311 = 'act3autochess@V3_1_1';
+  const V31 = 'act3autochess@V3_1';
+  // a room's version comes first (the board is written by the room's version)
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: V311, room: { version: V31 } }), V31);
+  // outside a room: the lobby's choice when it supports deep echo
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: V311 }), V311);
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: V31 }), V31);
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: 'act2autochess' }), 'act2autochess');
+  // no preference: the server's default (第三期下半), not a hard-coded 第二期下半
+  assert.equal(V.echoLobbyVersion({ versions: list }), V311);
+  // a version without deep echo falls back to 第二期下半 (no board of its own)
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: 'act1autochess' }), 'act2autochess');
+  assert.equal(V.echoLobbyVersion({}), 'act2autochess');
+});
+
 test('the client renders no research texts of the data (spec / implFormula / howToPlay / note)', () => {
   const files = [];
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.js')) files.push(p); } };

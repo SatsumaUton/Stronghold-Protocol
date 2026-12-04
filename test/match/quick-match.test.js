@@ -5,7 +5,7 @@
 //   2. **找不到就排队等**（维护者 2026-11-02：不要替玩家开一间房让他在房间里等）——
 //      返回 { queued: true, ticket, state }，前端停在「搜寻中」界面轮询 room.quickState；
 //   3. 已经在一个房间里就拒绝（页面只在大厅显示这个按钮）。
-// 成形由 sweepQuickQueue 负责：池（难度 + 人数 + 规则）里等够 capacity 个人，或者最老的一个
+// 成形由 sweepQuickQueue 负责：池（难度 + 人数 + 规则 + 模式 + 版本）里等够 capacity 个人，或者最老的一个
 // 等满 MATCHMAKING_TIMEOUT_MS。成形后第一个人当房主建房、其余人加入，然后**立刻开局**
 // （forceStartMatchmaking），所以玩家不用再在房间里点开始。
 import { test } from 'node:test';
@@ -300,4 +300,94 @@ test('匹配中的房间不会被解散计时扫走', () => {
   room.createdAt = 0;
   lobby.sweepOldRooms();
   assert.equal(room.disposed, false, '匹配中的房间保留');
+});
+
+// -------------------------------------------------- 版本是匹配池的一维（0.4.2 第三期下半） ----------------------------------
+
+const V31 = 'act3autochess@V3_1';
+const V311 = 'act3autochess@V3_1_1';
+
+/** A match class for the version rooms of these tests (the lobby runs it in place; no version host here). */
+class FakeMatch {
+  constructor(opts) { this.opts = opts; }
+  start() {}
+  dispose() {}
+}
+
+/** A lobby offering 第二期下半 / 第三期上 / 第三期下半, with the data calls a quick match needs. */
+function versionLobby() {
+  const ids = ['act2autochess', V31, V311];
+  const cs = (id) => (id === 'act2autochess' ? 'a0' : id === V31 ? 'e1' : 'f1').repeat(32);
+  const versions = {
+    ids,
+    defaultId: 'act2autochess',
+    nonDefault: [V31, V311],
+    isEnabled: (id) => ids.includes(id),
+    available: () => true,
+    content: (id) => (!ids.includes(id) ? null : Object.freeze({
+      cs: cs(id), vanilla: true, ...(id === 'act2autochess' ? {} : { version: id }), plugins: Object.freeze([]),
+    })),
+    data: () => ({}),
+    offered: () => ['NORMAL', 'HARD', 'ABYSS'],
+    modesOf: () => [],
+    laddered: () => false,
+  };
+  return new Lobby({ registry: new SessionRegistry(), log: silent, versions, MatchClass: FakeMatch });
+}
+
+test('版本是匹配池的一维：第三期下与第三期上各自成局，不会凑进同一间房', () => {
+  const lobby = versionLobby();
+  const q311 = ['A', 'B', 'C', 'D'].map((n) => lobby.quickMatch(player(n), { difficulty: 'NORMAL', version: V311 }));
+  const q31 = ['E', 'F', 'G', 'H'].map((n) => lobby.quickMatch(player(n), { difficulty: 'NORMAL', version: V31 }));
+  assert.equal(q311[3].reply.state.waiting, 4, '第三期下的池只有 4 人');
+  assert.equal(q31[3].reply.state.waiting, 4, '第三期上的池只有 4 人（不是 8）');
+  lobby.sweepQuickQueue();
+  assert.equal(lobby.rooms.size, 2, '两个版本各自成局');
+  assert.deepEqual([...lobby.rooms.values()].map((r) => r.version).sort(), [V31, V311].sort());
+});
+
+test('深潜匹配同样按版本分池：第三期下与第三期上不会互相凑局', () => {
+  const lobby = versionLobby();
+  const a = lobby.quickMatch(player('D1'), { difficulty: 'HARD', seats: 'four', rules: 'standard', variant: 'deepecho', version: V311 });
+  const b = lobby.quickMatch(player('D2'), { difficulty: 'HARD', seats: 'four', rules: 'standard', variant: 'deepecho', version: V31 });
+  assert.equal(a.reply.state.waiting, 1);
+  assert.equal(b.reply.state.waiting, 1);
+});
+
+test('匹配房也按版本：第三期下的匹配不会把第三期上的人拉进来，同版本照常加入', () => {
+  const lobby = versionLobby();
+  const host = player('Host');
+  assert.deepEqual(lobby.create(host, { mode: 'coop', difficulty: 'NORMAL', version: V31 }), { ok: true });
+  const room = lobby.roomOf(host);
+  lobby.setListed(host, { listed: true });
+  lobby.matchmaking(host, { on: true });
+
+  const other = player('Other');
+  const res = lobby.quickMatch(other, { difficulty: 'NORMAL', version: V311 });
+  assert.equal(res.reply.queued, true, '不同版本只排队，不进那间房');
+  assert.equal(lobby.roomOf(other), null);
+
+  const same = player('Same');
+  const joined = lobby.quickMatch(same, { difficulty: 'NORMAL', version: V31 });
+  assert.equal(joined.reply.joined, true);
+  assert.equal(joined.reply.code, room.code, '同版本进入正在匹配的房');
+});
+
+test('公开同盟 / 公开深潜列表带房间版本：第三期下半显示第三期下半', () => {
+  const lobby = versionLobby();
+  const host = player('Host');
+  assert.deepEqual(lobby.create(host, { mode: 'coop', difficulty: 'HARD', version: V311 }), { ok: true });
+  const room = lobby.roomOf(host);
+  lobby.setListed(host, { listed: true });
+  let rows = lobby.roomList().reply.rooms;
+  assert.equal(rows.find((r) => r.code === room.code)?.version, V311, '同盟列表行带版本');
+
+  const echo = player('Dive');
+  assert.deepEqual(lobby.create(echo, { mode: 'coop', difficulty: 'HARD', variant: 'deepecho', version: V311 }), { ok: true });
+  const dive = lobby.roomOf(echo);
+  lobby.setListed(echo, { listed: true });
+  rows = lobby.roomList({ variant: 'deepecho' }).reply.rooms;
+  const row = rows.find((r) => r.code === dive.code);
+  assert.equal(row?.version, V311, '公开深潜行带版本');
+  assert.equal(row?.variant, 'deepecho');
 });

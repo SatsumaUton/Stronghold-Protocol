@@ -9547,3 +9547,29 @@ docs-consistency + docs-paths 32/32
 - **`.github/workflows/ci.yml`** 在 0.4.2 合并里漏掉了上游改动（20 分钟超时、node 24 guards 车道、独立 golden job、`npm run test` 的 shard 注释）。取上游 0.4.2 版本（与合成树 `3180640e3` 逐字节一致），`test/ci.test.js` 15/15。
 - 仍未对齐的既有项：`data/ci-shards.json` 里 `test/content/echo-counter-023.test.js` 是私有仓库 / 已删除的测试，公开树里报「weighs files that are not test files」（`test/ci-shards.test.js`）；需在私有测量环境重测后再更新，本次不动。
 
+
+### 9.71 第三期下半（V3_1_1）在匹配 / 公开房 / 断点续玩 / 深潜的适配（2026-12-05）
+
+**检查范围**：大厅版本、匹配池、公开同盟、跨节点公开列表、断点续玩（重启读档 / 账号恢复 / 24 小时单人深潜）、深渊回响的创建 / 匹配 / 公开深潜 / 排行榜 / 对局记录。
+
+**结论**：通用版本设施（`VERSIONS`、welcome、房间内容集、版本宿主、`room.create` / `room.list`、断点续玩存档）都以版本 id 为参数，V3_1_1 不需要枚举或白名单；`LOBBY_DEFAULT_VERSION` 已是 V3_1_1，`ECHO_VERSIONS` 已含 V3_1_1。但仍有 3 处「只有第二期下半」的旧假设：
+
+| 位置 | 问题 | 修复 |
+|---|---|---|
+| `server/lobby.js` `quickMatch` / `quickEnqueue` / `sweepQuickQueue` / `quickQueueState` | 版本只用于最终建房，**不参与匹配池**；不同版本的人会互相成局，V3_1_1 的玩家可能被拉进 V3_1（或更早版本）的匹配房 | 版本成为池的一维：只进同版本的匹配房；队列按 `难度｜人数｜规则｜模式｜版本` 分组；等待人数 / 位置按本版本统计 |
+| `public/js/ui/stats.js` `buildRecord` / `buildQuitRecord` | 深潜记录被强制记成「第二期下半」（2026-11-05 的旧规则，那时深潜只支持默认版）；V3_1 / V3_1_1 的深潜成绩进错统计与「我的最佳」 | 深潜和普通对局一样按房间版本记；默认版本仍不写 `version` |
+| `public/js/screens/lobby.js` `EchoSelect`（以及未被引用的 `screens/echoLobby.js`） | 深潜榜初始版本直接读 localStorage，偏好为空时落到硬编码的 `act2autochess`：新浏览器 / V3_1_1 大厅看到的是第二期下半榜，「我的最佳」也按错版本过滤 | 新增 `versions.js echoLobbyVersion()`：房间版本 → 大厅版本（支持深潜时）→ 第二期下半；榜与「我的最佳」跟随它，并在大厅版本变化时同步 |
+| `public/js/screens/lobby.js` 深潜建房 / 快速匹配 | 建房和 `room.quickMatch` 一律带大厅版本：大厅停在不支持深潜的版本时，服务端的「不支持就退回默认版本」回退永远走不到，玩家只会拿到 `VERSION_UNSUPPORTED` | 深潜路径改用 `echoLobbyVersion()`（房间 → 大厅 → 第二期下半），与榜单选版一致；普通房仍用大厅版本 |
+
+**已验证无需改动**：
+
+- **公开同盟**：`roomList` 每一行都带 `version`（2026-11-21 起跨版本显示）；跨节点 `matchmaker/openRooms.cjs` 的 `pickOpenRoom` 也带 version；客户端 `ui/roomList.js` 用 `versionLabel` 显示版本徽章。
+- **跨节点匹配服务**：`matchmaker/server.js` 的排队 / 组队池本来就以 `normVersion` 为一维（`版本｜人数｜模式`），V3_1_1 直接可用；`/mm/api/rooms/open` 的公开房也带 version。
+- **断点续玩**：`server/persist/lobbyState.js` 的 `roomDoc` / `roomFrom` 保存并恢复 `version / variant / echoCfg / modeId`；版本房恢复时用**自己版本**的内容集；账号恢复按账号 / 座位，与版本无关。新增 V3_1_1 深潜房读档测试。
+- **深渊回响**：`ECHO_VERSIONS`、创建 / 切换守卫、榜单键 `dive:board:<难度>:<版本>`、公开深潜的 variant 列表、跨版本战场池都按版本；V3_1_1 的敌池**故意不重复并入**（与 V3_1 同表，双前缀会破坏波次单调，见 §9.67）。
+- 后台 / 控制台 `VERSION_LABELS` 已含 V3_1_1（§9.67）。
+
+**测试**：`quick-match` 26（新增版本池、匹配房、公开同盟 / 公开深潜列表 4 条）、`lobby-versions` 30、`stats-echo-record` / `versions` / `echo-*` / `dive-*` 相关 195、`persist/version-content-restore`（新增 V3_1_1 深潜读档）、观战一批 48，全绿；建房单测用 `SP_GATE_IGNORE=1`。
+
+> 部署：`server/lobby.js` 与 `public/js/*` 需 sync-nodes 分发；server 变更要**重启空闲节点**才生效（node-1 带对局时按 §9.9 等它结束）。
+
