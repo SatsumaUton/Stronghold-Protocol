@@ -9454,3 +9454,13 @@ docs-consistency + docs-paths 32/32
 | 健康抽查 | node-2..30 `healthz app=0.4.2`；日志：`[versions] act3autochess@V3_1_1 (第三期下半, default)`、`v3_1_1 data loaded (16 files)`、`[persist] checkpoints on`；**重启后 error 日志无新条目**（文件尾全是升级前时间戳的旧条目） |
 | HTTP 抽查 | /data/assets.json、/data/char-names.json、/data/versions/act3autochess-v3_1_1/config.json、/js/ui/cover.js、/js/screens/game.js、/i18n/{en,ja,ko,zh-TW}.json 全 200（cover.js 已是 .v2 引用版） |
 
+
+#### 0.4.2 资源补齐与精二立绘（2026-12-05）
+
+| 项 | 结果 |
+|---|---|
+| 更新包资源 | `Stronghold-Protocol-v0.4.2-update.zip` 的 `public/assets` 共 1165 文件 / 206MB；与 `shared/assets` 比对缺 318 个（新干员语音/立绘/spine、5 首 BGM、新特效与官方 fx 索引），全部拷入后复检 **1165/1165 一致，缺 0、不同 0**（复制 320 个 / 28MB，其中 2 个 `local/fx/{index,textures}.json` 用官方 0.4.2 版替换，旧版备份在 `backups/pre-upgrade-20261204/fx-index-before-042`） |
+| 新干员精二立绘 | 镜匠 `char_4169_caledo` / 截云 `char_4078_bdhkgt` / 莫菲丝 `char_4152_morphs` 的 `portrait_2`、`avatar_2` 随更新包已就位；另从官方资源镜像（yuanyan3060 / fexli，经 gh-proxy 与 raw）下载同名精二立绘与头像比对，**6/6 与更新包 sha256 完全一致**；副本与待上传清单在 `skin-upload/missing-e2-042/`（`upload-list.txt`） |
+| 资源站兜底 | 资源站 `assets.luobomiao.love` 对上述 3 位新干员的精二图仍返回 404（旧干员 200）——本服改为本地优先，`/assets/char/(portrait|avatar)/…_2.png` 实测 200；把 `skin-upload/missing-e2-042/` 上传到资源站后回源同样可用 |
+| 测试 | `test/assets-season-music` 的「计划化赛季音乐」用例对 `.cache` 官方 gamedata 增加了「无 act3autochess_boss bank（0.4.1 客户端）则跳过」的条件（同 fx/主题的缓存代差口径）；资源/语音/fx 相关测试 18 过 1 跳过 0 失败 |
+
