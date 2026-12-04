@@ -11,17 +11,21 @@ import {
 } from '../../server/match/match/echoBoard.js';
 
 const REG = 'act3autochess@V3_1';
+const REG2 = 'act3autochess@V3_1_1'; // 0.4.2 第三期下半
 
 test('榜键：默认版本用老键，其它版本带版本后缀', () => {
   assert.equal(echoBoardKeyFor('HARD'), 'dive:board:HARD');
   assert.equal(echoBoardKeyFor('HARD', DEFAULT_VERSION), 'dive:board:HARD');
   assert.equal(echoBoardKeyFor('HARD', REG), `dive:board:HARD:${REG}`);
+  assert.equal(echoBoardKeyFor('HARD', REG2), `dive:board:HARD:${REG2}`, '第三期下半有自己的榜');
+  assert.notEqual(echoBoardKeyFor('HARD', REG), echoBoardKeyFor('HARD', REG2), '两个规程版本不共榜');
   assert.equal(echoBoardKeyFor('nonsense'), 'dive:board:HARD', '未知难度退回 HARD');
   assert.equal(echoBoardKeyFor('ABYSS', ''), 'dive:board:ABYSS', '空版本按默认版本');
 });
 
 test('echoBoardVersion：过滤非法字符，坏值退回默认版本', () => {
   assert.equal(echoBoardVersion(REG), REG);
+  assert.equal(echoBoardVersion(REG2), REG2);
   assert.equal(echoBoardVersion('act3/@V3 1'), 'act3@V31', '斜杠与空格被剥掉');
   assert.equal(echoBoardVersion(''), DEFAULT_VERSION);
   assert.equal(echoBoardVersion(null), DEFAULT_VERSION);

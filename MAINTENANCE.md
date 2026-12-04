@@ -9464,3 +9464,19 @@ docs-consistency + docs-paths 32/32
 | 资源站兜底 | 资源站 `assets.luobomiao.love` 对上述 3 位新干员的精二图仍返回 404（旧干员 200）——本服改为本地优先，`/assets/char/(portrait|avatar)/…_2.png` 实测 200；把 `skin-upload/missing-e2-042/` 上传到资源站后回源同样可用 |
 | 测试 | `test/assets-season-music` 的「计划化赛季音乐」用例对 `.cache` 官方 gamedata 增加了「无 act3autochess_boss bank（0.4.1 客户端）则跳过」的条件（同 fx/主题的缓存代差口径）；资源/语音/fx 相关测试 18 过 1 跳过 0 失败 |
 
+
+#### 深渊回响 × 第三期下半（V3_1_1）适配（2026-12-05）
+
+**结论：运行时零改动即完成适配**，因为深潜的所有版本相关逻辑都走 `ECHO_VERSIONS` 与会话数据；本次补的是「锁住它」的测试与记录。
+
+| 项 | 结果 |
+|---|---|
+| 允许集 | `shared/versions.js` 的 `ECHO_VERSIONS = [DEFAULT_VERSION, act3autochess@V3_1, act3autochess@V3_1_1]`；大厅深潜版本入口、房间版本选择器、服务端 create/proposeVersion 白名单全部按它过滤，第三期下半自动出现在列表里（标签「第三期下半」） |
+| 默认版本 | `LOBBY_DEFAULT_VERSION`（0.4.2 起 = V3_1_1）支持深潜，所以**新开深潜房默认就是第三期下半**；`echoDefault` 的回退逻辑只在默认版本不受支持时退回 `DEFAULT_VERSION` |
+| 行为对照（同一 seed=11，真实 Match + 真实数据） | V3_1 与 V3_1_1 在深度 5/10/15/20/25/30/35/40 的波次只数、时限、Boss 节点逐项一致（5:16、10:17、15:26、20:116、25:Boss、30:134、35:Boss、40:160）；1–40 层全部 0 个未解析敌人、0 条错误日志 |
+| 战场池 | `tools/build-echo-stages.mjs` 的 VERSION_SLUGS 含 `act3autochess-v3_1_1`（与 V3_1 复用同一批地图，pools 不变：险境 19 / 绝境 19 / 深渊 16 / 标准 5，随包 10 条场地记录） |
+| 敌人池 | **敌池合并仍只取 4 个版本目录**（V3_1_1 与 V3_1 同季同敌表，双份 `v3_1_1:` 前缀会把同种怪重复计入，实测会让 16 层波次从 110 掉到 88、且破坏单调性）；V3_1_1 房自身的敌人表天然可用，跨版本注入按 base 分桶照旧 |
+| 悬赏池 | V3_1_1 的 `choices.json` 与 V3_1 的 135 张悬赏卡**同集**（effectId 无差异），深潜悬赏源无需新增；跨版本悬赏本就按 effectId 去重 |
+| 榜单 | 榜键 `dive:board:<难度>:<版本>` 通用，第三期下半独立成榜（初始为空，潜了就有）；明细里带 `version` |
+| 测试 | `test/match/dive-regulation` 参数化到两个规程版本（开房/战场池 + 深度扫 1/8/16/24/30 的波次全解析、只数单调）；`dive-board-version` 增加 V3_1_1 榜键/版本过滤用例；`echo-version-lock` 增加两个规程版本的 create/proposeVersion 允许用例。深潜全批 **134 通过 / 0 失败** |
+
