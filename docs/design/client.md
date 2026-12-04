@@ -1060,7 +1060,11 @@ before a send; an edit is written back through the map of the view it was made o
 `rebaseByChar` / `rebaseChars`), so an edit of a stale view is re-based, never filed under another version's operator;
 operators the view does not show are kept. A v1 store (by 第二期下半's chess ids) migrates through 第二期下半's
 `/data/chess.json`, fetched directly (`loadDefaultCharMap`, never through data.js, which may show another version);
-nothing is sent before it settles, and a store that could not migrate is not sent against another version's data. 自选
+nothing is sent before it settles, and a store that could not migrate is not sent against another version's data. A view
+adopted from a `welcome` (`session.loadout` / `notOwned`, with `welcome.loadoutCs` / `notOwnedCs`) is **not** the stored
+setting: it becomes `byChar` / `notOwnedChars` only through the map of exactly that content set (`shownContentCs`), never
+through 第二期下半's; while the page shows another set it stays a view — not persisted as v1, not sent — until its own
+data is on screen. 自选
 picks are per version (`diyModel.diyPrefKey`: `sp.pref.diy` for 第二期下半, `sp.pref.diy.<slug>` else; `diyVersion` =
 `pageVersion()`). 导出 writes v2 (`byChar`, `notOwnedChars`; 自选 names a non-default `version`); 导入 reads v1 (mapped
 through 第二期下半's chess, `importedEntries` / `importedNotOwned`) and v2. A v1 id that is not its operator's own chess in

@@ -113,6 +113,14 @@ export const loadoutStore = createStore({
 
 /** The charKeyMap a view was built from (view object → map): an edit is written back through it. */
 const viewMaps = new WeakMap();
+/**
+ * Views adopted from a `welcome` (`session.loadout` / `session.notOwned`): the entries object / not-owned array → the
+ * content set (`welcome.loadoutCs` / `notOwnedCs`) whose chess ids it holds. A welcome view is **not** the canonical
+ * by-operator setting: it may only be turned into `byChar` / `notOwnedChars` through the map of exactly that content
+ * set (`shownContentCs`), never through 第二期下半's map. Re-keying an act3 room view with the act2 map is the
+ * 2026-12-02 corruption (operator ids swapped, the cloud then refused the result).
+ */
+const adoptedViews = new WeakMap();
 let shownMap = { raw: null, map: null };
 /** charKeyMap of the chess on screen (data.js `chess` as downloaded), or null before it is loaded. */
 export function shownCharMap() {
@@ -120,6 +128,20 @@ export function shownCharMap() {
   if (!raw) return null;
   if (shownMap.raw !== raw) shownMap = { raw, map: charKeyMap([...buildIndex('chess', raw).values()]) };
   return shownMap.map;
+}
+/**
+ * The content set the page's chess data belongs to: the room's / version's loaded set id, or the server's own files
+ * (its vanilla cs, `store.content.vanilla`) — the same id `welcome.loadoutCs` / `notOwnedCs` names.
+ * @returns {string|null}
+ */
+function shownContentCs() {
+  try { const id = data.contentId(); if (id) return id; } catch { /* ignore */ }
+  const s = store.get();
+  return s && s.content && typeof s.content.vanilla === 'string' ? s.content.vanilla : null;
+}
+/** Whether an adopted welcome view names the chess ids of the data on screen (so `shownCharMap` is its map). */
+function viewIsShown(cs) {
+  return cs != null && shownContentCs() === cs;
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -218,24 +240,55 @@ export function migrateSettings({ fetch: doFetch, target = loadoutStore } = {}) 
   const s = target.get();
   if (s.byChar && s.notOwnedChars) return Promise.resolve(true);
   if (migration) return migration;
-  migration = loadDefaultCharMap(doFetch ? { fetch: doFetch } : {}).then((map) => {
-    migration = null;
-    if (!map) return false;
-    const cur = target.get();
-    const charOf = (id) => map.toChar.get(id);
-    const patch = {};
-    if (!cur.byChar) {
-      patch.byChar = entriesToChar(cur.entries, charOf, ownChessOf(map));
-      storeLoadout(patch.byChar, cur.ops);
-    }
-    if (!cur.notOwnedChars) {
-      patch.notOwnedChars = cleanIds(cur.notOwned.filter(ownChessOf(map)).map(charOf).filter(Boolean));
-      storeOwnership(patch.notOwnedChars);
-    }
-    target.set(patch);
-    if (target === loadoutStore) refreshViews({ target });
-    return true;
-  });
+  migration = (async () => {
+    try {
+      // 第二期下半's map is fetched only for a real v1 store — a welcome view never waits for (nor uses) it.
+      let defMap;
+      const needDefault = () => {
+        if (!defMap) defMap = loadDefaultCharMap(doFetch ? { fetch: doFetch } : {});
+        return defMap;
+      };
+      const cur = target.get();
+      const patch = {};
+      if (!cur.byChar) {
+        const viewCs = adoptedViews.get(cur.entries);
+        if (viewCs !== undefined) {
+          // ★ welcome 的会话视图：只按**它自己那个内容集**的映射还原（就是屏幕上这份数据时才是它的映射）。
+          //   屏幕上不是它时，宁可留着等（换设备后云端/房间数据到了再还原），也绝不用第二期下半的映射去猜。
+          const map = viewIsShown(viewCs) ? shownCharMap() : null;
+          if (map) {
+            patch.byChar = entriesToChar(cur.entries, (id) => map.toChar.get(id), ownChessOf(map));
+            adoptedViews.delete(cur.entries);
+          }
+        } else {
+          const map = await needDefault();
+          if (!map) return false;
+          patch.byChar = entriesToChar(cur.entries, (id) => map.toChar.get(id), ownChessOf(map));
+        }
+      }
+      if (!cur.notOwnedChars) {
+        const viewCs = adoptedViews.get(cur.notOwned);
+        if (viewCs !== undefined) {
+          const map = viewIsShown(viewCs) ? shownCharMap() : null;
+          if (map) {
+            patch.notOwnedChars = cleanIds(cur.notOwned.filter(ownChessOf(map)).map((id) => map.toChar.get(id)).filter(Boolean));
+            adoptedViews.delete(cur.notOwned);
+          }
+        } else {
+          const map = await needDefault();
+          if (!map) return false;
+          patch.notOwnedChars = cleanIds(cur.notOwned.filter(ownChessOf(map)).map((id) => map.toChar.get(id)).filter(Boolean));
+        }
+      }
+      if (Object.keys(patch).length) {
+        if (patch.byChar !== undefined) storeLoadout(patch.byChar, cur.ops);
+        if (patch.notOwnedChars !== undefined) storeOwnership(patch.notOwnedChars);
+        target.set(patch);
+        if (target === loadoutStore) refreshViews({ target });
+      }
+      return true;
+    } finally { migration = null; }
+  })();
   return migration;
 }
 
@@ -272,7 +325,11 @@ function charOfFor(map, lookup) {
 }
 
 function persistLoadout(s) {
-  if (s.byChar) storeLoadout(s.byChar, s.ops); else savePref(LOADOUT_PREF, toStoredV1(s.entries, s.ops));
+  if (s.byChar) { storeLoadout(s.byChar, s.ops); return; }
+  // A welcome view is never a v1 store: writing it back (and later re-keying it through 第二期下半's map) is exactly
+  // the 2026-12-02 corruption. It is persisted only once it has been converted to by-operator for the data on screen.
+  if (adoptedViews.has(s.entries)) return;
+  savePref(LOADOUT_PREF, toStoredV1(s.entries, s.ops));
 }
 
 /**
@@ -287,6 +344,19 @@ export function setEntries(entries, { base, lookup } = {}) {
   const s = loadoutStore.get();
   const from = base || s.entries;
   if (!s.byChar) {
+    const viewCs = adoptedViews.get(from);
+    if (viewCs !== undefined) {
+      // ★ welcome 的会话视图：只能经**显示这份数据时**的映射变成按干员的设置；不是它时绝不落盘（更不写成 v1）。
+      const map = viewIsShown(viewCs) ? shownCharMap() : null;
+      if (!map) { adoptedViews.set(next, viewCs); loadoutStore.set({ entries: next }); return; }
+      const baseByChar = entriesToChar(from, (id) => map.toChar.get(id), ownChessOf(map));
+      adoptedViews.delete(from);
+      const byChar = rebaseByChar(baseByChar, from, next, charOfFor(map, lookup));
+      storeLoadout(byChar, s.ops);
+      if (from === s.entries) viewMaps.set(next, map);
+      loadoutStore.set({ entries: next, byChar });
+      return;
+    }
     // a v1 store still waiting for its migration: by chess id, as before
     savePref(LOADOUT_PREF, toStoredV1(next, s.ops));
     loadoutStore.set({ entries: next });
@@ -376,6 +446,18 @@ export function setNotOwned(list, { base, lookup } = {}) {
   const s = loadoutStore.get();
   const from = base || s.notOwned;
   if (!s.notOwnedChars) {
+    const viewCs = adoptedViews.get(from);
+    if (viewCs !== undefined) {
+      const map = viewIsShown(viewCs) ? shownCharMap() : null;
+      if (!map) { adoptedViews.set(next, viewCs); loadoutStore.set({ notOwned: next }); return; }
+      const baseChars = cleanIds(from.filter(ownChessOf(map)).map((id) => map.toChar.get(id)).filter(Boolean));
+      adoptedViews.delete(from);
+      const chars = rebaseChars(baseChars, from, next, charOfFor(map, lookup));
+      storeOwnership(chars);
+      if (from === s.notOwned) viewMaps.set(next, map);
+      loadoutStore.set({ notOwned: next, notOwnedChars: chars });
+      return;
+    }
     savePref(OWNERSHIP_PREF, toStoredOwnershipV1(next));
     loadoutStore.set({ notOwned: next });
     return;
@@ -523,7 +605,7 @@ export function canSendSettings({ store: app = store, content = appContentSet, c
  * content change only when the payload changed (a version switch or a room's arrival then spends no heavy-message budget
  * on them).
  */
-function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, field, prepare, lockedText, tag, content = appContentSet, gate = null, extra = null, app = store, seatBound = true }) {
+function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, field, prepare, lockedText, tag, content = appContentSet, gate = null, hold = null, extra = null, app = store, seatBound = true }) {
   const T = timers || { setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms), clearTimeout: (id) => globalThis.clearTimeout(id) };
   // (`lockedText` is a msgid: the toast is translated when it shows — docs/I18N.md)
   const tell = notify || ((text) => toast(t(text), 'warn'));
@@ -554,6 +636,9 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
     // the data the server checks against is not on the page (yet): the content's arrival sends it (DESIGN §35.23)
     if (!(gate || canSendSettings)({ store: app, content })) { gated = true; setState('idle'); return; }
     gated = false;
+    // a welcome view whose content set is not the data on screen: it cannot be checked against this data, so never
+    // send it (that would file another version's chess ids under this one). Held until its own content arrives.
+    if (hold && hold()) { gated = true; setState('idle'); return; }
     const preparing = revision;
     // ★ 本服 2026-11-01：这一次推送是不是玩家自己改出来的。`edited` 只在 store **真的变了**时置 true
     // （下面 subscribe 的 `s[k] !== prev[k]`）——welcome 重新握手、内容集变化、RATE 重试这些重发都不是编辑。
@@ -643,9 +728,18 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
       const k = storeKey || field2;
       if (k === 'entries' && hasCanonicalByChar()) continue; // 权威设置优先，别用会话视图覆盖
       const patch = {};
-      patch[k] = clean(v);
-      if (k === 'entries') patch.byChar = null;          // 只有没有权威设置时，才用服务端视图重建
-      if (k === 'notOwned') patch.notOwnedChars = null;
+      const value = clean(v);
+      patch[k] = value;
+      if (k === 'entries') {
+        patch.byChar = null;                             // 只有没有权威设置时，才用服务端视图重建
+        // ★ 记下这份视图是按**哪个内容集**的棋盘 id 存的：只有屏幕上就是那个内容集时，
+        //   才能用它的映射还原成 byChar；否则保持视图、推迟，绝不用默认版本的映射去猜。
+        adoptedViews.set(value, typeof msg.loadoutCs === 'string' ? msg.loadoutCs : null);
+      }
+      if (k === 'notOwned') {
+        patch.notOwnedChars = null;
+        adoptedViews.set(value, typeof msg.notOwnedCs === 'string' ? msg.notOwnedCs : null);
+      }
       target.set(patch);
       adopted = true;
     }
@@ -720,6 +814,12 @@ export function installLoadoutSync({ net, getChessReady, getBackupsReady, lookup
   return installPrefSync({
     net, timers, target, notify, content, app, gate, key: ['entries', 'ops'], stateKey: 'sync', msgType: 'room.loadout', field: null, tag: 'loadout',
     lockedText: N_('本局的干员调配已锁定，修改将在下一局生效'),
+    // a welcome view is only sendable once the page shows the content set whose chess ids it holds (the check above)
+    hold: () => {
+      if (target !== loadoutStore) return false;
+      const cs = adoptedViews.get(target.get().entries);
+      return cs !== undefined && !viewIsShown(cs);
+    },
     async prepare() {
       // by operator (DESIGN §35.23): a v1 store migrates first; the view is rebuilt for the data on screen
       if (target === loadoutStore) { await migrateSettings(); await ready(); refreshViews(); }
@@ -766,6 +866,12 @@ export function installOwnershipSync({ net, timers, target = loadoutStore, notif
   return installPrefSync({
     net, timers, target, notify, content, app, gate, key: 'notOwned', stateKey: 'ownSync', msgType: 'room.ownership', field: 'notOwned', tag: 'ownership',
     lockedText: N_('干员持有是局外设置，修改将在下一局生效'),
+    // a welcome's not-owned list is only sendable once the page shows the content set whose chess ids it holds
+    hold: () => {
+      if (target !== loadoutStore) return false;
+      const cs = adoptedViews.get(target.get().notOwned);
+      return cs !== undefined && !viewIsShown(cs);
+    },
     async prepare() {
       if (target === loadoutStore) {
         await migrateSettings();

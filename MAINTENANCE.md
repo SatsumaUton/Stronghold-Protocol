@@ -8095,6 +8095,7 @@ git stash pop                            # 确认无误后恢复
 | 换到另一台已登录的设备，物资调配处还是本机配置 | `welcome` 不下发玩家设置（只存 session/seat） | §9.63 |
 | 换设备后皮肤/自选编队/技能模组变空 | 同上；同局换设备走座位接管，大厅换设备没走 | §9.63 |
 | 保存过的干员调配「被还原」/ 反复 409 | welcome 的会话视图被当成整份设置；v1 载荷清空 `byChar`；guard 数错表；409 不广播 | §9.63 回归 |
+| 换设备后显示的是这台设备的本机配置 / 同名棋盘 id 串到别的干员 | welcome 视图未按所属内容集还原；云端拉取早于 bridge 安装 | §9.63 加固 |
 | 某张地图特别亮/特别暗、某块地板没有纹理 | `scene.json` 引用的纹理没登记进清单（静默跳过） | §9.64 |
 
 
@@ -9029,6 +9030,37 @@ choices 一致、且不再满足 `byChar == act2map(entries)`，**27/27 通过**
 > 遗留未修：全新设备 / 清了 `localStorage`、云端有 v2 而 welcome 先到的那一小段竞态里，
 > `byChar` 仍可能先被会话视图按 act2 映射出来再推送。它依赖「welcome 先于 pullPrefs」，
 > 本次没有改（避免动到「新设备从 welcome 取设置」的功能）；以后再出同类反馈先查这条。
+
+---
+
+##### 加固：会话视图只能按它自己那个内容集还原（2026-12-04）
+
+上一版留下的两条竞态已收口（都是**刷新生效**，不涉及服务端 / matchmaker）：
+
+1. welcome 的 act3 会话视图仍可能经 `migrateSettings` 的 `DEFAULT_VERSION`（act2）映射变成 `byChar`；
+2. `pullPrefs` 若在 `installAccountSettingsBridge()` **之前**就落盘并广播完，那一次事件没人听，
+   store 会一直显示**这台设备**的本机配置。
+
+| 位置 | 加固 |
+|---|---|
+| `public/js/ui/loadoutSync.js` `adoptedViews` | welcome 采用的 `entries` / `notOwned` 按**引用**记住它来自哪个内容集（`welcome.loadoutCs` / `notOwnedCs`） |
+| `migrateSettings` | 只在这份视图所属内容集 == 屏幕上数据的内容集（`shownContentCs()`）时，用**那个内容集自己的映射**还原；对不上就保留视图、不落盘，**绝不**使用 `DEFAULT_VERSION` 的映射 |
+| `setEntries` / `setNotOwned` | 编辑同样按视图所属内容集映射；对不上时保留视图、不写 v1；`persistLoadout` 也不把 welcome 视图写成 v1 |
+| `installPrefSync` `hold` | 内容集对不上的 welcome 视图**不推送**（避免拿别的版本的棋盘 id 去当前数据里 sanitise / 落库） |
+| `public/js/ui/accountSettingsBridge.js` | 装上监听后**立刻** `adoptCloudSettings()` 一次：云端拉取早于安装也不会停在本机旧配置 |
+
+**为什么这样能杜绝串号**：act2 / act3 的 chess id 有复用（`chess_char_1_02_a` 在两个版里
+是不同干员）。只有「这份视图生成时用的内容集」与「现在屏幕上这份数据」是同一个时，
+`shownCharMap()` 才是它的映射；其余情况一律不用来重建 `byChar`，宁可等它自己的数据到了再还原。
+
+**验证**：
+
+```bash
+node --test test/ui/loadout-welcome-canonical.test.js test/ui/loadout-charid.test.js test/ui/account-settings-sync.test.js
+```
+
+`loadout-welcome-canonical.test.js` 新增：匹配内容集时按**它自己的映射**还原（不串位）；
+不匹配时 `byChar` 保持 null、不落 v1、不推送；bridge 安装即重读 localStorage。
 
 ---
 

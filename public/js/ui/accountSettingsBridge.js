@@ -69,6 +69,14 @@ export function installAccountSettingsBridge(win = globalThis) {
   win.__spAccountSettingsBridge = true;
   const onPulled = () => { adoptCloudSettings(); };
   try { win.addEventListener('sp-prefs-pulled', onPulled); } catch { /* ignore */ }
+  /**
+   * ★ 2026-12-04（维护者：换设备后不能显示成这台设备的本机配置）：
+   *   `pullPrefs` 是异步的，可能在游戏页 `installAccountSettingsBridge()` **之前**就落盘并广播完 ——
+   *   那一次事件没人听见，store 便一直停在模块加载时那份本机数据（新设备上是空的）。
+   *   装上监听后立刻主动重读一次 localStorage：此时云端已落盘，就能把本机旧值换成账号的设置。
+   *   没有云端数据时这只是一次无害的重复读取（store 本来就是从这份 localStorage 初始化的）。
+   */
+  try { adoptCloudSettings(); } catch { /* ignore */ }
   return () => {
     try { win.removeEventListener('sp-prefs-pulled', onPulled); } catch { /* ignore */ }
     win.__spAccountSettingsBridge = false;
