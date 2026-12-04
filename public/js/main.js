@@ -628,10 +628,10 @@ function App() {
   // the backdrop comes after the screen (its z-index keeps it under): theme.css hides it under a screen that paints all of
   // itself with a sibling rule (§37.413)
   return html`<div class="app-root">
-    <div class="app-bg" aria-hidden="true"></div>
     ${error
       ? html`<${ScreenCrashed} error=${error} reset=${resetError} /><${AutoRemount} tries=${autoTries} max=${AUTO_REMOUNT_MAX} onFire=${() => { setRemount((n) => n + 1); resetError(); }} />`
       : html`<${Screen} key=${route + ':' + remount} />`}
+    <div class="app-bg" aria-hidden="true"></div>
     <${TrustedNotice} />
     <${ConnectionBanner} />
     <${ToastHost} />
