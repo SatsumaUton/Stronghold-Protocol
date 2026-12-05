@@ -63,7 +63,7 @@ export function enemyRecord(key) {
   if (key == null) return null;
   const id = String(key);
   if (!id) return null;
-  const pub = store.getState?.()?.match?.public;
+  const pub = store.get()?.match?.public;
   const cross = pub && pub.echo ? pub.echo.crossEnemyDefs : null;
   const rec = pickEnemyRecord(id, data.lookup('enemies', id), cross);
   // 被「迷雾 / 遮蔽」藏起来的怪：给个占位记录，列表里才不会出现字面量 key

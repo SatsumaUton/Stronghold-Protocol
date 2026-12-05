@@ -9634,3 +9634,30 @@ const q = ver && ver !== 'act2autochess' ? '?version=' + encodeURIComponent(ver)
 
 **下次判断「图鉴不对」**：图鉴的版本跟「这一屏深潜会玩的版本」走，不是跟 `sp.pref.lobby.version` 走；服务端返回的条数（第二期下半 8 条 / 第三期上·下半 10 条 / 第一期 6 条）可用来对账。
 
+### 9.75 深渊回响建房版本：调用不存在的 `store.getState`（2026-12-05）
+
+维护者反馈：在**第三期下半**（以及在**第三期上半**）创建「深渊回响」房间，房间版本却总是落到**第二期下半**。
+
+根因是仓库/上游的 `public/js/store.js` **只有 `get()`，没有 `getState()`**（上游也是 `get()`）。0.4.2 适配深潜时，几个调用点写成了：
+
+```js
+echoLobbyVersion(store.getState?.() || {})
+```
+
+`store.getState` 为 `undefined`，`?.()` 于是返回 `undefined`，`|| {}` 又把状态换成空对象。`echoLobbyVersion({})` 走「没有房间 → 没有大厅版本 → `DEFAULT_VERSION`」分支，返回 `act2autochess`（第二期下半）。于是：
+
+- `room.create` 的深潜房永远带 `version: 'act2autochess'`（第三期上/下半都被覆盖）；
+- `room.quickMatch` 的深潜池也永远按第二期下半找/建；
+- 普通房 `quickMatch` 更用了无参 `lobbyVersion()`（同样返回 `DEFAULT_VERSION`），完全不看大厅版本；
+- `enemyRecords.js` / `detailPanel.js` 的跨版本敌人记录（`pub.echo.crossEnemyDefs`）判据永远为假，深潜跨版本怪查不到记录；
+- 旧的 `screens/echoLobby.js` 榜单版本同样恒为第二期下半。
+
+**修复**：把这些调用点统一改成真实存在的 `store.get()`：
+
+- `public/js/screens/lobby.js`：`createVersion = variant === 'deepecho' ? echoLobbyVersion(store.get()) : version;`；`room.quickMatch` 用 `echoLobbyVersion(store.get())` / `lobbyVersion(store.get())`。
+- `public/js/screens/echoLobby.js`、`public/js/ui/detailPanel.js`、`public/js/ui/enemyRecords.js`：`store.getState?.()` → `store.get()?.`。
+
+**回归**：`test/ui/lobby-hub.test.js` 里原本把错误写法当成断言（`store\.getState\?\.\(\)`），已改为锁 `echoLobbyVersion(store.get())` 与 `lobbyVersion(store.get())`；新增用例「store reads use get(): no client reads the absent store.getState」，禁止上述文件再出现 `store.getState`。
+
+**生效**：只改 `public/js`，玩家刷新即可；30 台节点逐台分发（`deploy/sync-nodes.cjs --apply`），**不重启、不影响对局**。
+

@@ -966,7 +966,7 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     if (t) return { type: 'token', token: t, unitId: u.id, ownerId: tokenOwnerId(own?.piece, pieces) };
     // 跨版本敌人（带 `<version>:` 前缀）只出现在深渊回响：那时服务端把记录随快照发下来，
     // 必须走 enemyRecord 才能查到。普通对局仍读本房数据表，行为与上游逐字节一致。
-    const en = store.getState?.()?.match?.public?.echo ? enemyRecord(u.defId) : data.lookup('enemies', u.defId);
+    const en = store.get()?.match?.public?.echo ? enemyRecord(u.defId) : data.lookup('enemies', u.defId);
     return en ? { type: 'enemy', enemy: en, unitId: u.id } : null;
   }
   return null;

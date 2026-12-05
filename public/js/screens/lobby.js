@@ -2031,7 +2031,7 @@ export function LobbyScreen() {
     // 0.4.2（第三期下半）：深潜房按 echoLobbyVersion（房间 → 大厅 → 第二期下半）带版本——大厅停在
     // 不支持深潜的版本时，服务端的回退规则（echoVersionSupported 否则 DEFAULT_VERSION）在客户端先算好；
     // 普通房仍是大厅版本。
-    const createVersion = variant === 'deepecho' ? echoLobbyVersion(store.getState?.() || {}) : version;
+    const createVersion = variant === 'deepecho' ? echoLobbyVersion(store.get()) : version;
     const sendCreate = (discardSaved) => net.request('room.create', {
       mode, difficulty, ...(testMode && asTest ? { test: true } : {}), // ★ 2026-11-21（维护者：在第二期下半大厅建房却变成规程）：深潜房**也**要带大厅版本 ——
       //   服务端用 shared/versions.js 的 ECHO_VERSIONS 白名单校验，不在白名单才退回默认版本。
@@ -2141,7 +2141,7 @@ export function LobbyScreen() {
     return run('quick', async () => {
       try {
         // 服务端 net.js 把 reply 的字段平铺在 ok 帧顶层（{ ...res.reply, t:'ok', rid }），没有套一层 reply。
-        const ask = () => net.request('room.quickMatch', { difficulty: d, seats, rules, version: req?.variant === 'deepecho' ? echoLobbyVersion(store.getState?.() || {}) : lobbyVersion(), ...(req?.variant === 'deepecho' ? { variant: 'deepecho' } : {}) });
+        const ask = () => net.request('room.quickMatch', { difficulty: d, seats, rules, version: req?.variant === 'deepecho' ? echoLobbyVersion(store.get()) : lobbyVersion(store.get()), ...(req?.variant === 'deepecho' ? { variant: 'deepecho' } : {}) });
         let reply;
         try {
           reply = (await ask()) || {};

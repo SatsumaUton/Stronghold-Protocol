@@ -38,8 +38,8 @@ const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
 /** The data the 自选 rules read (shared/diy.js): chess.json + backups.json (localized copies). */
 export const diyData = () => ({ chess: data.get('chess'), backups: data.get('backups') });
 
-/** A unit summary's avatar / portrait URL (a backups.json unit or a composed record). */
-const avatarRecord = (unit, elite = false) => unit && { charId: unit.charId, assets: { avatar: elite ? unit.assets?.avatarGolden : unit.assets?.avatar } };
+/** A unit summary's avatar URL (a backups.json unit or a composed record): the E2 avatar when it has one (`elite`). */
+const avatarRecord = (unit, elite = false) => unit && { charId: unit.charId, assets: { avatar: (elite && unit.assets?.avatarGolden) || unit.assets?.avatar } };
 const classLine = (u) => `${t(PROF_NAME[u?.profession] || '') || ''}${u?.subProfessionName ? ` · ${u.subProfessionName}` : ''}`;
 const bondName = (id) => data.lookup('bonds', id)?.name || id;
 
@@ -207,7 +207,7 @@ function DiyRow({ m, slot, opt, ch, takenTier, draft, selected, ops, onOps, onSe
       class=${cx('diy-opt', 'lo-card', `lo-card--t${slot.tier}`, selected && 'is-sel', taken && 'is-taken')} onClick=${onRowClick}>
     <button type="button" class="diy-opt__pick lo-card__pick" aria-pressed=${selected ? 'true' : 'false'} disabled=${taken}
         title=${note || name} onClick=${() => onSel(opt.charId)}>
-      <span class="lo-card__art"><${OperatorImage} m=${m} chess=${avatarRecord(u)} fallback=${html`<span class="lo-card__glyph">${[...name][0]}</span>`} /></span>
+      <span class="lo-card__art"><${OperatorImage} m=${m} chess=${avatarRecord(u, true)} fallback=${html`<span class="lo-card__glyph">${[...name][0]}</span>`} /></span>
       <span class="lo-card__id">
         <span class="lo-card__name">${name}</span>
         <span class="lo-card__bonds">${(opt.bonds || []).map((b) => html`<${Img} key=${b} src=${bondIconUrl(m, b)} class="lo-card__bond" alt=${bondName(b)}

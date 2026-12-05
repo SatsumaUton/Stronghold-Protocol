@@ -627,13 +627,23 @@ test('official versions (DESIGN §35.23): the cards of the version shown, the wa
   // the lobby: the version only on a server that enables versions; the shown difficulty (the fallback) is the one sent
   // — create() resolves it into `difficulty` (深潜房也带 version（服务端用 ECHO_VERSIONS 白名单校验）)
   // 0.4.2（第三期下半）：深潜房用 echoLobbyVersion（房间 → 大厅 → 第二期下半），普通房仍是大厅版本
-  assert.match(lobbySrc, /const createVersion = variant === 'deepecho' \? echoLobbyVersion\(store\.getState\?\.\(\) \|\| \{\}\) : version;/);
+  assert.match(lobbySrc, /const createVersion = variant === 'deepecho' \? echoLobbyVersion\(store\.get\(\)\) : version;/);
+  assert.match(lobbySrc, /version: req\?\.variant === 'deepecho' \? echoLobbyVersion\(store\.get\(\)\) : lobbyVersion\(store\.get\(\)\)/, 'quickMatch names the version too');
+  assert.doesNotMatch(lobbySrc, /store\.getState/, 'the store API is get(), not getState');
   assert.match(lobbySrc, /mode, difficulty, \.\.\.\(testMode && asTest \? \{ test: true \} : \{\}\),[\s\S]{0,500}?\.\.\.\(versions \? \{ version: createVersion \} : \{\}\)/);
   assert.match(lobbySrc, /: \(mode === 'solo' \? shownSolo : shownCoop\);/);
   assert.match(lobbySrc, /const shownSolo = fallbackDifficulty\(solo, difficulty\);/);
   assert.match(lobbySrc, /const pickDifficulty = \(d\) => \{ setDifficulty\(d\); savePref\('lobby\.difficulty', d\); \};/, 'the pref changes only on a pick');
   assert.match(lobbySrc, /<\$\{VersionSwitch\} \/>\s*<\$\{ResumeMatchButton\} \/>/, 'the chip before 恢复本机对局');
   assert.match(lobbySrc, /data-testid="hub-version"/);
+});
+
+test('store reads use get(): no client reads the absent store.getState', () => {
+  // 深潜独占文件（echoLobby.js / enemyRecords.js）不在公开仓库，公开测试不读它们；
+  // 私有仓库的 deepecho 回归另锁。这里覆盖公开运行时文件。
+  for (const f of ['public/js/screens/lobby.js', 'public/js/ui/detailPanel.js']) {
+    assert.doesNotMatch(readFileSync(path.join(ROOT, f), 'utf8'), /store\.getState/, f);
+  }
 });
 
 test('统计数据 replay wait (screens/stats.js ReplayWait): 返回统计 always, 重试 for a failed set outside a room, the line of each case', () => {

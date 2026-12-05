@@ -92,7 +92,7 @@ import { SearchPanel } from '../ui/matchFlow.js';
 import { currentNode } from '../ui/stickyNode.js';
 import { VersionSwitch } from '../ui/versionPicker.js';
 import { activeLobbyPlugins, contentSet, lobbyPreview, retryContentSet } from '../content.js';
-import { DEFAULT_VERSION, ECHO_VERSIONS, lobbyVersion, offeredDifficulties, fallbackDifficulty, ladderModes, ladderPick, seasonOf, soloTimedOf, soloTimeMsgid, versionContentStatus, versionLabel } from '../versions.js';
+import { DEFAULT_VERSION, ECHO_VERSIONS, echoLobbyVersion, lobbyVersion, offeredDifficulties, fallbackDifficulty, ladderModes, ladderPick, seasonOf, soloTimedOf, soloTimeMsgid, versionContentStatus, versionLabel } from '../versions.js';
 
 /** Official mode texts (activity_table act2autochess.modeDataDict), fallback when config.json is absent. */
 export const MODE_TEXT = {
@@ -1480,6 +1480,8 @@ export function EchoSelect({ onClose, onStart, onPublic = null, onQuick = null, 
   guestLocked = false,
   // 「进别人的房」那一行（维护者 2026-11-07）：房号 + 加入深潜 / 观战深潜，和同盟界面的「加入同盟」同一套状态
   code = '', onCode = null, codeOk = false, online = true, busy = null, onJoin = null, onSpectate = null }) {
+  // 深潜实际会用的版本（房间 / 大厅 / 第二期下半）：榜与「我的最佳」要按它取（0.4.2 第三期下半）
+  const echoVer = useStore(echoLobbyVersion);
   // 记住上次选的深潜难度（维护者 2026-11-03：重开大厅不该跳回默认档）。
   // 用大厅同一套 loadPref / savePref，键名与同盟难度分开，互不影响。
   const remembered = (() => {
@@ -1504,16 +1506,9 @@ export function EchoSelect({ onClose, onStart, onPublic = null, onQuick = null, 
   // ★ 2026-11-20（维护者：榜单按版本分）：深潜榜跟着大厅选中的版本走。
     // ★ 2026-11-20（维护者：排行榜可以直接查看其它版本）：
   //   初值 = 房间版本优先（榜按房间版本写入），否则大厅偏好；玩家可以在榜单头部**手动切换**版本。
-  const [boardVersion, setBoardVersion] = useState(() => {
-    try {
-      const roomVer = store.getState?.().room?.version;
-      if (typeof roomVer === 'string' && roomVer) return roomVer;
-      const v = globalThis.localStorage?.getItem('sp.pref.lobby.version');
-      return typeof v === 'string' && v ? v : 'act2autochess';
-    } catch {
-      return 'act2autochess';
-    }
-  });
+  // 0.4.2（第三期下半）：榜与「我的最佳」按深潜实际版本（房间 → 大厅 → 第二期下半；见 versions.js echoLobbyVersion）
+  const [boardVersion, setBoardVersion] = useState(echoVer);
+  useEffect(() => { setBoardVersion(echoVer); }, [echoVer]);
 
   // ★ 2026-11-21：跟着榜单版本重算（切换版本时「我的最佳」也要变）
   const best = useMemo(() => echoReadBest(boardVersion), [boardVersion]);
@@ -2033,10 +2028,14 @@ export function LobbyScreen() {
       return undefined;
     }
     /** 发一次 `room.create`；`discardSaved` 只在玩家确认「放弃旧存档」时为 true。 */
+    // 0.4.2（第三期下半）：深潜房按 echoLobbyVersion（房间 → 大厅 → 第二期下半）带版本——大厅停在
+    // 不支持深潜的版本时，服务端的回退规则（echoVersionSupported 否则 DEFAULT_VERSION）在客户端先算好；
+    // 普通房仍是大厅版本。
+    const createVersion = variant === 'deepecho' ? echoLobbyVersion(store.get()) : version;
     const sendCreate = (discardSaved) => net.request('room.create', {
       mode, difficulty, ...(testMode && asTest ? { test: true } : {}), // ★ 2026-11-21（维护者：在第二期下半大厅建房却变成规程）：深潜房**也**要带大厅版本 ——
       //   服务端用 shared/versions.js 的 ECHO_VERSIONS 白名单校验，不在白名单才退回默认版本。
-      ...(versions ? { version } : {}),
+      ...(versions ? { version: createVersion } : {}),
       ...(mode === 'solo' && soloFree && soloTimed === true ? { soloUnlimited: true } : {}),
       // 「深渊回响」：第三个模式，底层仍是 coop，靠 variant 区分（协议只接受 'deepecho'）。
       // 它不支持实验性功能（服务端会拒），所以这里一个 experimental 都不带。
@@ -2142,7 +2141,7 @@ export function LobbyScreen() {
     return run('quick', async () => {
       try {
         // 服务端 net.js 把 reply 的字段平铺在 ok 帧顶层（{ ...res.reply, t:'ok', rid }），没有套一层 reply。
-        const ask = () => net.request('room.quickMatch', { difficulty: d, seats, rules, version: lobbyVersion(), ...(req?.variant === 'deepecho' ? { variant: 'deepecho' } : {}) });
+        const ask = () => net.request('room.quickMatch', { difficulty: d, seats, rules, version: req?.variant === 'deepecho' ? echoLobbyVersion(store.get()) : lobbyVersion(store.get()), ...(req?.variant === 'deepecho' ? { variant: 'deepecho' } : {}) });
         let reply;
         try {
           reply = (await ask()) || {};

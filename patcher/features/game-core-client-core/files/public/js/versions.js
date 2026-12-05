@@ -78,6 +78,22 @@ export function lobbyVersion(s) {
   return serverDefaultVersion(s);
 }
 
+/**
+ * The version the 深渊回响 screen reads and plays (0.4.2，第三期下半的深潜): the room's version, else the lobby's,
+ * when that version supports deep echo (shared/versions.js ECHO_VERSIONS: 第二期下半 / 第三期上 / 第三期下半);
+ * else 第二期下半. The deep echo board and 「我的最佳」are per version, so they follow the version the screen plays
+ * rather than a raw local-storage preference (which may be missing on a fresh browser, or name a version without
+ * deep echo).
+ * @param {any} s the app store's state
+ * @returns {string}
+ */
+export function echoLobbyVersion(s) {
+  const room = s?.room?.version;
+  if (typeof room === 'string' && ECHO_VERSIONS.includes(room)) return room;
+  const lobby = lobbyVersion(s);
+  return ECHO_VERSIONS.includes(lobby) ? lobby : DEFAULT_VERSION;
+}
+
 /** A room's version (room.state.version; absent = 第二期下半). @param {any} room */
 export const roomVersion = (room) => (typeof room?.version === 'string' && room.version ? room.version : DEFAULT_VERSION);
 

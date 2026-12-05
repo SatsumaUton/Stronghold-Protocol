@@ -46,11 +46,12 @@ export const LOBBY_DEFAULT_VERSION = 'act3autochess@V3_1_1';
  * 允许「深渊回响」使用的版本（维护者 2026-11-20：「规程版本也要支持深潜」）。
  *
  * 深潜的模板 / 怪物池 / 词条按 DEFAULT_VERSION 标定，所以在多版本支持之前被钉死成它；
- * 现在扩展到 **规程·序列Ⅰ**：`data/echo-stages.json` 的 pools 已含 act3autochess_m01…m12，
+ * 现在扩展到 **两个规程版本**：`data/echo-stages.json` 的 pools 已含 act3autochess_m01…m12，
  * `server/match/match/echoCrossVersion.js` 负责把本版本 data/stages.json 里没有的战场记录补齐。
  * 其余版本（第一期 / 第二期上半）仍不支持 —— 它们没有对应的跨版本战场池。
+ * 0.4.2（2026-12-05）：第三期下半（V3_1_1）与 V3_1 同一引擎，照用全部深潜设施，一并放进允许表。
  */
-export const ECHO_VERSIONS = Object.freeze([DEFAULT_VERSION, 'act3autochess@V3_1']);
+export const ECHO_VERSIONS = Object.freeze([DEFAULT_VERSION, 'act3autochess@V3_1', 'act3autochess@V3_1_1']);
 
 /**
  * 该版本能否开「深渊回响」。

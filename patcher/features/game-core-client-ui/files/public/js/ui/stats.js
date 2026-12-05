@@ -578,8 +578,10 @@ export function buildRecord(res, ctx = {}) {
     selfId: myId,
     vs: vsOf(ctx.vs),
     content: contentOf(ctx.content),
-    // 「深渊回响」的深潜对局**固定算第二期下半**（维护者 2026-11-05）：version 留空 = DEFAULT_VERSION
-    version: r.variant === 'deepecho' ? null : (ctx.version ?? null),
+    // 官方版本（0.4.2：第三期下半起深渊回响也能打别的规程版本）：记录对局真正打的版本，
+    // 非默认版本才写进记录；第二期下半（默认）留空。以前深潜一律按第二期下半记，V3_1/V3_1_1 的
+    // 深潜成绩会进错榜、统计与「我的最佳」也按错的版本过滤。
+    version: versionOf(ctx.version) ? ctx.version : null,
     variant: str(r.variant) || null,
     echoDepth: num(r.echoDepth),
     players: r.players,
@@ -693,10 +695,8 @@ export function buildQuitRecord(state, ctx = {}) {
     vs: vsOf(state.room?.content?.vs),
     content: contentOf(state.room?.content),
     // the room's version, else the frames' (m.public `version`; absent = 第二期下半, as versions.js matchFrameVersion)
-    // 「深渊回响」的退出记录同样固定算第二期下半（维护者 2026-11-05）
-    version: state.room?.variant === 'deepecho' || pub.echo?.deepecho
-      ? null
-      : (state.room ? state.room.version ?? null : str(pub.version) ?? null),
+    // 0.4.2：深潜退出记录也按房间版本记（V3_1 / V3_1_1 的深潜与普通对局同样分版统计）
+    version: versionOf(state.room ? state.room.version ?? null : str(pub.version) ?? null),
     ...(state.room?.variant === 'deepecho' || pub.echo?.deepecho ? { variant: 'deepecho', echoDepth: num(pub.echo?.depth) } : {}),
     players: [{
       playerId: myId, seat: row.seat, name: row.name, isBot: false, left: true, alive, victory: false, roundsPassed,
