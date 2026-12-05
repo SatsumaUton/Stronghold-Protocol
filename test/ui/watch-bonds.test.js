@@ -529,6 +529,9 @@ test('temporary display anchors permanent base to the battle and follows only th
   assert.equal(priv.bonds[0].layers, 120, 'input view is immutable');
   const capped = playerBonds({ pub, priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1000 } }, temporary });
   assert.deepEqual([capped[0].layers, capped[0].tempLayers], [BOND_LAYER_CAP, 20], 'cap only the permanent base');
+  // 深渊回响（layerCapOff）/ disableLayerCap：临时层不能把永久层数按 999 截断（乌萨斯盟约的战斗显示）
+  const uncapped = playerBonds({ pub: PUB({ echo: { deepecho: true } }), priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1200 } }, temporary });
+  assert.deepEqual([uncapped[0].layers, uncapped[0].tempLayers], [1200, 20], 'uncapped room: the permanent base keeps its 1200');
   const watched = screenStrip({ ...opts, watchingOther: true, watching: 'n:p2', battleFieldId: 'n:p2' }).bonds.find(b => b.bondId === 'sargonShip');
   assert.deepEqual([watched.layers, watched.tempLayers], [40, 7]);
   const settled = screenStrip({ ...opts, combat: false, settle: true });

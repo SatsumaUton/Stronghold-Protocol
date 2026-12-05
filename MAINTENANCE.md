@@ -9716,4 +9716,22 @@ node tools/build-android-assets.mjs --assets ../shared/assets
 
 注意：`build-android-assets.mjs` 只比较**文件大小**；每次上游升级/重导资源、或发布新 APK 之后，都要重跑一次，否则清单会再次过期。
 
+### 9.79 深渊回响战斗里乌萨斯盟约超过 999 只显示 999（2026-12-05）
+
+维护者反馈：深渊回响（`variant: 'deepecho'`）战斗中，乌萨斯盟约的层数超过 999 后，盟约条只显示 999；战斗结束回到准备阶段又显示正确（>999）。
+
+机制：深潜把盟约层数上限从 `BOND_LAYER_CAP`(999) 抬到 `BOND_LAYER_SAFE_MAX`(1e9)（`Match.layerCapOff`，战斗 spec 的 `flags.layerCapOff` 也让客户端 sim 不封顶）。但**盟约条的临时层显示** `public/js/ui/watchBonds.js` 的 `withTemporaryLayers` 在把战斗里的绝对层数铺到「永久层」上时，仍然硬编码 `BOND_LAYER_CAP`(999)：
+
+```js
+layers = Math.min(BOND_LAYER_CAP, base)
+```
+
+乌萨斯盟约的 `installUrsus`（`server/sim/content/bonds/regulation.js`）每次击倒都会 `addTempLayers` 叠临时层，所以战斗中 `tempLayers > 0`，这句就把永久层显示压到 999；结算/准备阶段临时层已被清掉（`settle.js` 的 `delete ps.tempLayers`），`bondsView()` / `bondsWithGains(..., layerCapOff)` 用真实层数，于是又正常。
+
+修复：`withTemporaryLayers` 增加 `uncapped` 参数，与 `withLiveLayers` 用同一口径（`uncapped ? BOND_LAYER_SAFE_MAX : BOND_LAYER_CAP`）；`stripView` / `playerBonds` 传 `layersUncapped(pub)`。同时 `server/match/invariants.js` 的「每条约 0…BOND_LAYER_CAP」检查改为按 `m.layerCapOff` 取上限——否则深潜 >999 的合法状态会被 `checkInvariants` 判违规（`test/match/layercap.test.js` 之前是红的）。
+
+回归：`test/ui/watch-bonds.test.js` 的临时层用例新增「uncapped 房间永久层保持 1200（不被 999 截断）」；`test/match/layercap.test.js` 的深潜 `999+50=1049` 用例现在通过。
+
+生效：`public/js` 改的是客户端，30 台节点已分发（`sync-nodes --apply`，复检 0 处差异），玩家刷新即可；`server/match/invariants.js` 只被测试 / 审计使用，不需要重启节点。`data/assets.skins-floor.json` 的旧值（216/519）也一并同步到 `shared/data`，恢复 node-1 与仓库一致。
+
 
