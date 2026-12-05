@@ -9679,4 +9679,24 @@ echoLobbyVersion(store.getState?.() || {})
 
 **生效**：只改数据，玩家刷新即可；`data` 是 junction，无需 `sync-nodes`、无需重启。新增干员只要带了 `portraitE2`/`avatarE2`，重新跑一次 `node tools/add-e2-skins.mjs --apply` 即可补格。
 
+### 9.77 截云缺官方时装「伴青鲤」（2026-12-05）
+
+维护者反馈：截云 `char_4078_bdhkgt` 在干员调配里除了「默认」「精英二」，还应该有官方时装。
+
+官方皮肤表 `.cache/gamedata/excel/skin_table.json` 里确实有：`char_4078_bdhkgt@yun#2`，名字「伴青鲤」，系列「0011/韵系列 II」。模型 id 按官方的 `@`/`#` → `_` 规则是 `char_4078_bdhkgt_yun_2`。之前没收录，是因为资源站/CDN 上没有这套的立绘与头像（`/assets/char/skin/<model>.png`、`/assets/char/skin_avatar/<model>.png` 都是 404），而 `tools/fetch-missing-art.mjs` 只按清单里已有的皮肤补图，压根没有这条记录。
+
+**修复（数据 + 美术）**：从作者源补齐整套：
+
+- 立绘 180×360：`yuanyan3060/ArknightsGameResource` 的 `portrait/char_4078_bdhkgt_yun#2.png`
+- 头像 180×180：`fexli/ArknightsResource` 的 `avatar/ASSISTANT/char_4078_bdhkgt_yun_2.png`
+- 战斗模型前/后两套（skel/atlas/png）：`fexli/ArknightsResource` 的 `spine/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/{Front,Back}/`
+
+落盘位置与现有皮肤一致：`shared/assets/char/skin/<model>.png`、`shared/assets/char/skin_avatar/<model>.png`、`shared/assets/spine/op/<charId>/<model>/{front,back}/<model>.*`。清单条目字段与现有 `type:'outfit'` 皮肤一致（`name,type,group,portrait,portraitE2,avatar,spine`）；骨骼的 `anims/animations/events/hits/bounds` 用 `tools/assets/skel.mjs` + `tools/assets/anim-roles.mjs` 从 skel 解析（沿用本体技能槽），**不带 `anims` 会在战斗里退回本体模型**。
+
+三份清单一起改：线上 `shared/data/assets.json`、仓库 `data/assets.json`、补丁快照 `patcher/features/game-core-data/files/data/assets.json`。`data/assets.skins-floor.json` 地板从 256/600 抬到 256/601。
+
+**两个坑**：上游资源目录是 `Front`/`Back`（大写），本地落盘是 `front`/`back`（小写），下载脚本别照抄本地路径去访问上游，否则全部 404；GitHub 直连不稳时走 `https://gh-proxy.com/https://raw.githubusercontent.com/...`。
+
+**生效**：只改数据与 `data` 目录里的素材，30 台节点的 `public/assets` 都是指向 `shared/assets` 的 junction，刷新即可；新增素材由 `assetIndex` 自动哈希成 `~hash` 路径，无需 `sync-nodes`、无需重启。
+
 

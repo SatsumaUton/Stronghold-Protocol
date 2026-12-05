@@ -105481,6 +105481,178 @@
           "portraitE2": "/assets/char/portrait/char_4078_bdhkgt_2.png",
           "avatar": "/assets/char/avatar/char_4078_bdhkgt_2.png",
           "avatarE2": "/assets/char/avatar/char_4078_bdhkgt_2.png"
+        },
+        "char_4078_bdhkgt_yun_2": {
+          "name": "伴青鲤",
+          "type": "outfit",
+          "group": "0011/韵系列 II",
+          "portrait": "https://assets.luobomiao.love/assets/char/skin/char_4078_bdhkgt_yun_2.png",
+          "portraitE2": "https://assets.luobomiao.love/assets/char/skin/char_4078_bdhkgt_yun_2.png",
+          "avatar": "https://assets.luobomiao.love/assets/char/skin_avatar/char_4078_bdhkgt_yun_2.png",
+          "spine": {
+            "front": {
+              "skel": "https://assets.luobomiao.love/assets/spine/op/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/front/char_4078_bdhkgt_yun_2.skel",
+              "atlas": "https://assets.luobomiao.love/assets/spine/op/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/front/char_4078_bdhkgt_yun_2.atlas",
+              "textures": [
+                "https://assets.luobomiao.love/assets/spine/op/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/front/char_4078_bdhkgt_yun_2.png"
+              ],
+              "pma": false,
+              "anims": {
+                "idle": "Idle",
+                "deploy": "Start",
+                "attack": {
+                  "begin": null,
+                  "loop": "Attack",
+                  "end": null
+                },
+                "attackDown": {
+                  "begin": null,
+                  "loop": "Attack_Down",
+                  "end": null
+                },
+                "skill": {
+                  "begin": null,
+                  "loop": "Attack",
+                  "end": null,
+                  "via": "attack",
+                  "index": 0,
+                  "idle": null
+                },
+                "die": "Die",
+                "move": null,
+                "stun": null,
+                "skills": {
+                  "0": {
+                    "begin": null,
+                    "loop": "Attack",
+                    "end": null,
+                    "via": "attack",
+                    "index": 0,
+                    "idle": null
+                  },
+                  "1": {
+                    "begin": "Skill_2_Begin",
+                    "loop": "Skill_2_Loop",
+                    "end": "Skill_2_End",
+                    "index": 1,
+                    "idle": null
+                  }
+                }
+              },
+              "animations": {
+                "Attack": 2.8,
+                "Attack_Down": 2.8,
+                "Default": 0,
+                "Die": 1,
+                "Idle": 4,
+                "Skill_2_Begin": 1.533,
+                "Skill_2_Die": 1,
+                "Skill_2_End": 0.9,
+                "Skill_2_Loop": 4,
+                "Skill_Down_2_Begin": 1.533,
+                "Skill_Down_2_End": 0.9,
+                "Skill_Down_2_Loop": 4,
+                "Start": 1
+              },
+              "events": [
+                "OnAttack",
+                "OnStart"
+              ],
+              "hits": {
+                "Attack": [
+                  0.5
+                ],
+                "Attack_Down": [
+                  0.5
+                ],
+                "Skill_2_Begin": [
+                  0.367
+                ],
+                "Skill_Down_2_Begin": [
+                  0.367
+                ]
+              },
+              "bounds": {
+                "x": -587.003,
+                "y": -1.801,
+                "width": 694.377,
+                "height": 864.851
+              }
+            },
+            "back": {
+              "skel": "https://assets.luobomiao.love/assets/spine/op/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/back/char_4078_bdhkgt_yun_2.skel",
+              "atlas": "https://assets.luobomiao.love/assets/spine/op/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/back/char_4078_bdhkgt_yun_2.atlas",
+              "textures": [
+                "https://assets.luobomiao.love/assets/spine/op/char_4078_bdhkgt/char_4078_bdhkgt_yun_2/back/char_4078_bdhkgt_yun_2.png"
+              ],
+              "pma": false,
+              "anims": {
+                "idle": "Idle",
+                "deploy": "Start",
+                "attack": {
+                  "begin": null,
+                  "loop": "Attack",
+                  "end": null
+                },
+                "attackDown": null,
+                "skill": {
+                  "begin": null,
+                  "loop": "Attack",
+                  "end": null,
+                  "via": "attack",
+                  "index": 0,
+                  "idle": null
+                },
+                "die": null,
+                "move": null,
+                "stun": null,
+                "skills": {
+                  "0": {
+                    "begin": null,
+                    "loop": "Attack",
+                    "end": null,
+                    "via": "attack",
+                    "index": 0,
+                    "idle": null
+                  },
+                  "1": {
+                    "begin": "Skill_2_Begin",
+                    "loop": "Skill_2_Loop",
+                    "end": "Skill_2_End",
+                    "index": 1,
+                    "idle": null
+                  }
+                }
+              },
+              "animations": {
+                "Attack": 2.8,
+                "Default": 0,
+                "Idle": 4,
+                "Skill_2_Begin": 1.533,
+                "Skill_2_End": 0.9,
+                "Skill_2_Loop": 4,
+                "Start": 1
+              },
+              "events": [
+                "OnAttack",
+                "OnStart"
+              ],
+              "hits": {
+                "Attack": [
+                  0.5
+                ],
+                "Skill_2_Begin": [
+                  0.367
+                ]
+              },
+              "bounds": {
+                "x": 837.726,
+                "y": -1.801,
+                "width": 546.337,
+                "height": 500.453
+              }
+            }
+          }
         }
       }
     },
