@@ -9699,4 +9699,21 @@ echoLobbyVersion(store.getState?.() || {})
 
 **生效**：只改数据与 `data` 目录里的素材，30 台节点的 `public/assets` 都是指向 `shared/assets` 的 junction，刷新即可；新增素材由 `assetIndex` 自动哈希成 `~hash` 路径，无需 `sync-nodes`、无需重启。
 
+### 9.78 安卓 App 升级后资源增量清单没重新生成（2026-12-05）
+
+维护者反馈：玩家说安卓版加载不出 / 资源不对。
+
+根因：App 的增量资源清单 `public/download/android-assets.json` 停在 **2026-11-19**（APK 1.6 构建那天），`counts.total = 0`。0.4.2 升级重导了资源，磁盘上的 `shared/assets` 与 APK 内置的 `sp/assets` 已经漂移：**新增 523 个、变化 421 个（199.8 MB）**，其中 `local/scene` 54 个（149 MB，`scene.json` / `scene.bin` / 贴图）、`local/fx` 367 个。`AssetBridge` 对「APK 里有这个路径」的请求直接回 APK 里的旧文件（`?v=` 内容指纹会被忽略，见 `render/board3d/load.js` 2026-12-02 的注释），清单又是 0，`AssetUpdater` 也不会补——于是 App 一直用旧的场景/特效，升级后的新画面进不来。
+
+修复：重新生成清单：
+
+```bash
+cd repo-sync
+node tools/build-android-assets.mjs --assets ../shared/assets
+```
+
+结果为 `added 523 + changed 421 = 944`、199.8 MB。App 下次启动（Wi-Fi，`AssetUpdater` 12 小时窗口）按清单增量补到 `filesDir/overlay/sp/assets`，`AssetBridge` 优先读 overlay。**资源站 `assets.luobomiao.love` 上这些 `local/scene` / `local/fx` 已是新版本**（实测 HEAD 字节数与磁盘一致），所以增量主要走资源站；截云时装的立绘/头像/骨骼只在主站（资源站 404），会走清单的 `stronghold.luobomiao.love` 兜底。APK 里没有的新资源本来就会回退网络，不会 404。
+
+注意：`build-android-assets.mjs` 只比较**文件大小**；每次上游升级/重导资源、或发布新 APK 之后，都要重跑一次，否则清单会再次过期。
+
 
