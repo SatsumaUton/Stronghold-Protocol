@@ -1,67 +1,73 @@
-// 给补过皮肤的 19 个干员补上「精英二」条目，字段与其它干员完全一致：
-//   name: '精英二', type: 'e2', group: '精英二',
-//   portrait: char/portrait/<cid>_2.png, avatar: char/avatar/<cid>_2.png
-// 这些干员本来就有精二立绘（portraitE2 / avatarE2），只是 import-missing-skins.mjs
-// 当初只写了时装条目，没写精二条目，于是皮肤区少了「精英二」那一格。
+// 给「有精英二立绘、但皮肤区没有精二条目」的干员补上「精英二」那一格。
 //
-//   node tools\add-e2-skins.mjs [--check] [--dry-run]
+// 起因：0.4.2 新增的三位干员（截云 / 莫菲丝 / 镜匠）只有本体立绘与精二立绘，
+// `skins` 是空的，干员调配选择界面便只剩「默认」一格。补上的条目字段与现有
+// 253 位干员的 e2 条目逐字段一致：
+//   name: '精英二', type: 'e2', group: '',
+//   portrait / portraitE2 = chars[<id>].portraitE2
+//   avatar   / avatarE2   = chars[<id>].avatarE2
+// 精二复用本体战斗模型，现有 e2 条目都不带 spine，这里也不写 spine。
+//
+// 三份清单一起补（与 tools/fetch-missing-art.mjs 的口径相同）：
+//   线上 shared/data/assets.json
+//   仓库 data/assets.json
+//   补丁快照 patcher/features/game-core-data/files/data/assets.json
+//
+//   node tools/add-e2-skins.mjs            # 只体检，不写
+//   node tools/add-e2-skins.mjs --apply    # 写入三份清单
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ASSETS = 'node-1/data/assets.json';
-const CDN = 'https://assets.luobomiao.love';
-const CHECK = process.argv.includes('--check');
-const DRY = process.argv.includes('--dry-run');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SP = process.env.SP_ROOT || path.resolve(ROOT, '..');
+const APPLY = process.argv.includes('--apply');
+const LIVE = path.join(SP, 'shared', 'data', 'assets.json');
+const REPO = path.join(ROOT, 'data', 'assets.json');
+const PATCHER = path.join(ROOT, 'patcher', 'features', 'game-core-data', 'files', 'data', 'assets.json');
+const ASSETS = path.join(SP, 'shared', 'assets');
 
-const data = JSON.parse(fs.readFileSync(ASSETS, 'utf8'));
+/** 这个干员是否已经有精二条目（按 type / name 判，和 ui/skins.js 的排序口径一致）。 */
+const hasE2 = (ch) => Object.values(ch && ch.skins || {}).some((s) => s && (s.type === 'e2' || s.name === '精英二'));
 
-function head(url) {
-  return fetch(url, { method: 'HEAD' }).then((r) => r.status).catch(() => 0);
+const relOf = (u) => String(u || '').replace(/^https?:\/\/[^/]+/, '').replace(/^\/assets\//, '');
+const hasFile = (u) => { const r = relOf(u); return !!r && fs.existsSync(path.join(ASSETS, r)); };
+
+/** 需要补的干员：有精二立绘与头像、皮肤里却还没有精二条目。 */
+function plan(doc) {
+  const todo = [];
+  for (const [cid, ch] of Object.entries(doc.chars || {})) {
+    if (!ch || !ch.portraitE2 || !ch.avatarE2) continue;
+    if (hasE2(ch)) continue;
+    todo.push({ cid, portrait: ch.portraitE2, avatar: ch.avatarE2 });
+  }
+  return todo;
 }
 
-const pending = [];
-for (const [cid, ch] of Object.entries(data.chars || {})) {
-  // 只处理「有精二立绘、但 skins 里没有 e2 条目」的干员
-  const hasE2Portrait = !!ch.portraitE2;
-  const skins = ch.skins || {};
-  const hasE2Entry = Object.values(skins).some((s) => s && (s.type === 'e2' || s.name === '精英二'));
-  if (hasE2Entry) continue;
-  if (!hasE2Portrait) continue;
-  pending.push(cid);
+for (const file of [LIVE, REPO, PATCHER]) {
+  if (!fs.existsSync(file)) { console.log(`缺清单：${file}`); continue; }
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const todo = plan(doc);
+  console.log(`\n${APPLY ? '写入' : '检查'} ${path.relative(SP, file)}：待补 ${todo.length} 位`);
+  for (const x of todo) {
+    const ok = hasFile(x.portrait) && hasFile(x.avatar);
+    console.log(`  ${ok ? '+' : '!'} ${x.cid}  ${relOf(x.portrait)}${ok ? '' : '（本地缺图，仍登记，资源站可能有）'}`);
+  }
+  if (!APPLY || !todo.length) continue;
+  for (const x of todo) {
+    const ch = doc.chars[x.cid];
+    ch.skins = ch.skins && typeof ch.skins === 'object' ? ch.skins : {};
+    ch.skins.e2 = {
+      name: '精英二',
+      type: 'e2',
+      group: '',
+      portrait: x.portrait,
+      portraitE2: x.portrait,
+      avatar: x.avatar,
+      avatarE2: x.avatar,
+    };
+  }
+  fs.writeFileSync(file, JSON.stringify(doc, null, 2) + '\n');
 }
 
-console.log(`需要补精二条目的干员: ${pending.length} 个${CHECK ? '（只检查）' : ''}\n`);
-
-let added = 0;
-let skipped = 0;
-for (const cid of pending) {
-  const ch = data.chars[cid];
-  const id = `${cid}_2`;
-  const portrait = `${CDN}/assets/char/portrait/${id}.png`;
-  const avatar = `${CDN}/assets/char/avatar/${id}.png`;
-
-  const [pst, ast] = await Promise.all([head(portrait), head(avatar)]);
-  if (pst !== 200) { console.log(`  skip ${cid}: 精二立绘不可用 (${pst})`); skipped++; continue; }
-
-  if (DRY) { console.log(`  可补 ${cid}`); continue; }
-
-  ch.skins = ch.skins || {};
-  ch.skins[id] = {
-    name: '精英二',
-    type: 'e2',
-    group: '精英二',
-    portrait,
-    avatar,
-    // 精二复用本体的战斗模型（与其它干员一致：char_003_kalts_2 的 spine 也指向
-    // spine/op/char_003_kalts/front/char_003_kalts.skel，没有单独的 _2 模型）
-    ...(ch.spine ? { spine: ch.spine } : {}),
-  };
-  added++;
-  console.log(`  ✅ ${cid}  ${portrait.replace(CDN, '')}`);
-}
-
-console.log(`\n结果: 补 ${added}，跳过 ${skipped}`);
-if (CHECK) process.exitCode = added > 0 ? 1 : 0;
-if (!CHECK && !DRY && added > 0) {
-  fs.writeFileSync(ASSETS, JSON.stringify(data));
-  console.log('已写入', ASSETS);
-}
+console.log(APPLY ? '\n已补并写回三份清单。' : '\n（未加 --apply：只体检，不写清单）');

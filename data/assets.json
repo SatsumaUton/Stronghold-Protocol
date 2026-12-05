@@ -105471,6 +105471,17 @@
             "height": 410.588
           }
         }
+      },
+      "skins": {
+        "e2": {
+          "name": "精英二",
+          "type": "e2",
+          "group": "",
+          "portrait": "/assets/char/portrait/char_4078_bdhkgt_2.png",
+          "portraitE2": "/assets/char/portrait/char_4078_bdhkgt_2.png",
+          "avatar": "/assets/char/avatar/char_4078_bdhkgt_2.png",
+          "avatarE2": "/assets/char/avatar/char_4078_bdhkgt_2.png"
+        }
       }
     },
     "char_4152_morphs": {
@@ -105650,6 +105661,17 @@
           },
           "bounds": null
         }
+      },
+      "skins": {
+        "e2": {
+          "name": "精英二",
+          "type": "e2",
+          "group": "",
+          "portrait": "/assets/char/portrait/char_4152_morphs_2.png",
+          "portraitE2": "/assets/char/portrait/char_4152_morphs_2.png",
+          "avatar": "/assets/char/avatar/char_4152_morphs_2.png",
+          "avatarE2": "/assets/char/avatar/char_4152_morphs_2.png"
+        }
       }
     },
     "char_4169_caledo": {
@@ -105800,6 +105822,17 @@
             ]
           },
           "bounds": null
+        }
+      },
+      "skins": {
+        "e2": {
+          "name": "精英二",
+          "type": "e2",
+          "group": "",
+          "portrait": "/assets/char/portrait/char_4169_caledo_2.png",
+          "portraitE2": "/assets/char/portrait/char_4169_caledo_2.png",
+          "avatar": "/assets/char/avatar/char_4169_caledo_2.png",
+          "avatarE2": "/assets/char/avatar/char_4169_caledo_2.png"
         }
       }
     }

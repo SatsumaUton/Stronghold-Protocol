@@ -9661,3 +9661,22 @@ echoLobbyVersion(store.getState?.() || {})
 
 **生效**：只改 `public/js`，玩家刷新即可；30 台节点逐台分发（`deploy/sync-nodes.cjs --apply`），**不重启、不影响对局**。
 
+### 9.76 0.4.2 新增干员缺「精英二」皮肤格（2026-12-05）
+
+维护者反馈：干员调配选择界面里，0.4.2 新增的三位干员——截云 `char_4078_bdhkgt`、莫菲丝 `char_4152_morphs`、镜匠 `char_4169_caledo`——皮肤只有「默认」一格，没有其它干员都有的「精英二」。
+
+根因在**数据缺格**，不是前端：这三位的 `chars[<id>].portraitE2` / `avatarE2` 都在（`/assets/char/{portrait,avatar}/<id>_2.png`，本地与资源站都 200），但 `skins` 是空的。`public/js/ui/skins.js availableSkins()` 先从 `chars[<id>].skins` 取候选、再补「默认」，所以没有 `skins` 就只剩默认；它按 `type === 'e2' || name === '精英二'` 把「精英二」排在默认之后。
+
+**修复（数据）**：给三人补 `skins.e2`，字段与现有 253 位干员的 e2 条目逐字段一致（`name,type,group,portrait,portraitE2,avatar,avatarE2`，其中 `group` 为 `''`、`portrait/portraitE2` 用 `portraitE2`、`avatar/avatarE2` 用 `avatarE2`，不带 `spine`——精二复用本体战斗模型）。三份清单一起改：
+
+- 线上 `shared/data/assets.json`（30 台节点的 `data` 都是指向它的 junction，改完刷新即生效）
+- 仓库 `data/assets.json`
+- 补丁快照 `patcher/features/game-core-data/files/data/assets.json`
+
+`tools/add-e2-skins.mjs` 已重写成这次的口径：读三份清单，对「有精二立绘/头像、却没有 e2 条目」的干员补格；旧版写的是 `skins[<id>_2]` + `group:'精英二'` + 带 `spine`，与线上 253 条的实际形状不符，已废弃。`data/assets.skins-floor.json` 的地板随之从 216/519 抬到 256/600。
+
+**回归**：`test/assets-skins.test.js` 新增「有精英二立绘的干员都有『精英二』皮肤，且用精二立绘/头像」（路径按相对/绝对统一后比较）；`test/e2-skin-entries.mjs` 去掉「必须带 spine」这条与线上数据矛盾的旧断言，覆盖分母改为「有精二立绘的干员」。
+
+**生效**：只改数据，玩家刷新即可；`data` 是 junction，无需 `sync-nodes`、无需重启。新增干员只要带了 `portraitE2`/`avatarE2`，重新跑一次 `node tools/add-e2-skins.mjs --apply` 即可补格。
+
+

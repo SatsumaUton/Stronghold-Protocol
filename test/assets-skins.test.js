@@ -46,6 +46,26 @@ test('每条皮肤都有名字与立绘/头像路径', () => {
   }
 });
 
+// 有精英二立绘的干员，皮肤区必须有「精英二」那一格（type:'e2'），并且立绘/头像用的是精二那张。
+// 2026-12-05：0.4.2 新增的截云 / 莫菲丝 / 镜匠只有本体立绘与精二立绘，`skins` 是空的，
+// 馅配选择界面便只剩「默认」一格。ui/skins.js 按 type==='e2' 把这一格排在「默认」之后。
+test('有精英二立绘的干员都有「精英二」皮肤，且用精二立绘/头像', () => {
+  const relOf = (u) => String(u || '').replace(/^https?:\/\/[^/]+/, '').replace(/^\/assets\//, '');
+  const missing = [];
+  const wrong = [];
+  for (const [charId, ch] of Object.entries(assets.chars || {})) {
+    if (!ch || !ch.portraitE2 || !ch.avatarE2) continue;
+    const e2 = Object.entries(ch.skins || {}).filter(([, s]) => s && (s.type === 'e2' || s.name === '精英二'));
+    if (!e2.length) { missing.push(charId); continue; }
+    for (const [key, s] of e2) {
+      if (relOf(s.portrait) !== relOf(ch.portraitE2) || relOf(s.portraitE2) !== relOf(ch.portraitE2)) wrong.push(`${charId}/${key}.portrait`);
+      if (relOf(s.avatar) !== relOf(ch.avatarE2) || relOf(s.avatarE2) !== relOf(ch.avatarE2)) wrong.push(`${charId}/${key}.avatar`);
+    }
+  }
+  assert.deepEqual(missing, [], `有精二立绘却没有精二皮肤：${missing.join(', ')}`);
+  assert.deepEqual(wrong.slice(0, 20), [], `精二皮肤没用精二图 ${wrong.length} 处`);
+});
+
 // 皮肤模型必须带骨骼元数据（2026-11-07 玩家反馈「换了皮肤，战斗中干员的模型没变」）：
 // 批量导入的 300 套皮肤模型里有 297 套只有 skel / atlas / textures 三个地址、**没有 `anims`**，
 // 而客户端 `assets.js validSpine()` 要求 `anims` 是对象，于是判定模型不可用、退回干员本体模型

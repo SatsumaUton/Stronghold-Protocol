@@ -11,7 +11,14 @@ import { dirname, resolve } from 'node:path';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
-const data = JSON.parse(readFileSync(resolve(root, 'node-1/data/assets.json'), 'utf8'));
+// 优先读仓库里的清单；没有 node-1（纯检出）时退回 data/assets.json，方便单独运行。
+const pick = () => {
+  for (const p of [resolve(root, 'node-1/data/assets.json'), resolve(root, 'data/assets.json')]) {
+    try { return JSON.parse(readFileSync(p, 'utf8')); } catch { /* try next */ }
+  }
+  throw new Error('找不到 assets.json（node-1/data 或 data）');
+};
+const data = pick();
 
 let pass = 0, fail = 0;
 const ok = (n, c, extra = '') => {
@@ -20,6 +27,7 @@ const ok = (n, c, extra = '') => {
 };
 
 const chars = Object.entries(data.chars || {});
+const relOf = (u) => String(u || '').replace(/^https?:\/\/[^/]+/, '').replace(/^\/assets\//, '');
 const missing = [];
 const malformed = [];
 
@@ -34,7 +42,9 @@ for (const [cid, ch] of chars) {
     if (s.type !== 'e2') bad.push(`type=${s.type}`);
     if (!s.portrait) bad.push('无 portrait');
     if (!s.avatar) bad.push('无 avatar');
-    if (!s.spine) bad.push('无 spine');
+    // 精二条目必须用本人精二立绘/头像（现有条目不带 spine：精二复用本体战斗模型）
+    if (ch.portraitE2 && relOf(s.portrait) !== relOf(ch.portraitE2)) bad.push('portrait 不是精二立绘');
+    if (ch.avatarE2 && relOf(s.avatar) !== relOf(ch.avatarE2)) bad.push('avatar 不是精二头像');
     if (bad.length) malformed.push(`${cid}: ${bad.join(', ')}`);
   }
 }
@@ -45,9 +55,11 @@ ok(`★ 有精二立绘的干员都有精二条目（缺 ${missing.length} 个�
 ok(`★ 精二条目字段齐全（异常 ${malformed.length} 个）`, malformed.length === 0,
   malformed.slice(0, 5).join(' | '));
 
-const withE2 = chars.filter(([, c]) => Object.values(c.skins || {}).some((s) => s && s.type === 'e2')).length;
-ok(`精二条目覆盖 ${withE2}/${chars.length} 个干员`, withE2 === chars.length,
-  `缺: ${chars.filter(([, c]) => !Object.values(c.skins || {}).some((s) => s && s.type === 'e2')).map(([id]) => id).slice(0, 8).join(', ')}`);
+// 有精二立绘的干员 = 应该有精二条目的全集；16 个召唤物/装置令牌没有精二立绘，自然也没有这一格。
+const e2Owners = chars.filter(([, c]) => c.portraitE2);
+const withE2 = e2Owners.filter(([, c]) => Object.values(c.skins || {}).some((s) => s && s.type === 'e2')).length;
+ok(`精二条目覆盖 ${withE2}/${e2Owners.length} 个有精二立绘的干员`, withE2 === e2Owners.length,
+  `缺: ${e2Owners.filter(([, c]) => !Object.values(c.skins || {}).some((s) => s && s.type === 'e2')).map(([id]) => id).slice(0, 8).join(', ')}`);
 
 // 精二复用本体模型，不能指向不存在的 _2 模型
 const badSpine = [];
