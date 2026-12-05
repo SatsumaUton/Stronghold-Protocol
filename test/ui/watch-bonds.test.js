@@ -532,6 +532,9 @@ test('temporary display anchors permanent base to the battle and follows only th
   // 深渊回响（layerCapOff）/ disableLayerCap：临时层不能把永久层数按 999 截断（乌萨斯盟约的战斗显示）
   const uncapped = playerBonds({ pub: PUB({ echo: { deepecho: true } }), priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1200 } }, temporary });
   assert.deepEqual([uncapped[0].layers, uncapped[0].tempLayers], [1200, 20], 'uncapped room: the permanent base keeps its 1200');
+  // 普通房开「禁用层数上限」实验（disableLayerCap）同样要保留 1200：与深潜同一个 layersUncapped 口径
+  const lab = playerBonds({ pub: PUB({ experimental: { disableLayerCap: true } }), priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1200 } }, temporary });
+  assert.deepEqual([lab[0].layers, lab[0].tempLayers], [1200, 20], 'normal room with disableLayerCap: same, the permanent base keeps its 1200');
   const watched = screenStrip({ ...opts, watchingOther: true, watching: 'n:p2', battleFieldId: 'n:p2' }).bonds.find(b => b.bondId === 'sargonShip');
   assert.deepEqual([watched.layers, watched.tempLayers], [40, 7]);
   const settled = screenStrip({ ...opts, combat: false, settle: true });
