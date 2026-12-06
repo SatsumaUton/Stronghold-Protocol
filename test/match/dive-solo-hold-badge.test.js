@@ -52,6 +52,17 @@ test('深潜单人房 + 那个人不在线 → 有保存标记，窗口是 24 �
   assert.equal(hold.name, '博士', '带上是谁的房（角标 tooltip 用）');
 });
 
+// ★ 2026-12-06（维护者：已保存房间重启后回合数没了）：保存标记要带上「上一局打到第几回合」，
+//   后台/房间列表在没有活对局（liveRound / 检查点都没有）时回退到它。
+test('保存标记带上回合：活着的对局用 liveRound，已结束的用 lastSummary.roundsPassed', () => {
+  const live = soloHoldDoc(room({ room: { liveRound: 14 } }), () => session());
+  assert.equal(live.round, 14, '活着的对局用 liveRound');
+  const ended = soloHoldDoc(room({ room: { match: null, liveRound: 0, lastSummary: { roundsPassed: 44 } } }), () => session());
+  assert.equal(ended.round, 44, '对局结束的保存房用 lastSummary.roundsPassed');
+  const unknown = soloHoldDoc(room({ room: { match: null, liveRound: 0 } }), () => session());
+  assert.equal(unknown.round, undefined, '连上一局都不知道时不写 round（不瞎报）');
+});
+
 test('有人在玩 / 两个真人 / 不是深潜 / 没开局 → 都没有标记', () => {
   // 在线：正常游戏，不叫「保存」
   assert.equal(soloHoldDoc(room({ seat: { connected: true } }), () => session({ connected: true })), null, '在线不打标记');

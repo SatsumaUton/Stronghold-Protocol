@@ -9763,4 +9763,20 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/` 改动需节点重启（按重启纪律只重启空闲节点）；`deepecho-repo` 已重新生成。
 
+### 9.82 已保存的深渊回响房间重启后回合数没有（2026-12-06）
+
+维护者：节点重启后部分「已保存房间」不显示回合数。
+
+结论：**不是重启把数据弄丢**。
+
+- 对局还活着的保存房（`matchLive:true`、有 `cp:*` 检查点）：重启时 `persister.restoreLocal` 会从检查点回填 `room.liveRound`，实测 HLEE=14、BYBV=1。
+- 对局已经结束的保存房（`matchLive:false`、没有检查点）：`lobby.onMatchEnd` 会把 `liveRound` 清零，而「上一局打到第几回合」只在内存的 `lastSummary` 和排行榜里，**没写进房间文档**；房间仍按 24 小时 `soloHold` 保存，但回合是 0/空。
+- `BAND_DRAFT` 的房（还没到第 1 回合）0 正常。
+
+修复（展示层，不影响玩法）：`lobbyState.soloHoldDoc` 把回合写进 `soloHold.round`（活的用 `room.liveRound`，结束的用 `room.lastSummary.roundsPassed`）；`matchmaker/server.js` 的 `roomInfo()` 在 `liveRound` / `match.round` 都没有时回退 `soloHold.round`；`soloHoldView` 也把 `round` 透出。
+
+回归：`test/match/dive-solo-hold-badge.test.js` 新增「保存标记带上回合：活的用 `liveRound`，结束的用 `lastSummary.roundsPassed`」。
+
+生效：`lobbyState.js` 已分发到 30 台节点（`server/` 需重启，按纪律只重启空闲节点）；`matchmaker/server.js` 已 `pm2 restart matchmaker`（不影响对局）。
+
 

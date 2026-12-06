@@ -553,7 +553,10 @@ async function roomInfo(code, node) {
     //   两者谁有值用谁（对局结束时 lobby.onMatchEnd 会把 liveRound 清零，所以不会显示上一局的回合）。
     const liveRound = Number(doc.liveRound) || 0;
     const snapshotRound = doc.match && Number.isFinite(Number(doc.match.round)) ? Number(doc.match.round) : null;
-    const round = liveRound || snapshotRound || 0;
+    // ★ 2026-12-06：对局已经结束的保存房没有 liveRound / 检查点，但 `soloHold.round` 记着上一局的回合；
+    //   没有活对局时回退到它（lobbyState.soloHoldDoc 写入 lastSummary.roundsPassed）。
+    const soloHold = soloHoldView(doc.soloHold);
+    const round = liveRound || snapshotRound || (soloHold && Number(soloHold.round)) || 0;
     const maxSpectators = Number.isInteger(doc.maxSpectators) ? doc.maxSpectators
       : (mode === 'coop' ? Math.max(2, Math.ceil(humans / 2)) : 0);
     // 房间容量：优先 doc.capacity（lobbyState 现在会存）。
@@ -566,7 +569,6 @@ async function roomInfo(code, node) {
     // 「深渊回响」单人房的 24 小时保存标记（维护者 2026-11-08）：没人玩、等玩家回来。
     // `{ since, until, windowMs, name }`；不是这种房间时整条省掉（两个界面的默认行不变）。
     // 由 lobbyState.soloHoldDoc 在写房间文档时算好 —— 这是唯一同时知道「谁在什么时候断线」的地方。
-    const soloHold = soloHoldView(doc.soloHold);
     return { full: seats.length > 0 && seats.every(Boolean), started: !!(doc.matchLive || doc.matchKey || doc.match), mode, difficulty: doc.difficulty || null, capacity: isSeatCount(capacity) ? capacity : SEATS, humans, offline, departed, bots, players, spectatorPlayers, round, seats: seats.length, spectators: spectatorPlayers.length, maxSpectators, adminCreated: doc.adminCreated === true,
       // 本服：房间的游戏版本（默认版本在房间状态里被省略）
       version: typeof doc.version === 'string' && doc.version ? doc.version : 'act2autochess',
@@ -586,7 +588,11 @@ function soloHoldView(raw) {
   const since = Number(raw.since), until = Number(raw.until);
   if (!Number.isFinite(since) || !Number.isFinite(until) || since <= 0 || until <= since) return null;
   const windowMs = Number(raw.windowMs) > 0 ? Number(raw.windowMs) : until - since;
-  return { since: Math.round(since), until: Math.round(until), windowMs: Math.round(windowMs), name: String(raw.name || '') };
+  return {
+    since: Math.round(since), until: Math.round(until), windowMs: Math.round(windowMs), name: String(raw.name || ''),
+    // ★ 2026-12-06：对局结束的保存房没有 liveRound / 检查点，round 来自 soloHoldDoc 的上一局回合。
+    ...(Number(raw.round) > 0 ? { round: Math.floor(Number(raw.round)) } : {}),
+  };
 }
 
 /**

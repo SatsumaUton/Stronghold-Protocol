@@ -103,8 +103,16 @@ export function soloHoldDoc(room, sessionOf) {
   //   现在退回 `savedRunHoldOf`（同一条窗口判据，但不要求 match），两种阶段都能算出窗口。
   const hold = soloHoldOf(room, sessionOf) || savedRunHoldOf(room);
   if (!hold) return null;
+  // ★ 2026-12-06（维护者：已保存房间重启后「回合数」没了）：对局**已经结束**的保存房没有活着的
+  //   `liveRound`，但「上一局打到第几回合」在 `lastSummary.roundsPassed` 里；把它写进 soloHold，
+  //   后台/房间列表在 `liveRound` + 检查点都没有时回退显示。活着的对局仍以 `room.liveRound` 为准。
+  const savedRound = Math.max(0, Math.floor(
+    Number(room.liveRound) || Number(room.lastSummary && room.lastSummary.roundsPassed) || 0));
   // leftMs 是**给页面用的**（room.state.soloHold），文档里只存不随时间变化的那几个字段
-  return { since: hold.since, until: hold.until, windowMs: hold.windowMs, name: hold.name, playerId: hold.playerId };
+  return {
+    since: hold.since, until: hold.until, windowMs: hold.windowMs, name: hold.name, playerId: hold.playerId,
+    ...(savedRound > 0 ? { round: savedRound } : {}),
+  };
 }
 
 /**
