@@ -4463,27 +4463,43 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
      * 「要对应排行榜需要的内容提交：回合数、核心盟约、最高层数、玩家名字」。
      */
     const squadFromRow = (row) => {
+      const peak = row && row.bondPeak && typeof row.bondPeak === 'object' ? row.bondPeak : null;
       const bonds = Array.isArray(row && row.bonds) ? row.bonds : [];
       const live = bonds.filter((b) => b && Number(b.count) > 0);
-      // 只显示**最高的一个已激活核心盟约**（口径与维护者 2026-11-07 晚一致）：
-      // 层数优先、同层比人数、再同按 bondOrder 靠前。跨进程没有 gd 的 isCore，
-      // 那就退一步在所有已激活盟约里挑层数最高的（榜上不会因此空着）。
-      let best = null;
-      for (const b of live) {
-        if (b.active !== true) continue;
-        const core = gd ? !!gd.bond(b.bondId)?.isCore : false;
-        if (gd && !core) continue;
-        const n = Math.max(0, Math.floor(Number(b.layers) || 0));
-        const count = Math.max(0, Math.floor(Number(b.count) || 0));
-        const order = gd ? Number(gd.bond(b.bondId)?.bondOrder) || 0 : 0;
-        if (!best || n > best.n || (best && n === best.n && count > best.count)
-          || (best && n === best.n && count === best.count && order < best.order)) {
-          best = { id: b.bondId, n, count, order };
+      const coreName = (id) => (id ? (gd ? (gd.bond(id) || {}).name || id : id) : null);
+      // ★ 2026-12-06（玩家：规程榜很多成绩只有层数和名字，核心盟约 / 最高盟约数是空的）：
+      //   团灭时 eliminate() 会把棋盘退回卡池，`summary.players[].bonds` 的 count 全归零，
+      //   这里只按 count>0 取「已激活核心 / 最高层数」就什么都取不到。宿主房（规程）的 summary
+      //   现在带 `bondPeak`（PlayerState 每回合记的峰值），优先用它；旧 summary / 异常结束的
+      //   liveSquads 没有 peak，再退回下面的当前口径。
+      let topId = peak && typeof peak.top === 'string' && peak.top ? peak.top : null;
+      if (!topId && peak && Array.isArray(peak.cores) && peak.cores.length) topId = peak.cores[0];
+      if (!topId) {
+        // 只显示**最高的一个已激活核心盟约**（口径与维护者 2026-11-07 晚一致）：
+        // 层数优先、同层比人数、再同按 bondOrder 靠前。跨进程没有 gd 的 isCore，
+        // 那就退一步在所有已激活盟约里挑层数最高的（榜上不会因此空着）。
+        let best = null;
+        for (const b of live) {
+          if (b.active !== true) continue;
+          const core = gd ? !!gd.bond(b.bondId)?.isCore : false;
+          if (gd && !core) continue;
+          const n = Math.max(0, Math.floor(Number(b.layers) || 0));
+          const count = Math.max(0, Math.floor(Number(b.count) || 0));
+          const order = gd ? Number(gd.bond(b.bondId)?.bondOrder) || 0 : 0;
+          if (!best || n > best.n || (best && n === best.n && count > best.count)
+            || (best && n === best.n && count === best.count && order < best.order)) {
+            best = { id: b.bondId, n, count, order };
+          }
         }
+        topId = best ? best.id : null;
       }
-      const name = best && best.id ? (gd ? (gd.bond(best.id) || {}).name || best.id : best.id) : null;
-      const maxLayers = Math.max(0, ...live.map((b) => Math.max(0, Math.floor(Number(b.layers) || 0))));
-      return { name: row && row.name, cores: name ? [name] : [], bonds: live.length, maxLayers };
+      // 层数：峰值 / 当前所有盟约（含 count 已归零的）/ 在用盟约，三者取最大。
+      const bondMax = Math.max(0, ...bonds.map((b) => Math.max(0, Math.floor(Number(b && b.layers) || 0))));
+      const liveMax = Math.max(0, ...live.map((b) => Math.max(0, Math.floor(Number(b && b.layers) || 0))));
+      const peakMax = Math.max(0, Math.floor(Number(peak && peak.maxLayers) || 0));
+      const maxLayers = Math.max(peakMax, bondMax, liveMax);
+      const peakBonds = Math.max(0, Math.floor(Number(peak && peak.bonds) || 0));
+      return { name: row && row.name, cores: topId ? [coreName(topId)] : [], bonds: Math.max(live.length, peakBonds), maxLayers };
     };
     // ★ 2026-11-25：异常结束（宿主卡死 / 崩溃）单独走一条路 —— 用房间记得的最后回合当深度，
     //   玩家名单取房间座位（真人），盟约明细拿不到就留空。至少「打到第几层」留得下来。

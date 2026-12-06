@@ -71,6 +71,38 @@ test('版本宿主的深潜（room.match 是 MatchProxy）也会写榜，且键�
   assert.equal(detail.squads[0].bonds, 2, '在用盟约数 = count>0 的条数（两条都 count>0）');
 });
 
+test('规程房团灭后（bonds count 归零）仍从 bondPeak 记下核心盟约 / 最高盟约数', async () => {
+  const { store, cmds } = makeStore();
+  const lobby = fakeLobby(store);
+  const room = {
+    code: 'EMMD', matchCount: 1, difficulty: 'ABYSS', version: 'act3autochess@V3_1_1',
+    match: proxyLike(),
+  };
+  const summary = {
+    variant: 'deepecho', echoDepth: 40, echoDiveStart: 1, victory: false,
+    seed: 77, durationMs: 1_000_000, roundsPassed: 40,
+    players: [
+      {
+        name: '甲',
+        // 团灭后 eliminate() 清空棋盘：count 全 0、active 全 false
+        bonds: [{ bondId: 'siracusaShip', count: 0, layers: 1200, active: false }],
+        // 峰值：本局激活过的核心 / 最高层数 / 最多盟约数
+        bondPeak: { cores: ['siracusaShip'], top: 'siracusaShip', topLayers: 1200, maxLayers: 1200, bonds: 3 },
+      },
+    ],
+  };
+  LOBBY_CLS.prototype._recordEchoBoard.call(lobby, room, summary);
+  await new Promise((r) => setTimeout(r, 0));
+  const hset = cmds.find((c) => c[0] === 'HSET');
+  assert.ok(hset, '明细要写');
+  const detail = JSON.parse(hset[3]);
+  assert.equal(detail.squads[0].cores[0], 'siracusaShip', '核心盟约从 bondPeak 取（无 gd 时用 id）');
+  assert.equal(detail.squads[0].maxLayers, 1200, '最高盟约层数从 bondPeak 取，不是当前 count 归零后的 0');
+  assert.equal(detail.squads[0].bonds, 3, '最多盟约数从 bondPeak 取');
+  assert.equal(detail.maxLayers, 1200);
+  assert.equal(detail.maxBonds, 3);
+});
+
 test('默认版本房（本进程 Match）行为不变：仍按原口径写', () => {
   const { store, cmds } = makeStore();
   const lobby = fakeLobby(store);

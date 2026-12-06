@@ -9734,4 +9734,20 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`public/js` 改的是客户端，30 台节点已分发（`sync-nodes --apply`，复检 0 处差异），玩家刷新即可；`server/match/invariants.js` 只被测试 / 审计使用，不需要重启节点。`data/assets.skins-floor.json` 的旧值（216/519）也一并同步到 `shared/data`，恢复 node-1 与仓库一致。
 
+### 9.80 规程（宿主房）深潜排行榜缺「核心盟约 / 最高盟约数」（2026-12-06）
+
+维护者反馈：排行榜很多成绩只有层数、玩家名、通关时间，核心盟约和最高盟约数两列是空的（默认版本榜的前排正常，规程榜最明显）。
+
+根因：规程 / 其它官方版本的深潜跑在**版本宿主进程**里，`_recordEchoBoard` 只能从结算回传的 `summary.players[].bonds` 取盟约。团灭时 `PlayerState.eliminate()` 会把棋盘退回卡池，`bonds` 的 `count` 全部归零；`squadFromRow` 只按 `count>0` 找「已激活核心 / 最高层数」，于是两列都成 0。默认版本在本进程内，走 `squadFromPlayer` 读 `bondPeak` 峰值，所以不受影响。
+
+修复：
+
+- `server/match/results.js`：深潜的每个玩家行带上 `bondPeak`（`PlayerState._trackBondPeak` 每回合记的峰值：`top` / `cores` / `maxLayers` / `bonds`，只增不减）。
+- `server/lobby.js` 的 `squadFromRow`：优先用 `row.bondPeak`（已激活核心 / 最高层数 / 最多盟约数）；没有 peak 的旧 summary 或异常结束的 `liveSquads` 退回当前口径；层数同时取「所有 bonds（含 count 归零）/ 在用 bonds / peak」的最大值。
+- 同一份改动同步进 `patcher/features/deepecho/files/server/...`（生产实际用的是这份快照），`deepecho-repo` 重新生成，30 台节点分发。
+
+回归：`test/match/dive-board-hosted.test.js` 新增「规程房团灭后（bonds count 归零）仍从 bondPeak 记下核心盟约 / 最高盟约数」；`echoDive.integration.test.js` 既有的 bondPeak 用例继续通过。
+
+注意：**历史记录无法回填**——旧明细里只存了 `squads:[{cores:[],maxLayers:0}]`，原始 `bonds` / `bondPeak` 没有落库；修复只对之后结算的成绩生效。`server/` 改动需要节点重启才生效（按重启纪律只重启空闲节点）。
+
 

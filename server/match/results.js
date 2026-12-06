@@ -141,7 +141,11 @@ export function buildResult(m, outcome) {
       },
       title: m.test === true || Number.isInteger(ps.aiTakeoverRound) ? null : titles.get(ps.playerId) ?? null,
       // 「深渊回响」：这个玩家自己到达的深度（中途出局取他出局的那一层，不是整局的）
+      // `bondPeak`：本局「用过的最多盟约 / 最高层数」的峰值。团灭时 eliminate() 会清空棋盘，
+      // 结算再读 `bonds` 只剩 count=0；宿主房（规程）靠 summary 回传，必须带上峰值，
+      // 否则排行榜的「核心盟约 / 最高盟约数」两列会是空的（玩家反馈 2026-12-06）。
       ...(dive ? { echoDepth: depthOf(ps.eliminatedRound != null ? ps.eliminatedRound : m.round) } : {}),
+      ...(dive && ps.bondPeak && typeof ps.bondPeak === 'object' ? { bondPeak: ps.bondPeak } : {}),
       trophies: m.test === true || Number.isInteger(ps.aiTakeoverRound) || dive ? 0 : trophiesFor(gd, roundsPassed, cleared && hiddenCleared),
       reward: m.test === true || Number.isInteger(ps.aiTakeoverRound) || dive ? 0 : rewardFor(gd, roundsPassed),
     };
