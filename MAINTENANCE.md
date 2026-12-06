@@ -9750,4 +9750,17 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 注意：**历史记录无法回填**——旧明细里只存了 `squads:[{cores:[],maxLayers:0}]`，原始 `bonds` / `bondPeak` 没有落库；修复只对之后结算的成绩生效。`server/` 改动需要节点重启才生效（按重启纪律只重启空闲节点）。
 
+### 9.81 通胀 / 暴利 改为「本回合」诅咒（2026-12-06）
+
+维护者确认的规则改动：`ECHO_CURSES`（整局诅咒）里的 `inflation`（通胀）/ `profiteer`（暴利）不再整局生效，改成 `ECHO_ROUND_CURSES`（回合诅咒）——只影响抽到的那一回合，下一回合重新抽取。
+
+- `echoCurse.js`：两条从 `ECHO_CURSES` 移到 `ECHO_ROUND_CURSES`，加 `scope: 'round'`，`desc` 写明「本回合」。
+- 效果不变：`shopPriceMul` 1.25 / 1.5，仍由 `_echoShopPriceMul()` → `priceOf` 消费。
+- 反制「议价（bargain）」的 `counterCurses: ['inflation','profiteer']` 仍有效：`_echoSettleBlessing` 的 `counterCurses` 分支会清 `echoRoundCurse`。
+- 净化 / 涤罪（`curseRemove`）仍只清 `echoCurseIds` 里的整局诅咒；本回合诅咒不进 `echoCurseIds`，由「议价」反制或下回合自然消失。
+- 固定层 / 挑战失败 / 随机整局诅咒池（`pickEchoCurse`）不再抽到它们；回合诅咒池（`pickRoundCurse`）会。
+- 回归：`test/match/echoCurses.test.js` 新增「通胀 / 暴利 是『本回合』诅咒，不再进整局池」；`test/match/echoDive.integration.test.js` 的价格用例改走 `echoRoundCurse`，并补「议价驱散本回合暴利」。
+
+生效：`server/` 改动需节点重启（按重启纪律只重启空闲节点）；`deepecho-repo` 已重新生成。
+
 
