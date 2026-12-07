@@ -2505,6 +2505,18 @@ export async function createFieldView(host, options = {}) {
         if (v.remove) { dropView(key); if (mode === 'battle') gone.add(key); }
       }
       if (!penHidden) for (const v of penViews.values()) v.update(dt, cam, clock);
+      // ★ 2026-12-07（维护者：15 回合隐藏 BOSS 准备阶段仍看不到模型）：
+      //   `setLeaderHidden` 只在镜头切换时改状态；一旦某条路径把它留成 true（或领袖视图在切镜头时
+      //   被清掉而 boss 条目晚到），即使服务端已经下发 `nextEnemies` 的 boss + start，场上也永远不画。
+      //   这里每帧按**当前视角**兜底：boss 准备场地就保证领袖存在且可见（缺了就按 ownPen 重建）。
+      const vkNow = viewKind(camKind, camOpts);
+      if (vkNow === 'bossPrep') {
+        if (!leader && Array.isArray(ownPen)) {
+          const standNow = leaderStand(ownPen, (k) => data.enemy(k)?.hitArea ?? null, hitTiles);
+          if (standNow) setLeader(standNow);
+        }
+        if (leader && leaderHidden) setLeaderHidden(false);
+      }
       // 诊断：leader 存在却没进 update（= 永远不画）时记一次 —— 这是「模型看不到」最直接的判据。
       if (leader && leaderHidden && !frame.leaderWarned) {
         frame.leaderWarned = true;
