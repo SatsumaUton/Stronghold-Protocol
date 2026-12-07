@@ -9779,4 +9779,25 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`lobbyState.js` 已分发到 30 台节点（`server/` 需重启，按纪律只重启空闲节点）；`matchmaker/server.js` 已 `pm2 restart matchmaker`（不影响对局）。
 
+### 9.83 隐藏核心准备阶段看不到 BOSS 模型（2026-12-07）
+
+维护者：15 回合触发隐藏 BOSS 时，准备阶段看不到 boss 模型，玩家无法按 boss 站位提前调整干员。
+
+已核对的事实（**不是**「确定是迷雾」）：
+
+- 服务端数据完整：`m.private.nextEnemies` 里有 `boss:true` + `start`（普通 R15 / 双人 / 单人深潜 15 层都实测过），`render/prepfield.js leaderStand` 能找到它。
+- 渲染核心能画：用无头浏览器加载 render-demo 的 `bossPrep`，注入同一个 boss 条目后模型正常出现（截图确认）。所以不是 Spine/相机本身坏了，而是**某些现场状态**让条目/视图/显隐没走到。
+
+因此下面三处是**可能路径的兜底修复**，不是已确认的唯一根因：
+
+- **迷雾 / 遮蔽诅咒把领袖也打成了 `enemy_unknown`**（一条真实可能路径）：`server/match/match/views.js` 的 `_echoMaskBountyPreview` 现在跳过 `e.boss`——情报可以藏，地图上的领袖模型和站位不能藏。
+- **领袖显隐只靠镜头切换时的 sticky `leaderHidden`**：一旦某条路径留下 `true`（或领袖视图被清掉而 boss 条目晚到），服务端给全了也永远不画。`public/js/render/app.js` 现在每帧按当前视角兜底：`bossPrep` 下缺领袖就用 `ownPen` 重建，`leaderHidden` 仍为 `true` 就恢复显示。
+- **DOM 简化视图（`public/js/ui/fallbackField.js`）以前根本不画领袖**：现在在 boss 准备场地按 `leaderStand + boardTileOf` 把领袖画在玩家半边（手机 / 简化视图也能看到）。
+
+回归：`test/match/echoDive.integration.test.js` 新增「隐藏核心的领袖在迷雾/遮蔽诅咒下仍保留模型与站位」；既有 `echo-boss-prep-field` / `feedback5-boss-prep-scout` / `echoDive.integration` 全过。
+
+**仍未确认用户现场是哪一条**。出问题的那一刻在浏览器控制台执行 `__spLeaderDiag()`：`bosses: []` = 服务端条目没到；`boss` 的 key 是 `enemy_unknown` = 迷雾/遮蔽；`setLeader-done hidden:true` = sticky 显隐；`stand found:false` = 缺 `start`。按这四行就能定位。
+
+生效：`public/js/render/app.js`、`public/js/ui/fallbackField.js`（刷新页面）、`server/match/match/views.js`（节点重启）。已分发 30 台节点，按重启纪律只重启空闲节点。
+
 
