@@ -987,6 +987,10 @@ test('观战位管理员：只能改房间内其他玩家，不能改自己、�
   h.m.setAdmin('p_0', true, true);
   assert.deepEqual(h.m.handle('p_0', { t: 'g.test', cmd: 'funds', args: { amount: 7 } }), { ok: true });
   assert.equal(a.funds, 7);
+  // 座位上的管理员选择其他玩家时也能改（不是只能自改；日志里没写不等于没做）
+  assert.deepEqual(h.m.handle('p_0', { t: 'g.test', cmd: 'funds', args: { amount: 33, targetId: 'p_1' } }), { ok: true });
+  assert.equal(b.funds, 33, '座位管理员可以改其他玩家');
+  assert.equal(a.funds, 7, '自己的资金不变');
 });
 
 test('a full input journal is marked not replayable instead of truncated', (t) => {
