@@ -4,8 +4,9 @@
 //
 // [ASSUMED] No official source settles a test console. Bounds are absolute and strict (a value
 // outside them is an error, never a clamp): funds 0..99999, LP 0..999, team LP 0..9999, bond
-// layers 0..BOND_LAYER_CAP, shop lists of 1..12 slots, round 1..99 (the match rechecks the mode's
-// last / hidden round). A shape the catalogue does not name is BAD_MSG. A present field of the
+// layers 0..BOND_LAYER_CAP, shop lists of 1..12 slots, round 1..999 (the match rechecks the mode's
+// last / hidden round; deep echo's ECHO_SAFE_ROUND is 999). A shape the catalogue does not name is
+// BAD_MSG. A present field of the
 // wrong type or out of range is BAD_TARGET. A shape refusal is audited as { rejected: true } so
 // the log does not keep the raw payload.
 
@@ -19,7 +20,7 @@ export const TEST_TEAM_LP_MAX = 9999;
 // 普通房仍然由 Match._testBond 用它自己的真实上限拒绝（会带 cap|{cur,max} 说明）。
 export const TEST_LAYERS_MAX = BOND_LAYER_SAFE_MAX;
 export const TEST_SHOP_SLOTS_MAX = 12;
-export const TEST_ROUND_MAX = 99;
+export const TEST_ROUND_MAX = 999;
 export const TEST_RATE_COUNT = 8;
 export const TEST_RATE_WINDOW_MS = 10_000;
 export const TEST_LOG_CAP = 200;

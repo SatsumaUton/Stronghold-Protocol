@@ -4,8 +4,9 @@
 //
 // [ASSUMED] No official source settles a test console. Bounds are absolute and strict (a value
 // outside them is an error, never a clamp): funds 0..99999, LP 0..999, team LP 0..9999, bond
-// layers 0..BOND_LAYER_CAP, shop lists of 1..12 slots, round 1..99 (the match rechecks the mode's
-// last / hidden round). A shape the catalogue does not name is BAD_MSG. A present field of the
+// layers 0..BOND_LAYER_CAP, shop lists of 1..12 slots, round 1..999 (the match rechecks the mode's
+// last / hidden round; deep echo's ECHO_SAFE_ROUND is 999). A shape the catalogue does not name is
+// BAD_MSG. A present field of the
 // wrong type or out of range is BAD_TARGET. A shape refusal is audited as { rejected: true } so
 // the log does not keep the raw payload.
 
@@ -19,7 +20,7 @@ export const TEST_TEAM_LP_MAX = 9999;
 // 普通房仍然由 Match._testBond 用它自己的真实上限拒绝（会带 cap|{cur,max} 说明）。
 export const TEST_LAYERS_MAX = BOND_LAYER_SAFE_MAX;
 export const TEST_SHOP_SLOTS_MAX = 12;
-export const TEST_ROUND_MAX = 99;
+export const TEST_ROUND_MAX = 999;
 export const TEST_RATE_COUNT = 8;
 export const TEST_RATE_WINDOW_MS = 10_000;
 export const TEST_LOG_CAP = 200;
@@ -118,6 +119,12 @@ function exact(args, keys) {
   return { args: a };
 }
 
+function pickTarget(r, out) {
+  if (r.args.targetId === undefined) return { args: out };
+  if (!isId(r.args.targetId)) return { error: 'BAD_TARGET' };
+  return { args: { ...out, targetId: r.args.targetId } };
+}
+
 /**
  * Strict parse of one `g.test` body. `{ error }` or `{ args }` — `args` is a fresh plain object
  * containing only the fields the command accepts.
@@ -129,30 +136,35 @@ export function parseTestArgs(cmd, args) {
   if (!isTestCommand(cmd)) return { error: 'BAD_MSG' };
   switch (cmd) {
     case 'funds': {
-      const r = exact(args, ['amount']);
+      const r = exact(args, ['amount', 'targetId']);
       if (r.error) return r;
       if (!isInt(r.args.amount, 0, TEST_FUNDS_MAX)) return { error: 'BAD_TARGET' };
-      return { args: { amount: r.args.amount } };
+      return pickTarget(r, { amount: r.args.amount });
     }
     case 'chess':
     case 'item':
     case 'bounty': {
       const key = cmd === 'bounty' ? 'enemyKey' : 'id';
-      const r = exact(args, [key]);
+      const r = exact(args, [key, 'targetId']);
       if (r.error) return r;
       if (!isId(r.args[key])) return { error: 'BAD_TARGET' };
-      return { args: { [key]: r.args[key] } };
+      return pickTarget(r, { [key]: r.args[key] });
     }
     case 'token': {
-      const r = exact(args, ['id', 'ownerUid']);
+      const r = exact(args, ['id', 'ownerUid', 'targetId']);
       if (r.error) return r;
       if (!isId(r.args.id) || !isInt(r.args.ownerUid, 1, 2 ** 31)) return { error: 'BAD_TARGET' };
-      return { args: { id: r.args.id, ownerUid: r.args.ownerUid } };
+      return pickTarget(r, { id: r.args.id, ownerUid: r.args.ownerUid });
     }
-    case 'lp':
+    case 'lp': {
+      const r = exact(args, ['value', 'targetId']);
+      if (r.error) return r;
+      if (!isInt(r.args.value, 0, TEST_LP_MAX)) return { error: 'BAD_TARGET' };
+      return pickTarget(r, { value: r.args.value });
+    }
     case 'hp':
     case 'teamLp': {
-      const hi = cmd === 'lp' ? TEST_LP_MAX : cmd === 'teamLp' ? TEST_TEAM_LP_MAX : 1e9;
+      const hi = cmd === 'teamLp' ? TEST_TEAM_LP_MAX : 1e9;
       const r = exact(args, ['value']);
       if (r.error) return r;
       if (!isInt(r.args.value, 0, hi)) return { error: 'BAD_TARGET' };
@@ -191,7 +203,7 @@ export function parseTestArgs(cmd, args) {
       return { args: { on: r.args.on } };
     }
     case 'bond': {
-      const r = exact(args, ['id', 'layers', 'count']);
+      const r = exact(args, ['id', 'layers', 'count', 'targetId']);
       if (r.error) return r;
       if (!isId(r.args.id)) return { error: 'BAD_TARGET' };
       // `layers` 可选：省略表示「比这个玩家现在多一层」，由 _testBond 补（只有它知道当前层数）。
@@ -199,16 +211,14 @@ export function parseTestArgs(cmd, args) {
       // 导致在管理员工具里点任何盟约都必然 BAD_TARGET（而且是不带 detail 的那种）。
       if (r.args.layers !== undefined && !isInt(r.args.layers, 0, TEST_LAYERS_MAX)) return { error: 'BAD_TARGET' };
       if (r.args.count !== undefined && !isInt(r.args.count, 0, 99)) return { error: 'BAD_TARGET' };
-      return {
-        args: {
-          id: r.args.id,
-          ...(r.args.layers === undefined ? {} : { layers: r.args.layers }),
-          ...(r.args.count === undefined ? {} : { count: r.args.count }),
-        },
-      };
+      return pickTarget(r, {
+        id: r.args.id,
+        ...(r.args.layers === undefined ? {} : { layers: r.args.layers }),
+        ...(r.args.count === undefined ? {} : { count: r.args.count }),
+      });
     }
     case 'strategy': {
-      const r = exact(args, ['id', 'resetLp']);
+      const r = exact(args, ['id', 'resetLp', 'targetId']);
       if (r.error) return r;
       if (!isId(r.args.id)) return { error: 'BAD_TARGET' };
       const out = { id: r.args.id };
@@ -216,15 +226,15 @@ export function parseTestArgs(cmd, args) {
         if (typeof r.args.resetLp !== 'boolean') return { error: 'BAD_TARGET' };
         out.resetLp = r.args.resetLp;
       }
-      return { args: out };
+      return pickTarget(r, out);
     }
     case 'level': {
-      const r = exact(args, []);
+      const r = exact(args, ['targetId']);
       if (r.error) return r;
-      return { args: {} };
+      return pickTarget(r, {});
     }
     case 'choice': {
-      const r = exact(args, ['idx', 'choiceId']);
+      const r = exact(args, ['idx', 'choiceId', 'targetId']);
       if (r.error) return r;
       if (!isInt(r.args.idx, 0, 5)) return { error: 'BAD_TARGET' };
       const out = { idx: r.args.idx };
@@ -232,18 +242,25 @@ export function parseTestArgs(cmd, args) {
         if (!isId(r.args.choiceId)) return { error: 'BAD_TARGET' };
         out.choiceId = r.args.choiceId;
       }
-      return { args: out };
+      return pickTarget(r, out);
     }
     // 深渊回响专用：id 或 ids + 可选 clear（清除而不是添加）
     case 'echoBlessing':
-    case 'echoCurse':
-    case 'echoProjection': {
+    case 'echoCurse': {
       const r = exact(args, ['id', 'clear']);
       if (r.error) return r;
       if (r.args.id !== undefined && !isId(r.args.id)) return { error: 'BAD_TARGET' };
       if (r.args.clear !== undefined && typeof r.args.clear !== 'boolean') return { error: 'BAD_TARGET' };
       if (r.args.clear !== true && r.args.id === undefined) return { error: 'BAD_TARGET' };
       return { args: { ...(r.args.id === undefined ? {} : { id: r.args.id }), ...(r.args.clear === undefined ? {} : { clear: r.args.clear }) } };
+    }
+    case 'echoProjection': {
+      const r = exact(args, ['id', 'clear', 'targetId']);
+      if (r.error) return r;
+      if (r.args.id !== undefined && !isId(r.args.id)) return { error: 'BAD_TARGET' };
+      if (r.args.clear !== undefined && typeof r.args.clear !== 'boolean') return { error: 'BAD_TARGET' };
+      if (r.args.clear !== true && r.args.id === undefined) return { error: 'BAD_TARGET' };
+      return pickTarget(r, { ...(r.args.id === undefined ? {} : { id: r.args.id }), ...(r.args.clear === undefined ? {} : { clear: r.args.clear }) });
     }
     case 'echoWord': {
       const r = exact(args, ['ids', 'clear']);

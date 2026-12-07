@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import { Match } from '../../server/match/Match.js';
 import { VirtualScheduler } from '../../server/match/scheduler.js';
 import { getData } from '../../server/data.js';
-import { parseTestArgs, TEST_LAYERS_MAX } from '../../shared/testMode.js';
+import { parseTestArgs, TEST_LAYERS_MAX, TEST_ROUND_MAX } from '../../shared/testMode.js';
+import { makeMatch } from './harness.js';
 import { BOND_LAYER_CAP, BOND_LAYER_SAFE_MAX } from '../../shared/constants.js';
 
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
@@ -70,4 +71,30 @@ test('深渊指令：普通房一律 WRONG_PHASE（detail echo），只有深潜
     const b = dive.applyTestCommand(dive.players.get('p_host'), { cmd: 'echoBlessing', args: { id: 'bigfund' } });
     assert.equal(b.ok, true, '深潜局要能发祝福');
   } finally { plain.dispose?.(); dive.dispose?.(); }
+});
+
+test('跳回合：解析层放到 999（深潜 16/99/999 不再先被 BAD_TARGET 拒掉）', () => {
+  assert.equal(TEST_ROUND_MAX, 999);
+  for (const round of [16, 99, 999]) {
+    assert.deepEqual(parseTestArgs('round', { round }), { args: { round } }, `第 ${round} 回合要能过解析层`);
+  }
+  assert.equal(parseTestArgs('round', { round: 1000 }).error, 'BAD_TARGET', '1000 仍超解析上限');
+});
+
+test('跳回合运行时：深潜 16 层可跳，普通房 16 层仍被 Match 拒绝', (t) => {
+  const dive = makeMatch({ mode: 'coop', humans: 1, bots: 0, seed: 7, fake: true, variant: 'deepecho' });
+  t.after(() => dive.m.dispose());
+  dive.start(); dive.toPrep();
+  const dp = dive.ps('p_0');
+  dp.admin = true;
+  assert.equal(dive.m.applyTestCommand(dp, { cmd: 'round', args: { round: 16 } }).ok, true, '深潜 16 层必须能跳');
+
+  const plain = makeMatch({ mode: 'coop', humans: 1, bots: 0, seed: 7, fake: true });
+  t.after(() => plain.m.dispose());
+  plain.start(); plain.toPrep();
+  const pp = plain.ps('p_0');
+  pp.admin = true;
+  const r = plain.m.applyTestCommand(pp, { cmd: 'round', args: { round: 16 } });
+  assert.equal(r.error, 'BAD_TARGET', '普通房 16 层仍要拒绝');
+  assert.match(r.detail || '', /"hi":15|"hi":14/, '拒绝要带普通房的真实上限');
 });
