@@ -3828,5 +3828,8 @@
   "该博士已掉线，由 AI 托管其席位": "This Doctor is offline; the AI runs their seat",
   "只有存活且够 11 点生命的队友可以提供救援": "Only a living teammate with at least 11 LP can pay for a rescue",
   "任一存活队友且至少 11 生命，可支付 10 点救援": "Any living teammate with at least 11 LP can pay 10 LP to rescue",
-  "「深渊回响」只支持「第二期下半」与「规程」（第三期上半 / 第三期下半）": "“Abyss Echo” supports only “Season 2 Part 2” and “Regulation” (Part 1 / Part 2)"
+  "「深渊回响」只支持「第二期下半」与「规程」（第三期上半 / 第三期下半）": "“Abyss Echo” supports only “Season 2 Part 2” and “Regulation” (Part 1 / Part 2)",
+  "退出到大厅（保留存档）": "Exit to lobby (keep save)",
+  "退出到大厅不会丢掉这次深潜": "Exiting to the lobby won't lose this dive",
+  "单人深渊回响有 24 小时存档：点「退出到大厅（保留存档）」即可手动回大厅，下次进「深渊回响」可以接着打（直接关页面也一样会保留）。": "Solo Deep Echo is saved for 24 hours: click “Exit to lobby (keep save)” to return to the lobby manually. You can continue next time you enter Deep Echo (closing the page also keeps it)."
 }

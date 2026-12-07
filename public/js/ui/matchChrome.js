@@ -234,6 +234,30 @@ export function ExitModal({ open, onClose, solo, onAway }) {
       onClose();
     }
   };
+
+  // ★ 2026-12-07（维护者：深渊回响“退出到大厅”按钮）：手动回大厅，但不向服务端发 g.leave / room.leave。
+  //   原因：leave 会把座位标成 left(reason='left')，soloHold 判成“玩家自己放弃”=> 24 小时保存失效。
+  //   这里改成只在本地离开：关 socket + 清本地房间/对局状态 + 回大厅；服务端只会看到断线，
+  //   单人深潜因此保留 soloHold 保存效果（等同于直接关页面，但不用关页面）。
+  const exitToLobbyKeepSave = async () => {
+    setBusy('exit-lobby');
+    try {
+      try { sessionStorage.setItem('sp.matchExitAt', String(Date.now())); } catch { /* ignore */ }
+      try { localStorage.setItem('sp.matchExitAtShared', String(Date.now())); } catch { /* ignore */ }
+      try { localStorage.removeItem('sp.lastRoom'); } catch { /* ignore */ }
+      try { sessionStorage.removeItem('sp.accountResume'); } catch { /* ignore */ }
+      try { sessionStorage.removeItem('sp.accountResumeSilent'); } catch { /* ignore */ }
+      try { net.close(); } catch { /* ignore */ }
+      store.set({ room: null, match: emptyMatch() });
+      store.patch('session', { roomCode: null });
+      store.patch('ui', { restoring: false, buildStale: false });
+      try { net.connect(); } catch { /* ignore */ }
+      try { window.dispatchEvent(new Event('sp-room-left')); } catch { /* ignore */ }
+    } finally {
+      setBusy(null);
+      onClose();
+    }
+  };
   const giveUp = async () => {
     setBusy('giveup');
     try { await giveUpClick(); } catch { /* 失败交给 toast */ }
@@ -290,8 +314,8 @@ export function ExitModal({ open, onClose, solo, onAway }) {
            「直接关掉页面」走 24 小时存档，才是正常的退出方式。
            所以深潜房不再给「离开房间」；非深潜对局保持上游原样（一个「离开/放弃」按钮）。 */ null}
       ${echo
-        ? (solo ? html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
-            onClick=${quit}>${t('离开房间（保留存档）')}<//>` : null)
+        ? (loneHuman ? html`<${Button} variant="secondary" icon="exit" loading=${busy === 'exit-lobby'}
+            onClick=${exitToLobbyKeepSave}>${t('退出到大厅（保留存档）')}<//>` : null)
         : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
             onClick=${quit}>${t(w.quit)}<//>`}`}>
     <div class="exitm">
@@ -299,9 +323,9 @@ export function ExitModal({ open, onClose, solo, onAway }) {
         ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
         : html`<p>${tParts('{away}：由 AI 托管你的席位（自动部署、准备与选择），随时可以返回。', { away: html`<b class="t-ice">${t('暂离')}</b>` })}</p>
                <p>${quitLine}</p>`}
-      ${echo && solo ? html`<div class="exitm__save" role="note">
-      <b class="exitm__save-t">${t('离开房间不会丢掉这次深潜')}</b>
-      <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：直接离开房间或关掉页面，下次进「深渊回响」可以接着打。')}</span>
+      ${echo && loneHuman ? html`<div class="exitm__save" role="note">
+      <b class="exitm__save-t">${t('退出到大厅不会丢掉这次深潜')}</b>
+      <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：点「退出到大厅（保留存档）」即可手动回大厅，下次进「深渊回响」可以接着打（直接关页面也一样会保留）。')}</span>
       <span class="exitm__save-hard">${t('只有点「放弃深潜」才会结算并结束这次深潜。')}</span>
     </div>` : null}
     ${echo && !solo ? html`<div class="exitm__save" role="note">
