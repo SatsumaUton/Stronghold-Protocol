@@ -1473,7 +1473,9 @@ export class SkillFx {
         if (kind === 'firewall') {
           const live = [...(this.w.walls || [])].some((w) => w && w.alive && w.owner === U.v && w.started
             && Array.isArray(w.parts) && w.parts.some((p) => p.h && p.h.alive !== false));
-          if (!live && !(U.startFrame === this.frame && this._on(U))) return false;
+          // 官方墙这一帧还没建/没加载出来（包括皮肤变体缺失）时，不能把一次性的 2D 火墙吞掉：
+          // `firewall` 只在技能开启时发一次，吞掉就整场没有墙。宁可 2D 薄条与官方幕布重叠一帧。
+          if (!live) return false;
         }
         return true;
       }

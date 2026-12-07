@@ -674,8 +674,18 @@ export class FxWiring {
   playOn(key, v, o = {}) {
     let k = lc(key);
     if (!k || !this.ofx.lib.has(k)) return null;
-    // 皮肤专属特效（官方机制：特效名加皮肤后缀）：穿的皮肤有对应版本就换掉，没有就用基础特效。
     const skinKey = v && v.info && typeof v.info.skin === 'string' ? v.info.skin : null;
+    // ★ 2026-12-07（玩家：余 S3 火墙在皮肤上完全没有）：
+    //   火墙的 `yu_skill3_range_01_source` 是**控制器**，皮肤表也给它做了 `_nian#12` 变体；
+    //   以前先换皮肤名再判 `k === YU_WALL_SOURCE`，皮肤一变就永远建不出 YuWall，
+    //   而 `firewall` 的一次性 fx 又按「官方墙可能这一帧才建」让掉 —— 结果整面墙消失。
+    //   现在先按**基础 key** 认出控制器，皮肤变体交给 YuWall 内部解析（拿不到皮肤就回退基础墙）。
+    if (k === YU_WALL_SOURCE) {
+      const wall = new YuWall(this, v, { skinKey });
+      this.walls.add(wall);
+      return wall;
+    }
+    // 皮肤专属特效（官方机制：特效名加皮肤后缀）：穿的皮肤有对应版本就换掉，没有就用基础特效。
     if (skinKey) {
       const alt = skinEffectFor(this.skinFx, skinKey, k);
       if (alt && alt !== k && (this.ofx.lib.has(alt) || this._skinFxPending?.(alt))) {
@@ -702,11 +712,6 @@ export class FxWiring {
         const cand = `${k}_${dir}`;
         if (this.ofx.lib.has(cand)) k = cand;
       }
-    }
-    if (k === YU_WALL_SOURCE) {
-      const wall = new YuWall(this, v);
-      this.walls.add(wall);
-      return wall;
     }
     let def = this.ofx.lib.def(k);
     if (def && def.switchable) {

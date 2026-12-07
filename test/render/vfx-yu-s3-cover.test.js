@@ -78,6 +78,43 @@ test('Yu S3: no field rectangle (the wall cannot be laid out) → the 2D firewal
     'the wall needs a battlefield rect; without one the procedural wall must play');
 });
 
+test('Yu S3 with the nian skin: the skin wall controller is still a wall (the skin map must not swallow it)', async () => {
+  const { w, ofx, view } = await yuSetup({ wallLoaded: true });
+  const skin = 'char_2026_yu_nian_12';
+  const src = 'yu_skill3_range_01_source_nian#12';
+  const root = 'yu_skill3_range_01_root_nian#12';
+  ofx.lib.defs.set(src, comp(src, [beh('YuS3EffectBehaviour', { _effectEachGrid: root })]));
+  ofx.lib.defs.set(root, comp(root, [beh('YuS3EffectWithEdgeBehaviour', {
+    _offset: 0.4, _edgeEffectInterval: 2, _edgeEffectIntervalFirstTick: 0.05,
+    _effectWhenHorizontal: 'horizontal', _effectVerticalWhenAtWorldLeft: 'vertical_l', _effectVerticalWhenAtWorldRight: 'vertical_r',
+    _effectEdgeWhenHorizontalLeft: 'left_end', _effectEdgeWhenHorizontalRight: 'right_end',
+    _effectEdgeWhenVerticalWorldLeftUp: 'lu_end', _effectEdgeWhenVerticalWorldLeftDown: 'ld_end',
+    _effectEdgeWhenVerticalWorldRightUp: 'ru_end', _effectEdgeWhenVerticalWorldRightDown: 'rd_end',
+  })]));
+  view.info.skin = skin;
+  w.skinFx = new Map([[skin, new Map([[SOURCE, src], [ROOT, root]])]]);
+  w.begin([view]);
+  w.skill(view, true);
+  ofx.time = 101; w.sync([view]); w.tick();
+  assert.equal([...w.walls].length, 1, '皮肤的火墙控制器也必须建成 YuWall');
+  const parts = [...w.walls].flatMap((x) => x.parts).filter((p) => p.h && p.h.alive !== false);
+  assert.ok(parts.length > 0, 'the skin wall must assemble over the field');
+  assert.equal(w.simFx('firewall', 4, 10, { id: 1, dir: 'RIGHT', axis: 'col' }), true, 'skin wall drawn → skip the 2D wall');
+});
+
+test('Yu S3 with a skin whose wall prefab is missing: falls back to the base wall (never empty)', async () => {
+  const { w, ofx, view } = await yuSetup({ wallLoaded: true });
+  const skin = 'char_2026_yu_nian_12';
+  view.info.skin = skin;
+  // 皮肤表指向一个没有加载的变体：YuWall 必须回退到基础墙
+  w.skinFx = new Map([[skin, new Map([[SOURCE, 'yu_skill3_range_01_source_nian#12']])]]);
+  w.begin([view]);
+  w.skill(view, true);
+  ofx.time = 101; w.sync([view]); w.tick();
+  const parts = [...w.walls].flatMap((x) => x.parts).filter((p) => p.h && p.h.alive !== false);
+  assert.ok(parts.length > 0, 'missing skin prefab → the base wall still draws');
+});
+
 test('0.4.1 onAttack binding survives the merge (折桠 S2): its key joins the attack hit groups', () => {
   const bind = FX_BINDINGS.skchr_branch_2?.onAttack;
   assert.ok(bind && Array.isArray(bind.keys) && bind.keys.length, 'FX_BINDINGS must carry the onAttack row');
