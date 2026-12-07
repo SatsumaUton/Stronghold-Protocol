@@ -260,7 +260,10 @@ export function installEchoRules(battle) {
       acc -= 1;
       const units = Array.isArray(battle.allyUnits) ? battle.allyUnits : [];
       for (const u of units) {
-        if (!u || !u.alive) continue;
+        // 「全场己方**单位**」= 干员 / 召唤物；障碍工事（`kind === 'device'`：木箱、射击台、路障，
+        // 包括 阻隔工事 trap_1105_accrate）是场地设施，不能被诅咒每秒扣血扣到消失。
+        // 与 Match 层 `echoPhase.js` 的同一循环保持同一口径。
+        if (!u || !u.alive || u.kind === 'device') continue;
         const maxHp = Number(u.maxHp ?? (u.s && u.s.maxHp)) || 0;
         if (!(maxHp > 0)) continue;
         const amount = Math.max(1, Math.round(maxHp * dot));
