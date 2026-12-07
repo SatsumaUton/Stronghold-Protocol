@@ -132,9 +132,14 @@ export class MatchBoss {
     });
     this.overtimeApplied = 0;
     // HUD: the boss level's countdown (maxPlayTime, 120 real s — the battle goes on past it) and the moment the
-    // overtime drain starts (150 real s), both on the field clock
+    // overtime drain starts (150 real s), both on the field clock.
     const onClock = (realS) => this.sched.now() + Math.round(((realS * this.gd.combatTimeScale) / this.gameSpeed) * 1000);
-    const levelTime = this.gd.bossLevelTime(this.round);
+    // ★ 2026-12-07（玩家：16 层以后的 boss 关没有计时器）：深渊回响的 boss 返场/隐藏核心用的是
+    //   **显示回合**（20/25/30…），config 里只有原版 14/15 的 levelMaxPlayTime；以前直接查
+    //   `bossLevelTime(this.round)` 得到 null → deadline=0，整场没有倒数。这里回退到本局 boss 回合的
+    //   原版配置（120 秒），普通房行为不变。
+    const levelTime = this.gd.bossLevelTime(this.round)
+      ?? (this.echoVariant === 'deepecho' ? this.gd.bossLevelTime(this.gd.bossRound) : null);
     // Maintainer 2026-10-10: only teams with an AI teammate keep the extra grace after the visible countdown.
     // Freeze this choice for the fight; a disconnect / host transfer cannot change its LP clock midway.
     const team = this.order.filter((p) => !p.left);
