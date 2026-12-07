@@ -9817,4 +9817,17 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`public/js/render/vfx/{wiring,yuwall,skillfx}.js`，刷新页面；已分发 30 台节点。
 
+### 9.85 腐蚀 / 溃烂诅咒伤害场地阻隔工事（2026-12-07）
+
+玩家：深渊回响里「溃烂」仍在拆场地上的阻隔工事。
+
+- Match 层 `echoPhase.js` 的 `curseDot` 循环 2026-11-30 已跳过 `u.kind === 'device'`；
+- 但**客户端战斗实际跑的是 sim 的同一段** `server/sim/battle/echoRules.js`，那里只判了 `u.alive`，没有跳过 `device`。于是浏览器按 spec 跑的战斗里，阻隔工事（`trap_1105_accrate`）仍被每秒扣血，耐久掉光后消失。
+- 修法：sim 的 `curseDot` 循环加 `u.kind === 'device'` 跳过，与 Match 层同一口径。诅咒文案是「己方**单位**」，工事是场地设施。
+- 同类：腐蚀（`rot`，0.5%）与溃烂（`r_rot`，0.3%）共用 `curseDot`，两条一起修；其他诅咒没有对己方单位的直接掉血路径。
+
+回归：`test/match/echo-curse-dot-skips-devices.test.js` 新增「sim 循环也跳过 device」与「真实 Battle：工事不掉血、干员照常掉血」。
+
+生效：`server/sim/battle/echoRules.js` 同时是 `/sim/` 的客户端代码（刷新页面即生效）和服务端模拟代码（空闲节点已重启，忙节点下次重启）。已分发 30 台节点。
+
 
