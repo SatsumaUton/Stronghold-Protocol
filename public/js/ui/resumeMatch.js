@@ -12,6 +12,14 @@ import { holdLeftLabel } from './diveWords.js';
 // 兼容旧引用（测试与其它模块一直从 resumeMatch 取这两个函数）：实现搬到了 ./accountRoom.js
 export { resumeRoomUrl, findAccountRoom, roomNodeLabel };
 
+/** 当前页面所在节点（nginx 的 `sp_node` cookie；不知道时 null）。 */
+function currentNode() {
+  try {
+    const m = document.cookie.match(/(?:^|;\s*)sp_node=(\d{1,2})/);
+    return m ? Number(m[1]) : null;
+  } catch { return null; }
+}
+
 export function ResumeMatchButton() {
   const [items, setItems] = useState(() => identity.recoverable());
   const [account, setAccount] = useState(() => !!window.__SP_ACCOUNT_USER);
@@ -117,34 +125,58 @@ export function ResumeMatchButton() {
     if (busy) return;
     setBusy(true);
     try {
-      await requestAccountResume();
-      setOpen(false);
-      clearUrgent();
-    } catch {
-      // 这台浏览器连的节点上没有该账号的会话（座位在别的节点上）。
-      //
-      // ★ 2026-10-27：以前这里在失败后**自动** location.assign 到 /r/CODE，玩家只是点了一下
-      //   「恢复对局」，紧接着页面自己跳走，看上去像抽搐；而且 /r/CODE 落地后又走自动恢复，
-      //   失败时还会再跳，来回几跳。现在的规则是：**所有跳转都必须由玩家亲手点**。
-      //   所以这里不跳，而是把「去那个房间所在节点继续」变成一个玩家再点一次的按钮
-      //   （goToRoom 就是那次点击的处理函数）。
-      const room = await findAccountRoom();
-      if (room) {
-        setElsewhere(room);
-        setBusy(false);
-        return;
+      // 先查房间在哪台节点：在别的节点上就直接过去，不再让玩家点第二次。
+      let room = null;
+      try { room = await findAccountRoom(); } catch { room = null; }
+      if (room && room.code && roomElsewhere(room)) { goToRoom(room); return; }
+      try {
+        await requestAccountResume();
+        setOpen(false);
+        clearUrgent();
+      } catch {
+        if (room && room.code) { setElsewhere(room); return; }
+        toast(t('没有找到可恢复的账号对局。'), 'warn');
       }
-      toast(t('没有找到可恢复的账号对局。'), 'warn');
     } finally {
       setBusy(false);
     }
   };
-  // 玩家**再次点击**才真正跳到房间所在节点（手动跳转，不再自动）。
+  /** 房间在别的节点（或不知道当前节点、但房间有节点）→ 这一下点击直接过去。 */
+  const roomElsewhere = (room) => {
+    if (!room || !room.code || !room.node) return false;
+    const cur = currentNode();
+    return cur == null || Number(room.node) !== cur;
+  };
+  /**
+   * 大厅右上角「恢复对局」的**单击**处理：账号房间在别的节点上就直接跳过去，
+   * 不再先开弹窗再让玩家点「前往该房间继续对局」。同节点才走 account.resume。
+   */
+  const quickResume = async () => {
+    if (busy) return;
+    if (!accountResume) { setOpen(true); return; }
+    setBusy(true);
+    try {
+      let room = null;
+      try { room = await findAccountRoom(); } catch { room = null; }
+      if (room && room.code && roomElsewhere(room)) { goToRoom(room); return; }
+      try {
+        await requestAccountResume();
+        setOpen(false);
+        clearUrgent();
+      } catch {
+        if (room && room.code) { setElsewhere(room); setOpen(true); }
+        else toast(t('没有找到可恢复的账号对局。'), 'warn');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+  // 玩家点下「前往该房间继续对局」才真正跳到房间所在节点（手动跳转，不再自动）。
   // 落地后需要再发一次 account.resume 才能把已开局的对局接回来（room.join 对已开局
   // 的房间只会回 ROOM_STARTED）。这里写入的 sp.accountResume 是**本次点击**产生的意图，
   // 与以前那种「刷新/换设备自动探测就置位」完全不同 —— 只有玩家点了才会写。
-  const goToRoom = () => {
-    const url = resumeRoomUrl(elsewhere);
+  const goToRoom = (room = elsewhere) => {
+    const url = resumeRoomUrl(room);
     if (!url) return;
     try { sessionStorage.setItem('sp.accountResume', '1'); } catch { /* ignore */ }
     // 地址里不再带 accountResume=1：真正起作用的是上面那个一次性 sessionStorage 标记，
@@ -170,7 +202,7 @@ export function ResumeMatchButton() {
       <span>${holdLeft}</span>
       <em>${t('点「{label}」回去接着打；到时会自动放弃。', { label: resumeLabel })}</em>
     </span>` : null}
-    <button type="button" class=${chipClass} data-testid="resume-local-match" onClick=${() => setOpen(true)} title=${chipTitle}>
+    <button type="button" class=${chipClass} data-testid="resume-local-match" disabled=${busy} onClick=${quickResume} title=${chipTitle}>
       <${Icon} name="refresh" /><span class="verchip__label">${resumeLabel}</span>
     </button>
     <${Modal} open=${open} onClose=${() => !busy && setOpen(false)} title=${resumeLabel}>

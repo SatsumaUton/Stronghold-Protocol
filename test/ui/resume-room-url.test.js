@@ -51,9 +51,20 @@ test('房间码做 URL 编码，而且没有房间码时返回 null', () => {
 test('组件不再直接拼 /r/CODE?accountResume=1，而是走 resumeRoomUrl', () => {
   const src = read('public/js/ui/resumeMatch.js');
   assert.doesNotMatch(src, /location\.assign\(`\/r\//, '大厅里的跳转不能再写死 /r/CODE');
-  assert.match(src, /const goToRoom = \(\) => \{[\s\S]{0,220}resumeRoomUrl\(elsewhere\)/, 'goToRoom 要用 resumeRoomUrl');
+  assert.match(src, /const goToRoom = \(room = elsewhere\) => \{[\s\S]{0,260}resumeRoomUrl\(room\)/, 'goToRoom 要用 resumeRoomUrl（支持直接传入房间）');
   // 真正起作用的是这个一次性标记，不是 URL 参数
   assert.match(src, /sessionStorage\.setItem\('sp\.accountResume', '1'\)/);
+});
+
+test('大厅「恢复对局」单击：房间在别的节点时直接跳过去（不用再点第二次）', () => {
+  const src = read('public/js/ui/resumeMatch.js');
+  assert.match(src, /onClick=\$\{quickResume\}/, '右上角按钮必须走 quickResume，而不是只开弹窗');
+  assert.match(src, /const quickResume = async \(\) => \{[\s\S]{0,900}?roomElsewhere\(room\)[\s\S]{0,200}?goToRoom\(room\)/, '别的节点要直接 goToRoom');
+  const q = src.indexOf('const quickResume');
+  assert.ok(q > 0, 'quickResume 存在');
+  const body = src.slice(q, src.indexOf('const goToRoom', q));
+  assert.ok(body.indexOf('findAccountRoom()') < body.indexOf('requestAccountResume()'), '先 findAccountRoom，再决定是否 requestAccountResume');
+  assert.match(body, /roomElsewhere\(room\)/, '用来判断是不是别的节点');
 });
 
 // 2026-11-08（玩家反馈「跨设备恢复对局只看到『当前节点没有可恢复的账号对局』」）：

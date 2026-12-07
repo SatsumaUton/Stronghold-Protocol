@@ -3836,5 +3836,7 @@
   "请选择（观战管理员不能改自己）": "Select a player (a spectating admin cannot target themselves)",
   "（自己）": " (you)",
   "已出局": "eliminated",
-  "你当前处于观战位，只能修改房间内其他玩家，不能修改自己。": "You are spectating: you can only modify other players in the room, not yourself."
+  "你当前处于观战位，只能修改房间内其他玩家，不能修改自己。": "You are spectating: you can only modify other players in the room, not yourself.",
+  "对局还在：房间 {code} 在「{node}」节点上。点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code} is on the “{node}” node. Click “Resume match” at the top right of the lobby to go straight there.",
+  "对局还在：房间 {code}。它不在当前节点上，点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code}. It is not on this node; click “Resume match” at the top right of the lobby to go straight there."
 }
