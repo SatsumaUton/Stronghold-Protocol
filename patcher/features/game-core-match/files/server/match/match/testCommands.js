@@ -49,7 +49,6 @@ import { echoBlessingById } from './echoBlessing.js';
 import { echoCurseById } from './echoCurse.js';
 import { echoWordById } from './echoWords.js';
 import { projectionsForGd } from './echoProjection.js';
-import { ECHO_SAFE_ROUND } from './echo.js';
 import { createRng, deriveSeed } from '../../sim/rng.js';
 
 const BLOCKED = new Set([PHASE.LOBBY, PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE, PHASE.RESULT]);
@@ -299,11 +298,11 @@ export class MatchTestCommands {
     const blocked = this._testQuiet();
     if (blocked) return blocked;
     if (this.phase === PHASE.INFO_CHECK || this.phase === PHASE.BAND_DRAFT || !ps.bandId) return fail(ERR.WRONG_PHASE);
-    // 深潜是无尽模式：跳回合按 ECHO_SAFE_ROUND（999）放行，而不是原版的 lastRound(14/15)。
+    // 深潜是无尽模式：跳到该回合**不设上限**（管理员工具；回合号只是显示/深度参数）。
     // 普通房仍然是「最末回合 / 隐藏核心回合」这两个原版上限。
     const hidden = this.gd.hiddenRound;
     const base = Math.max(this.gd.lastRound || 0, hidden > 0 ? hidden : 0);
-    const hi = this.echoVariant === 'deepecho' ? Math.max(base, ECHO_SAFE_ROUND) : base;
+    const hi = this.echoVariant === 'deepecho' ? Number.MAX_SAFE_INTEGER : base;
     if (round > hi) return fail(ERR.BAD_TARGET, `round|${JSON.stringify({ hi })}`);
     this.eliminateBroken();
     if (!this.alivePlayers().length) {

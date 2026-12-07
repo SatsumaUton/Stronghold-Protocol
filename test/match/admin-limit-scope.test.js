@@ -73,12 +73,12 @@ test('深渊指令：普通房一律 WRONG_PHASE（detail echo），只有深潜
   } finally { plain.dispose?.(); dive.dispose?.(); }
 });
 
-test('跳回合：解析层放到 999（深潜 16/99/999 不再先被 BAD_TARGET 拒掉）', () => {
-  assert.equal(TEST_ROUND_MAX, 999);
-  for (const round of [16, 99, 999]) {
+test('跳回合：解析层不设实际上限（深潜 16 / 99 / 999 / 1000 / 1e6 都能到 Match）', () => {
+  assert.equal(TEST_ROUND_MAX, Number.MAX_SAFE_INTEGER);
+  for (const round of [16, 99, 999, 1000, 1e6]) {
     assert.deepEqual(parseTestArgs('round', { round }), { args: { round } }, `第 ${round} 回合要能过解析层`);
   }
-  assert.equal(parseTestArgs('round', { round: 1000 }).error, 'BAD_TARGET', '1000 仍超解析上限');
+  assert.equal(parseTestArgs('round', { round: Number.MAX_SAFE_INTEGER + 1 }).error, 'BAD_TARGET', '超出安全整数才拒绝');
 });
 
 test('跳回合运行时：深潜 16 层可跳，普通房 16 层仍被 Match 拒绝', (t) => {
