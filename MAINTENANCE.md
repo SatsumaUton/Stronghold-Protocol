@@ -9800,4 +9800,21 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`public/js/render/app.js`、`public/js/ui/fallbackField.js`（刷新页面）、`server/match/match/views.js`（节点重启）。已分发 30 台节点，按重启纪律只重启空闲节点。
 
+### 9.84 余 S3 火墙在皮肤下整面消失（2026-12-07）
+
+玩家：余 S3「灶里乾坤」看不到火墙。**确认是皮肤路径，不是原版皮肤**。
+
+- 默认皮肤：`playOn('yu_skill3_range_01_source')` 在皮肤映射之后仍等于基础 key，命中 `k === YU_WALL_SOURCE`，建出 `YuWall`，官方墙正常。
+- 皮肤 `char_2026_yu_nian_12`：`data/skin-fx.json` 把 `yu_skill3_range_01_source` 映射成 `yu_skill3_range_01_source_nian#12`；旧代码先换皮肤名再判断，于是 `k !== YU_WALL_SOURCE`，**永远不建 YuWall**。源/根是控制器预制件，不是一次性的可见特效，结果就是“技能开了、什么也没有”。
+- 同时 `firewall` fx 只在技能开启时发一次；`_covered` 在开启帧还给官方墙“让一帧”，墙没建出来时这一帧也把 2D 兜底火墙吞掉，整场就空了。
+
+修法：
+- `wiring.js` 先按**基础 key** `YU_WALL_SOURCE` 认出控制器（在皮肤映射之前），把 `skinKey` 交给 `YuWall`。
+- `yuwall.js` 内部用 `skinEffectFor` 把 source / root 解析成皮肤变体；皮肤变体没加载就回退基础墙。
+- `skillfx.js`：官方墙没有 live part 时不再吞掉 `firewall`，保证 2D 薄条至少能画出来（宁可和官方幕布重叠一帧，不能全空）。
+
+回归：`test/render/vfx-yu-s3-cover.test.js` 新增「nian 皮肤仍建 YuWall」「皮肤变体缺失回退基础墙」；既有 3 条 + `fxwall` 全过。
+
+生效：`public/js/render/vfx/{wiring,yuwall,skillfx}.js`，刷新页面；已分发 30 台节点。
+
 
