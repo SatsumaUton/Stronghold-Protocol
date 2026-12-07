@@ -4924,7 +4924,17 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     // a spectator only watches (header): nothing else of it ever reaches the match.
     // 隐身观战（hiddenSpectators）同样是「只能看」：以前只拦了 spectators，
     // 隐身观战者的其它 g.* 会被直接转发给对局，等于能替玩家操作。
-    if (msg.t !== 'g.watch' && !(room.test && msg.t === 'g.test') && room.watcherOf(session.playerId)) return fail(ERR.SPECTATOR);
+    // 管理员观战可对其他玩家发 g.test（Match.applyTestCommand 仍会校验权限/目标并禁止改自己）。
+    // 作弊房里的非观战真人 g.test 也放行，真正权限判定在 Match.applyTestCommand。
+    if (msg.t !== 'g.watch' && !(room.test && msg.t === 'g.test') && room.watcherOf(session.playerId)) {
+      if (msg.t === 'g.test' && (session.admin === true || room.experimental?.cheatConsole === true)) { /* 放行给 Match 再判 */ }
+      else return fail(ERR.SPECTATOR);
+    }
+    // 观战管理员：Match 的观战替身不在 players 里，hello 的座位同步够不到它 ——
+    // 发 g.test 前把三道门的结果推进去（applyTestCommand 读 ps.admin；幂等）。
+    if (msg.t === 'g.test' && room.watcherOf(session.playerId) && typeof room.match.setAdmin === 'function') {
+      try { room.match.setAdmin(session.playerId, session.admin === true, session.adminId === true); } catch { /* 宿主已结束 */ }
+    }
     let res;
     try {
       res = room.match.handle(session.playerId, msg);

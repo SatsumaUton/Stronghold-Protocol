@@ -95,6 +95,12 @@ test('parseTestArgs refuses the wrong type, unknown keys and out-of-range values
   assert.deepEqual(parseTestArgs('funds', { amount: 0 }), { args: { amount: 0 } });
 });
 
+test('g.test 的 targetId 只接受合法的玩家 id（管理员指定目标）', () => {
+  assert.deepEqual(parseTestArgs('funds', { amount: 1, targetId: 'p_1' }), { args: { amount: 1, targetId: 'p_1' } });
+  assert.equal(parseTestArgs('funds', { amount: 1, targetId: 'bad id' }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('funds', { amount: 1, targetId: 42 }).error, 'BAD_TARGET');
+});
+
 test('validateC2S accepts only a literal test:true and a known g.test command', () => {
   assert.equal(validateC2S({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL' }), null);
   assert.equal(validateC2S({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL', test: true }), null);
@@ -963,6 +969,24 @@ test('spectators share the rate bucket; oversized args never reach the journal',
   assert.equal(guardTestMessage({ t: 'g.test', cmd: 'chess', args: { id: huge } }).oversize, 'BAD_TARGET');
   assert.equal(m.testReplayable, true);
   assert.equal(m.publicView().testReplayable, undefined);
+});
+
+test('观战位管理员：只能改房间内其他玩家，不能改自己、也不能省略目标', (t) => {
+  const h = fixture(t, { mode: 'coop', humans: 2, spectators: ['watch'], test: false });
+  const a = h.ps('p_0'), b = h.ps('p_1');
+  h.m.setAdmin('watch', true, true);
+  // 观战替身没有可操作的「自己」：玩家作用类命令必须显式选目标
+  assert.deepEqual(h.m.handle('watch', { t: 'g.test', cmd: 'funds', args: { amount: 50 } }), { error: 'BAD_TARGET', detail: 'target_required' });
+  // 观战替身不是玩家：targetId 指向自己也会被当作不存在（不会再改到自己）
+  assert.deepEqual(h.m.handle('watch', { t: 'g.test', cmd: 'funds', args: { amount: 50, targetId: 'watch' } }), { error: 'BAD_TARGET', detail: 'target_missing' });
+  const before0 = a.funds;
+  assert.deepEqual(h.m.handle('watch', { t: 'g.test', cmd: 'funds', args: { amount: 50, targetId: 'p_1' } }), { ok: true });
+  assert.equal(b.funds, 50, '目标玩家被修改');
+  assert.equal(a.funds, before0, '其他玩家不受影响');
+  // 座位上的管理员不传 targetId 仍默认操作自己（原行为）
+  h.m.setAdmin('p_0', true, true);
+  assert.deepEqual(h.m.handle('p_0', { t: 'g.test', cmd: 'funds', args: { amount: 7 } }), { ok: true });
+  assert.equal(a.funds, 7);
 });
 
 test('a full input journal is marked not replayable instead of truncated', (t) => {

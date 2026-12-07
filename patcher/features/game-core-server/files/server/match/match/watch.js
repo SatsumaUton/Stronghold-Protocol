@@ -34,7 +34,9 @@ export class MatchWatch {
     if (typeof playerId !== 'string' || !playerId || this.players.has(playerId)) return null;
     let s = this.spectators.get(playerId);
     if (!s) {
-      s = Object.freeze({ playerId, isBot: false, left: false, alive: false, connected: true, spectator: true });
+      // 观战管理员：lobby 在发 g.test 前会用 Match.setAdmin 同步这里的 admin/adminId
+      //（观战替身不在 players 里，hello 的座位同步够不到它），所以这里不能冻结。
+      s = { playerId, isBot: false, left: false, alive: false, connected: true, spectator: true, admin: false, adminId: false };
       this.spectators.set(playerId, s);
     }
     return s;

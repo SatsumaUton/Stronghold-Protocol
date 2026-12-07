@@ -917,9 +917,12 @@ export class Match {
    */
   setAdmin(playerId, admin, adminId) {
     const ps = this.players instanceof Map ? this.players.get(playerId) : null;
-    if (!ps) return OK;   // 已经离开 / 不是这一局的座位：静默（断开时的同步不该报错）
-    if (ps.admin !== (admin === true)) ps.admin = admin === true;
-    if (adminId !== undefined && ps.adminId !== (adminId === true)) ps.adminId = adminId === true;
+    // 观战管理员：观战替身不在 players 里，但 applyTestCommand 同样读 ps.admin。
+    const sp = !ps && this.spectators instanceof Map ? this.spectators.get(playerId) : null;
+    const who = ps || sp;
+    if (!who) return OK;   // 已经离开 / 不是这一局的座位：静默（断开时的同步不该报错）
+    if (who.admin !== (admin === true)) who.admin = admin === true;
+    if (adminId !== undefined && who.adminId !== (adminId === true)) who.adminId = adminId === true;
     return OK;
   }
 

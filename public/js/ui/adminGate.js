@@ -38,9 +38,9 @@ export function canOpenAdminTools(s) {
   const myId = s.me && s.me.playerId;
   if (!room || myId == null) return false;
 
-  // ④ 观战者一律不能开 —— 普通观战和隐身观战都会出现在 room.spectators 里。
-  if ((room.spectators || []).some((x) => x && x.playerId === myId)) return false;
-
-  // ⑤ 必须自己坐在座位上。没席位却在对局里，就是「在看别人打」（老版本的隐身观战）。
-  return (room.seats || []).some((x) => x && x.playerId === myId);
+  // ④ 允许对局中的管理员打开（含观战位），但必须确实在这个房间里。
+  //    观战管理员只能修改其他玩家，不能修改自己（服务端也会拦）。
+  const inSeat = (room.seats || []).some((x) => x && x.playerId === myId);
+  const inSpec = (room.spectators || []).some((x) => x && x.playerId === myId);
+  return inSeat || inSpec;
 }

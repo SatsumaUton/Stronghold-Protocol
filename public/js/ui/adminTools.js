@@ -132,6 +132,18 @@ export function AdminTools({ open, onClose, anchor = null }) {
   //   （服务端每条 echo 指令都以 `echoVariant !== 'deepecho'` 拒绝，回 WRONG_PHASE + detail 'echo'）。
   //   没有深潜的对局不该把这个页签摆出来。
   const isEcho = useStore((st) => st.match.public?.echo?.deepecho === true);
+  const myId = useStore((st) => st.me?.playerId || null);
+  const roomSeats = useStore((st) => (Array.isArray(st.room?.seats) ? st.room.seats : []));
+  const spectatorIds = useStore((st) => (Array.isArray(st.room?.spectators) ? st.room.spectators : []).map((x) => x && x.playerId).filter(Boolean));
+  const isSpectatorAdmin = !!myId && spectatorIds.includes(myId) && !roomSeats.some((x) => x && x.playerId === myId);
+  const targetChoices = roomSeats.filter((x) => x && x.playerId && !(isSpectatorAdmin && x.playerId === myId)).map((x) => ({
+    id: x.playerId,
+    name: x.name || x.playerId,
+    ai: !!x.ai,
+    dead: !!x.dead,
+    isSelf: !!myId && x.playerId === myId,
+  }));
+  const [targetId, setTargetId] = useState('');
   // ★ 2026-11-18：召唤页签要「场上干员 → 该干员的召唤物」两级列表，所以订阅自己的棋盘。
   //   privateView().board 的每块带 uid / kind / id（chessId）/ tier（server/match/player/views.js pieceView）。
   //   只取 chess 的项：召唤物必须挂在一块在场的干员上（server 的 _testToken 校验 ps.find(ownerUid).piece.kind === 'chess'）。
@@ -224,16 +236,41 @@ export function AdminTools({ open, onClose, anchor = null }) {
   };
 
   const send = async (cmd, args, note) => {
-    const kind = confirmKind(cmd, args);
-    if (kind !== '自身' && !ask(kind, note || cmd)) {
-      push(false, `${note || cmd} — ${t('已取消')}`);
+    const chosen = targetChoices.find((x) => x.id === targetId) || null;
+    const effectiveTarget = chosen ? chosen.id : (!isSpectatorAdmin ? (myId || '') : '');
+    if (isSpectatorAdmin && !effectiveTarget) {
+      const why = '请先选择要修改的房间玩家（观战管理员不能修改自己）';
+      push(false, `${note || cmd} — ${why}`);
+      toast(why, 'error');
+      return;
+    }
+    // 观战位管理员不得修改自己；在座管理员仍可修改自己（原行为）。
+    if (effectiveTarget && effectiveTarget === myId && isSpectatorAdmin) {
+      const why = '不能修改自己，请选择其他房间玩家';
+      push(false, `${note || cmd} — ${why}`);
+      toast(why, 'error');
+      return;
+    }
+    const finalArgs = { ...(args || {}) };
+    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection']);
+    if (effectiveTarget && effectiveTarget !== myId && PLAYER_SCOPED.has(cmd)) finalArgs.targetId = effectiveTarget;
+    if (isSpectatorAdmin && PLAYER_SCOPED.has(cmd) && !finalArgs.targetId) {
+      const why = '请先选择要修改的房间玩家（观战管理员不能修改自己）';
+      push(false, `${note || cmd} — ${why}`);
+      toast(why, 'error');
+      return;
+    }
+    const who = (finalArgs.targetId && chosen) ? ` → ${chosen.name}` : '';
+    const kind = confirmKind(cmd, finalArgs);
+    if (kind !== '自身' && !ask(kind, (note || cmd) + who)) {
+      push(false, `${note || cmd}${who} — ${t('已取消')}`);
       return;
     }
     setBusy(cmd);
     try {
-      await net.request('g.test', { cmd, args });
+      await net.request('g.test', { cmd, args: finalArgs });
       if (denied) setDenied(false);
-      push(true, note || cmd);
+      push(true, (note || cmd) + who);
       toast(t('已执行'), 'info');
     } catch (e) {
       const code = e?.code || String(e?.message || e);
@@ -512,6 +549,16 @@ export function AdminTools({ open, onClose, anchor = null }) {
     </div>
 
     ${codeBox(false)}
+
+    <label class="admintools__field">${t('目标玩家')}
+      <select value=${targetId} onChange=${(e) => setTargetId(e.target.value)} data-testid="admintools-target">
+        ${isSpectatorAdmin ? html`<option value="">${t('请选择（观战管理员不能改自己）')}</option>` : null}
+        ${targetChoices.map((p) => html`<option key=${p.id} value=${p.id} disabled=${isSpectatorAdmin && p.isSelf}>
+          ${p.name}${p.isSelf ? t('（自己）') : ''}${p.ai ? ' · AI' : ''}${p.dead ? ` · ${t('已出局')}` : ''}
+        </option>`)}
+      </select>
+    </label>
+    ${isSpectatorAdmin ? html`<p class="admintools__note" style="margin-top:-2px;">${t('你当前处于观战位，只能修改房间内其他玩家，不能修改自己。')}</p>` : null}
 
     ${
       // 干员 / 装备 / 盟约 / 策略 / 悬赏：从数据表里挑一条

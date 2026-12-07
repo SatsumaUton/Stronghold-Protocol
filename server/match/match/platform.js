@@ -105,8 +105,8 @@ export class MatchPlatform {
   _handleSeatIntent(ps, msg) {
     // a spectator seat only watches (the platform routes nothing else of it)
     if (ps.spectator && (!msg || msg.t !== 'g.watch')) {
-      // g.test shares the host's rate bucket (applyTestCommand audits SPECTATOR after the stamp).
-      if (this.test && msg?.t === 'g.test') {
+      // 管理员观战可对房间内其他玩家使用 g.test；applyTestCommand 负责目标校验并禁止改自己。
+      if (msg?.t === 'g.test' && (this.test || ps.admin === true || this.experimental?.cheatConsole === true)) {
         let res;
         try { res = this.applyTestCommand(ps, msg); }
         catch (e) { this.reportError('handle g.test', e); res = fail(ERR.INTERNAL); }
