@@ -371,16 +371,11 @@ export function BondPopup({ bondId, entry, priv, banned = [], onClose, onMember,
     <div class="bpop__tiers">
       ${th.map((n, i) => html`<span key=${i} class=${cx('bpop__tier', i < tier && 'is-on')}><b class="num">${n}</b><small>${b.maxCount != null ? t('名及以下') : tc('bond-threshold', '名')}</small></span>`)}
     </div>
-    ${isProjected ? html`<section class="bpop__sec bpop__proj" data-projection=${bondId}>
-      <h4>${t('盟约投影')}</h4>
-      <p class="bpop__desc">${t('你自己的全体干员都视为【{bond}】盟约成员（同名干员只算一个，按原版人数门槛激活）。', { bond: b.name })}${projEntry.desc ? html`<br />${projEntry.desc}` : null}</p>
-    </section>` : null}
     <section class="bpop__sec">
       <${RichText} as="p" text=${formatBondEffect(b, total)} class="bpop__desc" />
     </section>
     <section class="bpop__sec">
       <h4><span class="sw-sec__name"><i>[</i> ${t('成员')} <i>]</i></span> <small>${memberHeadCount(members, countsHand)}/${members.length}</small></h4>
-      ${isProjected ? html`<p class="bpop__desc" data-projection-members>${t('投影生效：你自己场上全部干员都视为本盟约成员（上方的「在场」已按干员数计入，同名只算一个）')}</p>` : null}
       ${harmony ? (harmonyBy.length
         ? html`<button type="button" class="bpop__harmony" data-harmony=${harmony} title=${harmonyText} onClick=${() => onMember?.(harmonyBy[0].id, null)}>
           <${BondGlyph} bondId=${HARMONY_BOND} /><b>${harmonyName} +${harmony}</b><span>${harmonyText}</span></button>`
