@@ -278,9 +278,6 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     onClose();
     if (ok) { awayStore.set({ away: true }); onAway?.(); }
   };
-  const quitLine = echo && !echoGiveUp
-    ? tParts(w.quitElsewhere, { quit: html`<b class="t-red">${t(w.quit)}</b>` })
-    : solo ? t(w.soloQuit) : tParts(w.quitLine, { quit: html`<b class="t-red">${t(w.quit)}</b>` });
   // 24 小时保存**只对深渊回响的单人深潜有效**（维护者 2026-11-10：「24 小时的保存功能只对深渊回响有效」）。
   // 以前这里是 `solo || loneHuman`，`loneHuman` 只要「1 个真人」就成立 —— 于是一个人开**普通同盟模拟**
   // 退出时也会弹「想留着这局？直接关掉页面就行」，可服务端并不会给他 24 小时窗口，等于骗玩家。
@@ -291,10 +288,20 @@ export function ExitModal({ open, onClose, solo, onAway }) {
     if (!ps) return true;                          // 拿不到名单时按「单人深潜」保守处理
     return ps.filter((p) => !p.isBot).length <= 1;
   })();
+  // ★ 2026-12-08（维护者：「确保对应的提示语和按钮在对应的深渊回响房间中显示」）：
+  //   `solo` 来自房间 `mode === 'solo'`，而深潜房在协议里**永远是 `mode:'coop'` + `variant:'deepecho'`**
+  //   （单人深潜也是 coop，见 server/lobby.js 的注释与 soloHold.js），所以深潜房里 `solo` 一直是 false。
+  //   结果单人深潜的弹窗里：正文写着「暂离（AI 托管）」、放弃说明写成多人投票口径，还同时冒出
+  //   「多人深渊回响只能放弃深潜」——和屏幕上单独显示的「保存并退出」自相矛盾。
+  //   这里把「单人深潜」按真人数量（与服务端 soloLikeRun / soloHold 同口径）判一次，供正文与说明块共用。
+  const soloRun = solo || (echo && loneHuman);
+  const quitLine = echo && !echoGiveUp
+    ? tParts(w.quitElsewhere, { quit: html`<b class="t-red">${t(w.quit)}</b>` })
+    : soloRun ? t(w.soloQuit) : tParts(w.quitLine, { quit: html`<b class="t-red">${t(w.quit)}</b>` });
   return html`<${Modal} open=${open} onClose=${onClose} tone="red" title=${t(w.title)} micro=${w.micro} width="6.8rem"
     actions=${html`
       <${Button} variant="secondary" onClick=${onClose}>${t('取消')}<//>
-      ${!solo ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
+      ${!soloRun ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
       ${/* ★ 2026-12-02 更正（维护者：「深渊回响里弹窗有离开房间按钮，检查并修复」）：
          2026-12-01 曾把「放弃深潜」与「离开房间」拆成两个按钮，想解决「同一按钮按投票状态改含义」
          的困惑。但多出来的「离开房间」会**绕过放弃投票直接退房**（自己和队友都拿不到结算），
@@ -324,7 +331,7 @@ export function ExitModal({ open, onClose, solo, onAway }) {
         : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
             onClick=${quit}>${t(w.quit)}<//>`}`}>
     <div class="exitm">
-      ${solo
+      ${soloRun
         ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
         : html`<p>${tParts('{away}：由 AI 托管你的席位（自动部署、准备与选择），随时可以返回。', { away: html`<b class="t-ice">${t('暂离')}</b>` })}</p>
                <p>${quitLine}</p>`}
@@ -333,7 +340,7 @@ export function ExitModal({ open, onClose, solo, onAway }) {
       <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：点「保存并退出」即可手动回大厅，下次进「深渊回响」可以接着打（直接关页面也一样会保留）。')}</span>
       <span class="exitm__save-hard">${t('只有点「放弃深潜」才会结算并结束这次深潜。')}</span>
     </div>` : null}
-    ${echo && !solo ? html`<div class="exitm__save" role="note">
+    ${echo && !loneHuman ? html`<div class="exitm__save" role="note">
       <b class="exitm__save-t">${t('多人深渊回响只能放弃深潜')}</b>
       <span class="exitm__save-d">${t('和队友一起的深潜没有单人存档，要结束只能发起「放弃深潜」并由所有存活玩家同意。')}</span>
     </div>` : null}

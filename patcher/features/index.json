@@ -5776,7 +5776,7 @@
       {
         "path": "public/js/ui/matchChrome.js",
         "baseExists": true,
-        "customBytes": 25245
+        "customBytes": 26077
       },
       {
         "path": "public/js/ui/matchEnemies.js",
@@ -8043,7 +8043,7 @@
       {
         "path": "public/js/ui/matchChrome.js",
         "baseExists": true,
-        "customBytes": 25245
+        "customBytes": 26077
       },
       {
         "path": "public/js/ui/matchEnemies.js",

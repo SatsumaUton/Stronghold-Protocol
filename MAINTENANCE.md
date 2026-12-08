@@ -9841,8 +9841,9 @@ layers = Math.min(BOND_LAYER_CAP, base)
   2. 文案从「退出到大厅（保留存档）」缩短为「保存并退出」（11 字 → 5 字），四语同步；按钮颜色改 `amber`（与紫/绿灰都分得开，又不抢放弃按钮的层级）。
   3. 上方说明块里的 **24 小时存档提示语保留**（维护者补充：缩短按钮可以，提示语不能丢），只把其中引用的按钮名跟着改。
 - 与 2026-12-02 的判断不冲突：深潜房仍然**只有「放弃深潜」会结算/退房**；「保存并退出」只在单人深潜出现，依旧只在本机离开、不发 `g.leave` / `room.leave`，`soloHold` 的 24 小时保存照常成立。
+- **2026-12-08 补充（维护者：「确保对应的提示语和按钮在对应的深渊回响房间中显示」）**：深潜房在协议里永远是 `mode:'coop'` + `variant:'deepecho'`（单人深潜也是 coop，见 `server/lobby.js`、`server/soloHold.js`），而弹窗的 `solo` 参数来自 `room.mode === 'solo'` —— 所以**真实深潜房里 `solo` 一直是 false**。只按 `solo` 分支的话，单人深潜会同时看到「暂离（AI 托管）」正文、多人投票口径的放弃说明和「多人深渊回响只能放弃深潜」，而按钮区又单独有「保存并退出」，三种口径互相打架。现在用 `soloRun = solo || (echo && loneHuman)`（与服务端 `soloLikeRun`/`soloHold` 同口径：深潜房里真人 ≤ 1）统一决定正文、暂离按钮和说明块；「多人深渊回响只能放弃深潜」只在真人 > 1 时出现。所以「保存并退出」和 24 小时提示语会在**实际深潜房**里按单人/多人正确显示。
 
-回归：新增 `test/ui/echo-save-exit-modal.test.js`（按钮行必须换行、按钮必须是 amber + 短文案、24 小时提示语保留、四语都改了）；同步修正已过期的 `test/ui/echo-giveup-button-stable.test.js`（它还在断言 12-01 的旧文案）。
+回归：新增 `test/ui/echo-save-exit-modal.test.js`（按钮行必须换行、按钮必须是 amber + 短文案、24 小时提示语保留、四语都改了，以及「coop + deepecho 的真人数判单人、三种提示语不并存」）；同步修正已过期的 `test/ui/echo-giveup-button-stable.test.js`（它还在断言 12-01 的旧文案）。
 
 生效：纯前端（`public/js`、`public/css`、`public/i18n`），刷新页面即生效；已分发 30 台节点，无需重启。
 

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const OWNER = 'SatsumaUton';
 const REPO = 'Stronghold-Protocol';
-const BRANCH = 'custom/production';
+const BRANCH = process.env.SP_PUSH_BRANCH || 'custom/production';
 const APPLY = process.argv.includes('--apply');
 
 const git = (...a) => execFileSync('git', a, { cwd: ROOT, encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -41,6 +41,7 @@ function req(method, p, body) {
       },
     }, (s) => {
       let d = ''; s.setEncoding('utf8');
+      s.on('error', (e) => { e.retryable = true; reject(e); }); // 响应流也会 ECONNRESET：不接住就是 unsettled top-level await
       s.on('data', (c) => { d += c; });
       s.on('end', () => {
         let b = null; try { b = JSON.parse(d); } catch { b = { raw: d }; }
