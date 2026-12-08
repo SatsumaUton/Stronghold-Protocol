@@ -9847,4 +9847,17 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：纯前端（`public/js`、`public/css`、`public/i18n`），刷新页面即生效；已分发 30 台节点，无需重启。
 
+### 9.87 单人深潜「保存并退出」后闪一下又回到房间（2026-12-08）
+
+维护者：点击「保存并退出」以后，玩家屏幕闪了一下然后又回到房间。
+
+- **根因**：`public/js/ui/matchChrome.js` 的 `exitToLobbyKeepSave()` 是 `net.close()` 之后马上 `net.connect()`，而重连的 hello 带的是**同一个会话 token**。服务端 `server/net.js` 把这条连接当成断线重连（`resumed=true`），`Lobby.onHello` 立刻重新推一遍 `room.state`；`public/js/main.js` 的 `onRoomState` 看到房间还在，又把 `store.room` 装回去。界面刚回大厅又被拉回房间，就是那一闪。
+- **修法**：重连之前先 `identity.clearToken()`（`public/js/net.js`），本页下一次 hello 不带 token，服务端建**新会话**（没有 `roomCode`），不会推 `room.state`，页面停在 lobby。同时清掉 `sp.lastRoom`、`sp.accountResume`、`mm.pendingRoom`，并把地址栏的 `?room=` / `/r/CODE` 抹掉，刷新/重开页面也不会再带着旧 token 回到房间。
+- **存档不受影响**：旧会话只是断线，座位 `left:false, connected:false` 与 24 小时 `soloHold` 原样保留；大厅「恢复深潜」走 `/mm/api/account/room` + `account.resume`（按 `accountId` / 座位认人，`resumeAccount` 会跳过没有 `roomCode` 的新会话），不依赖本机 token。深潜房里「保存并退出」仍然**不发** `g.leave` / `room.leave`。
+- 新 welcome 是一个新 `playerId`，`main.js` 的 `onWelcome` 会走 `backToLobby()`；因为退出时已经先把 `store.room` / `match` 清空，`sessionResetNotice()` 返回 null，不会误报「服务器会话已重置」。
+
+回归：新增 `test/ui/echo-save-exit-stays-lobby.test.js` —— 源码层断言 `clearToken()` 在 `connect()` 之前、不发 leave、清理待加入痕迹；行为层用真实 `Net` + `createIdentity` 复现两次 hello：「保存并退出」后的 hello 必须不带旧 token，且旧 token 从 `sp.tokens` 移除。
+
+生效：纯前端（`public/js`），刷新页面即生效；无需重启节点。
+
 

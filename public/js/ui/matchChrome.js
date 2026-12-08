@@ -8,7 +8,7 @@ import { useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button, Modal, PingPill, DifficultyTag, Countdown, MicroLabel } from './components.js';
 import { actions } from './gameActions.js';
 import { toastError } from './toasts.js';
-import { net } from '../net.js';
+import { identity, net } from '../net.js';
 import { store, useStore, shallowEqual, emptyMatch, createStore, isSpectating } from '../store.js';
 import { GIcon } from './gameComponents.js';
 import { GuideButton } from './guide.js';
@@ -239,6 +239,18 @@ export function ExitModal({ open, onClose, solo, onAway }) {
   //   原因：leave 会把座位标成 left(reason='left')，soloHold 判成“玩家自己放弃”=> 24 小时保存失效。
   //   这里改成只在本地离开：关 socket + 清本地房间/对局状态 + 回大厅；服务端只会看到断线，
   //   单人深潜因此保留 soloHold 保存效果（等同于直接关页面，但不用关页面）。
+  //
+  // ★ 2026-12-08（维护者：「点击保存并退出以后，玩家屏幕闪了一下然后又回到房间」）：
+  //   以前这里是 `net.close()` 之后马上 `net.connect()`，而重连的 hello 带的是**同一个会话 token**。
+  //   服务端 server/net.js 把这条连接当成「断线重连」（resumed=true）→ lobby.onHello 立刻重新推一遍
+  //   room.state → main.js 的 onRoomState 看到房间还在，就把 store.room 装回去：界面刚回大厅又被拉回
+  //   房间，玩家看到的就是「闪一下」。
+  //
+  //   现在在重连之前先 `identity.clearToken()`：本标签页下一次 hello 不带 token，是一个**全新的会话**
+  //   （没有 roomCode），服务端不会给新会话推 room.state，页面就停在 lobby。
+  //   · 存档不受影响：旧会话只是断线（座位 `left:false` 与 soloHold 24 小时窗口都还在）；
+  //     大厅「恢复深潜」走 /mm/api/account/room + account.resume（按账号/座位认人，不认本机 token）。
+  //   · 本机的 `sp.tokens` 最近令牌与对局元数据一起清掉，刷新/重开页面也不会再带着旧 token 回到房间。
   const exitToLobbyKeepSave = async () => {
     setBusy('exit-lobby');
     try {
@@ -247,10 +259,22 @@ export function ExitModal({ open, onClose, solo, onAway }) {
       try { localStorage.removeItem('sp.lastRoom'); } catch { /* ignore */ }
       try { sessionStorage.removeItem('sp.accountResume'); } catch { /* ignore */ }
       try { sessionStorage.removeItem('sp.accountResumeSilent'); } catch { /* ignore */ }
+      // 丢掉本页的会话 token：下一次 hello 建新会话，服务端不会把它当重连继续推房间。
+      try { identity.clearToken(); } catch { /* ignore */ }
       try { net.close(); } catch { /* ignore */ }
       store.set({ room: null, match: emptyMatch() });
       store.patch('session', { roomCode: null });
-      store.patch('ui', { restoring: false, buildStale: false });
+      // 顺带清掉「待加入」痕迹：地址栏的 ?room= / /r/CODE 与 mm.pendingRoom 都不能把刚退出的人再拉回去。
+      store.patch('ui', { restoring: false, buildStale: false, pendingJoin: null, pendingSpectate: false });
+      try { sessionStorage.removeItem('mm.pendingRoom'); } catch { /* ignore */ }
+      try {
+        const u = new URL(location.href);
+        let changed = false;
+        if (u.searchParams.has('room')) { u.searchParams.delete('room'); changed = true; }
+        let path = u.pathname;
+        if (/^\/r\/[A-Za-z0-9]{4,6}\/?$/i.test(path)) { path = '/'; changed = true; }
+        if (changed) history.replaceState(history.state, '', path + (u.search || '') + u.hash);
+      } catch { /* ignore */ }
       try { net.connect(); } catch { /* ignore */ }
       try { window.dispatchEvent(new Event('sp-room-left')); } catch { /* ignore */ }
     } finally {
