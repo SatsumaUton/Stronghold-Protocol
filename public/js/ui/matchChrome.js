@@ -313,9 +313,14 @@ export function ExitModal({ open, onClose, solo, onAway }) {
            深潜是跑团式玩法：**「放弃深潜」是结束这一局的唯一入口**，
            「直接关掉页面」走 24 小时存档，才是正常的退出方式。
            所以深潜房不再给「离开房间」；非深潜对局保持上游原样（一个「离开/放弃」按钮）。 */ null}
+      ${/* ★ 2026-12-08（维护者：「退出到大厅（保留存档）按钮太长挤压其他按钮，颜色也不对」）：
+           文案缩到「保存并退出」（11 字 → 5 字，四语同步跟着改短），并改用 amber：
+           深潜主题把 danger 换成了紫色实心按钮，原来的 secondary 是绿灰底，在紫色弹窗里
+           和「取消」几乎同色、看不出是个动作。amber 只给这个按钮，不抢放弃按钮的层级。
+           窄屏换行由 .modal__actions 的 flex-wrap 兜住，长语言（英/日/韩）也不会再互相压住。 */ null}
       ${echo
-        ? (loneHuman ? html`<${Button} variant="secondary" icon="exit" loading=${busy === 'exit-lobby'}
-            onClick=${exitToLobbyKeepSave}>${t('退出到大厅（保留存档）')}<//>` : null)
+        ? (loneHuman ? html`<${Button} variant="amber" icon="exit" loading=${busy === 'exit-lobby'}
+            onClick=${exitToLobbyKeepSave}>${t('保存并退出')}<//>` : null)
         : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
             onClick=${quit}>${t(w.quit)}<//>`}`}>
     <div class="exitm">
@@ -325,7 +330,7 @@ export function ExitModal({ open, onClose, solo, onAway }) {
                <p>${quitLine}</p>`}
       ${echo && loneHuman ? html`<div class="exitm__save" role="note">
       <b class="exitm__save-t">${t('退出到大厅不会丢掉这次深潜')}</b>
-      <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：点「退出到大厅（保留存档）」即可手动回大厅，下次进「深渊回响」可以接着打（直接关页面也一样会保留）。')}</span>
+      <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：点「保存并退出」即可手动回大厅，下次进「深渊回响」可以接着打（直接关页面也一样会保留）。')}</span>
       <span class="exitm__save-hard">${t('只有点「放弃深潜」才会结算并结束这次深潜。')}</span>
     </div>` : null}
     ${echo && !solo ? html`<div class="exitm__save" role="note">
