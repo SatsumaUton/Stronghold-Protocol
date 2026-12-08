@@ -101,6 +101,23 @@ test('g.test 的 targetId 只接受合法的玩家 id（管理员指定目标）
   assert.equal(parseTestArgs('funds', { amount: 1, targetId: 42 }).error, 'BAD_TARGET');
 });
 
+test('g.test 悬赏：管理面板发 id+enemyKey+count 必须能过解析层（2026-12-08）', () => {
+  // 维护者：观战管理员点悬赏（以及坐在座位上的管理员改自己）都提示「指令参数不对」。
+  // 面板 argsForRow 实际发的是 `{ id, enemyKey, count }`；解析层以前只放行 enemyKey，
+  // `id` 被判成未知字段 → 请求根本到不了 _applyTest → BAD_MSG。这里把整条形状钉住。
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1', enemyKey: 'e1' }), { args: { enemyKey: 'e1' } });
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1' }), { args: { enemyKey: 'e1' } }, '旧客户端只发 id 也要认');
+  assert.deepEqual(parseTestArgs('bounty', { enemyKey: 'e1', count: 5 }), { args: { enemyKey: 'e1', count: 5 } });
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1', enemyKey: 'e1', count: 3 }),
+    { args: { enemyKey: 'e1', count: 3 } }, '面板发的一整套字段');
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1', enemyKey: 'e1', count: 3, targetId: 'p_1' }),
+    { args: { enemyKey: 'e1', count: 3, targetId: 'p_1' } }, '观战管理员改别人要带 targetId');
+  assert.equal(parseTestArgs('bounty', { count: 3 }).error, 'BAD_TARGET', '没有任何目标怪 id');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', count: 0 }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', count: 100 }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', extra: 1 }).error, 'BAD_MSG');
+});
+
 test('validateC2S accepts only a literal test:true and a known g.test command', () => {
   assert.equal(validateC2S({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL' }), null);
   assert.equal(validateC2S({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL', test: true }), null);

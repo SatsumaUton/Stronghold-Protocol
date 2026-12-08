@@ -9861,3 +9861,14 @@ layers = Math.min(BOND_LAYER_CAP, base)
 生效：纯前端（`public/js`），刷新页面即生效；无需重启节点。
 
 
+### 9.88 管理员工具悬赏点击报「指令参数不对」（2026-12-08）
+
+维护者：观战管理员在管理员工具里点悬赏、选目标后提示「指令参数不对，检查填的数值或 ID」；正常座位管理员对自己使用也是一样。
+
+- **根因**：管理面板发悬赏时实际参数是 `{ id, enemyKey, count }`（`public/js/ui/adminTools.js` 的 `argsForRow`），但 `shared/testMode.js` 的 `parseTestArgs()` 对 `bounty` 只放行 `enemyKey`，`id`/`count` 被当成未知字段直接 `BAD_MSG`，请求到不了 `_applyTest` / `_testBounty`。2026-11-18 那次只补了服务端分支，漏了这一层严格解析，所以和“观战/改别人/改自己”都无关——**只要走面板发悬赏就会被拒**。
+- **修法**：`parseTestArgs()` 的 `bounty` 分支改为同时放行 `enemyKey`、`id`、`count`（1..99）、`targetId`；目标 key 取 `enemyKey ?? id`（兼容旧客户端），count 按原规则校验后透传。
+
+回归：`test/test-mode.test.js` 新增悬赏参数形状用例；`test/match/admin-bounty-count.test.js` 补解析层与真实对局（观战管理员改别人、座位管理员改自己）。
+
+生效：`shared/` 被 `server/match/match/testCommands.js` 在服务端 import，**需要重启节点**才能生效（刷新页面不够）；已分发 30 台节点（复检 0 处差异），按重启纪律等空闲节点再重启。
+

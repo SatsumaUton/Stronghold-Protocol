@@ -144,13 +144,28 @@ export function parseTestArgs(cmd, args) {
       return pickTarget(r, { amount: r.args.amount });
     }
     case 'chess':
-    case 'item':
-    case 'bounty': {
-      const key = cmd === 'bounty' ? 'enemyKey' : 'id';
-      const r = exact(args, [key, 'targetId']);
+    case 'item': {
+      const r = exact(args, ['id', 'targetId']);
       if (r.error) return r;
-      if (!isId(r.args[key])) return { error: 'BAD_TARGET' };
-      return pickTarget(r, { [key]: r.args[key] });
+      if (!isId(r.args.id)) return { error: 'BAD_TARGET' };
+      return pickTarget(r, { id: r.args.id });
+    }
+    // ★ 2026-12-08（维护者：悬赏「指令参数不对」，自己和观战改别人都一样）：
+    //   管理面板发的是 `{ id, enemyKey, count }`（见 public/js/ui/adminTools.js 的 argsForRow），
+    //   而这里以前只放行 `enemyKey` —— `id` 被判成未知字段，请求根本到不了 `_applyTest`，
+    //   直接 BAD_MSG（界面上就是「指令参数不对」）。2026-11-18 那次只改了 `_applyTest` / `_testBounty`
+    //   （它们已经认 `enemyKey ?? id` 和 count），漏掉了这层严格解析。
+    //   现在两者都认（兼容旧客户端只发 id），并放行 1..99 的 count；别的不合法值照旧拒绝。
+    case 'bounty': {
+      const r = exact(args, ['enemyKey', 'id', 'count', 'targetId']);
+      if (r.error) return r;
+      const key = r.args.enemyKey ?? r.args.id;
+      if (!isId(key)) return { error: 'BAD_TARGET' };
+      if (r.args.count !== undefined && !isInt(r.args.count, 1, 99)) return { error: 'BAD_TARGET' };
+      return pickTarget(r, {
+        enemyKey: key,
+        ...(r.args.count === undefined ? {} : { count: r.args.count }),
+      });
     }
     case 'token': {
       const r = exact(args, ['id', 'ownerUid', 'targetId']);

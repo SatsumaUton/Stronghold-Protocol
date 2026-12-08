@@ -2,16 +2,24 @@
 //
 // 报告：「管理员工具中悬赏功能下面的敌对目标生成时提示指令参数不对」+「是不是漏了可以输入数量的输入框」。
 //
-// 根因：管理面板发 `{ id: key }`，而 `_applyTest` 的 bounty 分支读 `args.enemyKey` —— 别的页签都读
-// `args.id`，只有悬赏读 `enemyKey`，于是 enemyKey 是 undefined → `gd.enemy(undefined)` → BAD_TARGET
-// （界面上就是「指令参数不对」）。数量 count 也写死 1。
+// 第一次修复只改了 `_applyTest` / `_testBounty`（认 `enemyKey ?? id` 与 count），
+// **漏掉了 `shared/testMode.js` 的严格解析层**：它当时只放行 `enemyKey`，
+// 面板实际发的 `id` 被判成未知字段 → BAD_MSG（「指令参数不对」）。
+// 2026-12-08 维护者再次报告：观战管理员点悬赏，以及坐在座位上的管理员改自己，都会这样 ——
+// 说明和「改谁」无关，纯粹是参数形状被解析层拒了。
 //
-// 这里直接驱动 Match 的 applyTestCommand，断言两种字段名都能发、count 生效。
+// 这里同时钉住三层：
+//   1) 源码：_applyTest / _testBounty 认两种字段名与 count；
+//   2) 解析层：面板那一整套 `{ id, enemyKey, count }`（+ targetId）能过 parseTestArgs；
+//   3) 真实对局：观战管理员改别人、座位管理员改自己都能真的发出悬赏卡。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { parseTestArgs } from '../../shared/testMode.js';
+import { makeMatch } from './harness.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const SRC = readFileSync(join(ROOT, 'server/match/match/testCommands.js'), 'utf8');
@@ -50,4 +58,48 @@ test('面板发悬赏时带上 count 与 enemyKey', () => {
   assert.match(block.slice(0, 500), /tabId === 'bounty'/, 'argsForRow 要单独处理悬赏');
   assert.match(block.slice(0, 500), /enemyKey: key/, '同时发 enemyKey');
   assert.match(block.slice(0, 500), /count:/, '发 count');
+});
+
+test('解析层放行面板整套参数（id + enemyKey + count [+ targetId]）', () => {
+  // 维护者 2026-12-08：「检查填的数值或 ID」的提示就来自这里 —— 以前 id 是未知字段。
+  for (const args of [
+    { id: 'e1', enemyKey: 'e1' },
+    { id: 'e1', enemyKey: 'e1', count: 3 },
+    { id: 'e1', enemyKey: 'e1', count: 3, targetId: 'p_0' },
+  ]) {
+    assert.ok(parseTestArgs('bounty', args).args, `要能过解析层：${JSON.stringify(args)}`);
+  }
+  assert.equal(parseTestArgs('bounty', { count: 3 }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', count: 100 }).error, 'BAD_TARGET');
+});
+
+test('真实对局：观战管理员对别人发悬赏（面板原样参数）', (t) => {
+  const h = makeMatch({ mode: 'coop', humans: 2, bots: 0, seed: 7, fake: true, spectators: ['spec_0'] });
+  t.after(() => h.m.dispose());
+  h.start(); h.toPrep(1);
+  const spec = h.m.spectators.get('spec_0');
+  spec.admin = true;
+  const key = Object.keys(h.m.gd.raw.enemies).find((k) => h.m.gd.enemy(k) && !h.m.gd.inactiveEnemies.has(k));
+  assert.ok(key, '要有一个可用的敌人 key');
+
+  const r = h.m.applyTestCommand(spec, { cmd: 'bounty', args: { id: key, enemyKey: key, count: 2, targetId: 'p_0' } });
+  assert.equal(r.error, undefined, `观战管理员发悬赏必须成功（得到 ${r.error || ''} ${r.detail || ''}）`);
+  assert.equal(h.ps('p_0').bounties.length, 2, '两张卡落到目标玩家');
+  assert.equal(h.ps('p_1').bounties.length, 0, '不能落到别人');
+
+  const self = h.m.applyTestCommand(spec, { cmd: 'bounty', args: { enemyKey: key, targetId: 'spec_0' } });
+  assert.equal(self.error, 'BAD_TARGET', '观战管理员不能改自己（target_self）');
+});
+
+test('真实对局：座位上的管理员改自己发悬赏（不带 targetId）', (t) => {
+  const h = makeMatch({ mode: 'coop', humans: 1, bots: 0, seed: 7, fake: true });
+  t.after(() => h.m.dispose());
+  h.start(); h.toPrep(1);
+  const me = h.ps('p_0');
+  me.admin = true;
+  const key = Object.keys(h.m.gd.raw.enemies).find((k) => h.m.gd.enemy(k) && !h.m.gd.inactiveEnemies.has(k));
+
+  const r = h.m.applyTestCommand(me, { cmd: 'bounty', args: { id: key, enemyKey: key } });
+  assert.equal(r.error, undefined, `管理员改自己发悬赏必须成功（得到 ${r.error || ''} ${r.detail || ''}）`);
+  assert.equal(me.bounties.length, 1, '缺省 1 张');
 });
