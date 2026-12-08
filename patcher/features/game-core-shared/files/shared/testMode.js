@@ -20,6 +20,8 @@ export const TEST_TEAM_LP_MAX = 9999;
 // 普通房仍然由 Match._testBond 用它自己的真实上限拒绝（会带 cap|{cur,max} 说明）。
 export const TEST_LAYERS_MAX = BOND_LAYER_SAFE_MAX;
 export const TEST_SHOP_SLOTS_MAX = 12;
+// 跳到回合不设实际上限（维护者：管理员工具里的跳回合不要封顶）。深潜是无尽模式，回合号
+// 只是一个显示/深度参数；普通房仍由 Match 按 lastRound / hiddenRound 拒绝。
 export const TEST_ROUND_MAX = Number.MAX_SAFE_INTEGER;
 export const TEST_RATE_COUNT = 8;
 export const TEST_RATE_WINDOW_MS = 10_000;

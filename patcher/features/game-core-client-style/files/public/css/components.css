@@ -516,8 +516,11 @@
 .modal__actions {
   flex: none;
   display: flex;
+  flex-wrap: wrap; /* ★ 2026-12-08: 长按钮（深潜的「保存并退出」及英/日/韩译更长）在窄屏换行，不再互相压住 */
   justify-content: flex-end;
+  align-items: center;
   gap: .14rem;
+  row-gap: .1rem;
   padding: .18rem .3rem;
   border-top: 1px solid var(--line);
   background: rgba(0, 0, 0, .22);

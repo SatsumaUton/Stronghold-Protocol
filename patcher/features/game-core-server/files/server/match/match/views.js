@@ -421,6 +421,9 @@ export class MatchViews {
     } catch { hideAll = false; }
     const hideBounty = hideAll || this._echoDepth(this.round) >= 16;
     for (const e of out) {
+      // 领袖（boss）永远不打码：它是准备阶段要站到 boss 场上给玩家看站位/模型的那一只。
+      // 「迷雾 / 遮蔽」可以藏敌方情报，但不能把模型藏掉（2026-11-06 的「情报里有、场上没有」）。
+      if (e && e.boss) continue;
       if (e && (hideAll || (hideBounty && e.source === 'bounty'))) e.enemyKey = 'enemy_unknown';
     }
     return out;

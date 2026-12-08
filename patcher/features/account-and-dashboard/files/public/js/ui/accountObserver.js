@@ -288,8 +288,8 @@ export function installAccountObserver() {
           if (room && room.code) {
             const where = roomNodeLabel(room);
             toast(where
-              ? t('对局还在：房间 {code} 在「{node}」节点上。请点大厅右上角的「恢复对局」，再点「去该房间所在节点继续」。', { code: room.code, node: where })
-              : t('对局还在：房间 {code}。它不在当前节点上，请点大厅右上角的「恢复对局」，再点「去该房间所在节点继续」。', { code: room.code }), 'warn', { ttl: 12000 });
+              ? t('对局还在：房间 {code} 在「{node}」节点上。点大厅右上角的「恢复对局」即可直接过去。', { code: room.code, node: where })
+              : t('对局还在：房间 {code}。它不在当前节点上，点大厅右上角的「恢复对局」即可直接过去。', { code: room.code }), 'warn', { ttl: 12000 });
           } else {
             toast(t('当前节点没有可恢复的账号对局'), 'warn');
           }

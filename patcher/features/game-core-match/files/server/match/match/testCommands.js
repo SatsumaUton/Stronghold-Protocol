@@ -89,7 +89,8 @@ export class MatchTestCommands {
       return fail(ERR.RATE);
     }
     this._testStamp(cmd);
-    if (ps.spectator) {
+    // 观战管理员允许对房间内其他玩家发 g.test（不能改自己）；普通观战者仍禁止。
+    if (ps.spectator && !(ps.admin === true)) {
       this._testAudit(ps, cmd, { rejected: true }, ERR.SPECTATOR);
       return fail(ERR.SPECTATOR);
     }
@@ -130,16 +131,42 @@ export class MatchTestCommands {
       this._testAudit(ps, cmd, { rejected: true }, parsed.error);
       return fail(parsed.error === 'BAD_TARGET' ? ERR.BAD_TARGET : ERR.BAD_MSG);
     }
+    const targetId = typeof parsed.args.targetId === 'string' ? parsed.args.targetId : '';
+    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection']);
+    let target = ps;
+    if (targetId) {
+      if (!ps.admin) {
+        this._testAudit(ps, cmd, { rejected: true, targetId }, ERR.TEST_FORBIDDEN, 'target_not_admin');
+        return fail(ERR.TEST_FORBIDDEN, 'target_not_admin');
+      }
+      const tp = this.players.get(targetId);
+      if (!tp || tp.spectator) {
+        this._testAudit(ps, cmd, { rejected: true, targetId }, ERR.BAD_TARGET, 'target_missing');
+        return fail(ERR.BAD_TARGET, 'target_missing');
+      }
+      // 禁止观战位管理员修改自己；座位上的管理员仍可默认操作自己（不传 targetId）。
+      if (tp.playerId === ps.playerId && ps.spectator) {
+        this._testAudit(ps, cmd, { rejected: true, targetId }, ERR.BAD_TARGET, 'target_self');
+        return fail(ERR.BAD_TARGET, 'target_self');
+      }
+      target = tp;
+    } else if (ps.spectator && PLAYER_SCOPED.has(cmd)) {
+      // 观战位管理员没有可操作的“自己”座位；必须显式选择房间内其他玩家。
+      this._testAudit(ps, cmd, { rejected: true }, ERR.BAD_TARGET, 'target_required');
+      return fail(ERR.BAD_TARGET, 'target_required');
+    }
+    const execArgs = { ...parsed.args };
+    delete execArgs.targetId;
     let res;
     this._testApplying = true;
     try {
-      res = this._applyTest(ps, cmd, parsed.args);
+      res = this._applyTest(target, cmd, execArgs);
     } catch (e) {
       this.reportError(`g.test ${cmd}`, e);
       res = fail(ERR.INTERNAL);
     } finally { this._testApplying = false; }
     const code = res && res.error ? res.error : null;
-    this._testAudit(ps, cmd, parsed.args, code, res && res.detail);
+    this._testAudit(ps, cmd, { ...parsed.args, ...(target !== ps ? { targetId: target.playerId } : {}) }, code, res && res.detail);
     if (this._testOutcome) {
       const outcome = this._testOutcome; this._testOutcome = null; this.finish(outcome);
     }

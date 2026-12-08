@@ -4167,8 +4167,10 @@ fetch('/mm/api/tips', { cache: 'no-store' })
       const room = s.room;
       const myId = s.me && s.me.playerId;
       if (!room || myId == null) return false;
-      if ((room.spectators || []).some((x) => x && x.playerId === myId)) return false;
-      return (room.seats || []).some((x) => x && x.playerId === myId);
+      // 允许对局中的管理员打开（含观战位）；观战管理员只能改其他玩家，不能改自己。
+      const inSeat = (room.seats || []).some((x) => x && x.playerId === myId);
+      const inSpec = (room.spectators || []).some((x) => x && x.playerId === myId);
+      return inSeat || inSpec;
     }
 
     chip.addEventListener('click', (e) => {

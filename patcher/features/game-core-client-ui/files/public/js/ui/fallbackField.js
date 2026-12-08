@@ -25,7 +25,8 @@ import { render } from '../../vendor/preact.module.v2.js';
 import { html, TierChip } from './components.js';
 import { GEO } from '../../../shared/constants.js';
 import { chessAvatarUrl, itemIconUrl, tokenAvatarUrl, enemyIconUrl } from './assetUrls.js';
-import { tileKey, hasFlag, UF, penPlacement, PEN, fieldTile, ownStandIn, ownDiyRecord } from './gameLogic.js';
+import { tileKey, hasFlag, UF, penPlacement, PEN, fieldTile, boardTileOf, ownStandIn, ownDiyRecord } from './gameLogic.js';
+import { leaderStand } from '../render/prepfield.js';
 import { t } from '../../../shared/i18n.js';
 import { ownerSkin } from './skins.js';
 
@@ -424,6 +425,25 @@ export function createFallbackView(host, opts = {}) {
           const p = temp[i];
           if (p) { const hp = heldPos(p) || pos; pieces.push(html`<${Piece} key=${p.uid} p=${p} x=${hp.x} y=${hp.y} L=${L} area="temp" />`); }
         }
+      }
+    }
+    // 最终攻势 / 隐秘核心准备：领袖也站在玩家半边上（与 render/app.js 的 setLeader 同源）。
+    // DOM 兜底以前只画准备棋子，boss 模型整块没有 —— 手机/简化视图里「看不到 boss」就是这个原因。
+    if (st.mode === 'prep' && st.deployField !== 'normal') {
+      const stand = leaderStand(st.pen, (k) => lookup('enemies', k)?.hitArea ?? null, (x, y) => [[y, x]]);
+      if (stand) {
+        const [br, bc] = boardTileOf(st.deployField, stand.row, stand.col);
+        const pos = tilePos(L, br, bc);
+        const key = stand.entry.enemyKey;
+        const name = lookup('enemies', key)?.name || key;
+        const src = enemyIconUrl(m(), key);
+        const size = L.tile * 1.3;
+        const off = (size - L.tile) / 2;
+        pieces.push(html`<div key=${`leader:${key}`} class="ff-unit is-enemy is-boss" title=${name}
+            style=${`transform:translate(${pos.x - off}px,${pos.y - off}px);width:${size}px;height:${size}px`}>
+          <div class="ff-unit__art">${src ? html`<img src=${src} alt="" draggable=${false} />` : html`<span>${[...name][0]}</span>`}</div>
+          <div class="ff-unit__bars"><i class="hp" style="width:100%"></i></div>
+        </div>`);
       }
     }
     const units = st.mode === 'battle' ? [...st.snapUnits.keys()].map((id) => html`<${BattleUnit} key=${id} id=${id} L=${L} />`) : null;

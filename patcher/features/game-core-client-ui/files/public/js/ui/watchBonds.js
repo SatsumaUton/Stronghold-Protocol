@@ -159,7 +159,7 @@ export function withLiveLayers(bonds, live, uncapped = false) {
 }
 
 /** Temporary layers are displayed separately and never written into the permanent count. */
-function withTemporaryLayers(bonds, temporary, ownerId, live) {
+function withTemporaryLayers(bonds, temporary, ownerId, live, uncapped = false) {
   const layers = temporary?.[ownerId];
   if (!layers) return bonds;
   const list = bonds.slice();
@@ -168,11 +168,14 @@ function withTemporaryLayers(bonds, temporary, ownerId, live) {
       list.push({ bondId, count: 0, active: false, tier: 0, layers: 0 });
     }
   }
+  // 深渊回响 / `disableLayerCap` 实验房把 999 抬到了 BOND_LAYER_SAFE_MAX：临时层也不能把永久层数按 999
+  // 截断。乌萨斯盟约的「击倒叠临时层」正是这样——战斗里永久层被压成 999，结算/准备阶段（没有临时层）才正常。
+  const cap = uncapped ? BOND_LAYER_SAFE_MAX : BOND_LAYER_CAP > 0 ? BOND_LAYER_CAP : Infinity;
   return list.map(b => {
     const amount = Number(layers[b.bondId]);
     const tempLayers = Number.isFinite(amount) ? Math.max(0, amount) : 0;
     const base = live?.[ownerId]?.[b.bondId];
-    return { ...b, ...(tempLayers > 0 && Number.isFinite(base) ? { layers: Math.max(0, Math.min(BOND_LAYER_CAP > 0 ? BOND_LAYER_CAP : Infinity, base)) } : {}), tempLayers };
+    return { ...b, ...(tempLayers > 0 && Number.isFinite(base) ? { layers: Math.max(0, Math.min(cap, base)) } : {}), tempLayers };
   });
 }
 
@@ -216,7 +219,7 @@ export function ownerBoard(field, ownerId, extra = null) {
 export function stripView({ pub, priv = null, myId, fieldId = null, field = null, layer = 'ALL', halves = false, watched = null, live = null, temporary = null }) {
   const ownerId = bondOwnerId({ pub, myId, fieldId, field, layer, halves, watched });
   const self = ownerId === myId;
-  const bonds = withTemporaryLayers(withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub)), temporary, ownerId, live);
+  const bonds = withTemporaryLayers(withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub)), temporary, ownerId, live, layersUncapped(pub));
   return { ownerId, self, name: self ? null : nameOf(pub, ownerId), bonds };
 }
 
@@ -244,7 +247,7 @@ export function screenStrip({ pub, priv = null, myId, combat = false, settle = f
  * @param {{ pub: any, priv?: any, myId: string, ownerId: string, temporary?: Record<string, Record<string, number>>|null, live?: Record<string, Record<string, number>>|null }} o
  */
 export function playerBonds({ pub, priv = null, myId, ownerId, live = null, temporary = null }) {
-  return withTemporaryLayers(withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub)), temporary, ownerId, live);
+  return withTemporaryLayers(withLiveLayers(ownerBonds({ pub, priv, myId, ownerId }), isObj(live) ? live[ownerId] : null, layersUncapped(pub)), temporary, ownerId, live, layersUncapped(pub));
 }
 
 /**
