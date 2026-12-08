@@ -9872,3 +9872,13 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`shared/` 被 `server/match/match/testCommands.js` 在服务端 import，**需要重启节点**才能生效（刷新页面不够）；已分发 30 台节点（复检 0 处差异），按重启纪律等空闲节点再重启。
 
+### 9.89 节点控制台深潜房 tooltip 仍写「管理员 / 测试名单专属，不参与匹配」（2026-12-08）
+
+维护者：节点控制台里悬停房间列表的「深渊回响」标签，提示仍写着内部测试专用、不参与匹配。
+
+- **与事实不符**：深潜 2026-11-07 起对**所有玩家开放**（`server/lobby.js` 的 `createRoom` 已删掉 `adminId / echoTester` 两道门），并且有自己的匹配队列（`matchmaker/server.js` 的 `byVariant` 隔离池：单独排队，只配同版本深潜队伍）。管理后台 `matchmaker/public/admin.html` 早已改成正确文案，只有节点控制台的 tooltip 没跟上。
+- **修法**：`dashboard/public/app.js` 的「深渊回响」标签 title 改成与后台一致的「深渊回响（深潜）：单独排队，只和同样在深潜队列里的队伍匹配」，并把旁边那段过时注释一并更新。
+- **回归**：`test/match/echo-room-dir.test.js` 新增断言——节点控制台不能再出现「测试名单专属 / 不参与匹配」，且必须与后台使用同一句文案。
+
+生效：`dashboard/public/` 由 dashboard 进程按请求读盘，**不需要重启**，刷新控制台即可；文件已同步到部署目录。`patcher/features/*/files/dashboard/` 属于 gitignore 的快照，已重新生成（私有仓库同步）。
+

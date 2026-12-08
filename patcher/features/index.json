@@ -836,7 +836,7 @@
       {
         "path": "dashboard/public/app.js",
         "baseExists": false,
-        "customBytes": 76059
+        "customBytes": 76524
       },
       {
         "path": "dashboard/public/index.html",
@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 2440
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -7748,7 +7748,7 @@
       {
         "path": "dashboard/public/app.js",
         "baseExists": false,
-        "customBytes": 76059
+        "customBytes": 76524
       },
       {
         "path": "dashboard/public/index.html",

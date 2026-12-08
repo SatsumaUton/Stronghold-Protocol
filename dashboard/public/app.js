@@ -381,9 +381,13 @@ function renderRoomsTable() {
     const humansCell = humansTitle ? '<span title="' + esc(humansTitle) + '">' + count(x.humans) + '</span>' : count(x.humans);
     const spectate = x.mode === 'solo' ? '<span class="room-empty">—</span>' : '<span class="room-count' + (!x.spectators ? ' is-zero' : '') + '">' + (x.spectators != null ? x.spectators : 0) + (x.maxSpectators ? '/' + x.maxSpectators : '') + '</span>';
     const roundText = x.round > 0 ? 'R' + x.round : (x.started && x.round === 0 ? '准备中' : '—');
-    // 类型列：深潜（深渊回响）是第三种玩法，但协议里还是 mode:'coop' + variant:'deepecho'，按 variant 显示
+    // 类型列：深潜（深渊回响）是第三种玩法，但协议里还是 mode:'coop' + variant:'deepecho'，按 variant 显示。
+    // ★ 2026-12-08（维护者：节点控制台悬停深潜房时，tooltip 还写着它是内部测试专用、不进匹配）：
+    //   深潜 2026-11-07 起对**所有玩家开放**（server/lobby.js createRoom 已删掉那两道门），
+    //   并且有自己的匹配队列（matchmaker/server.js 的 byVariant 隔离池）。旧 tooltip 是错的。
+    //   这里与管理后台 matchmaker/public/admin.html 的文案保持一致。
     const modeCell = x.variant === 'deepecho'
-      ? '<span class="room-mode is-echo" title="深渊回响（深潜）：管理员 / 测试名单专属，不参与匹配">深渊回响</span>'
+      ? '<span class="room-mode is-echo" title="深渊回响（深潜）：单独排队，只和同样在深潜队列里的队伍匹配">深渊回响</span>'
       : '<span class="room-mode">' + (x.mode === 'solo' ? '单人模拟' : x.mode === 'coop' ? '同盟模拟' : '—') + '</span>';
     // 「深渊回响」单人房**正被 24 小时保存**（维护者 2026-11-08）：房间里只有一个真人、他人不在线，
     // 座位和整局都替他留着，回来还能接着打。标记放在房间号后面，附剩余时间。
