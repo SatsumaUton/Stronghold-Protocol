@@ -35,6 +35,8 @@ export function explainTestDetail(detail) {
   switch (kind) {
     case 'shop': return t('这一级商店要 {chess} 个干员和 {item} 个装备', params);
     case 'round': return t('回合只能是 1 到 {hi}', params);
+    // 旧版对「降低层数」的拒绝；2026-12-10 起 _testBond 允许绝对值下调，不再发这个 detail，
+    // 保留翻译只为读取旧对局留存的审计行。
     case 'layers': return t('层数不能减少');
     case 'timers': return t('作战进行中不能开关计时');
     case 'bond': return t('这个盟约不能在本模式使用');

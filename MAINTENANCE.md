@@ -9970,4 +9970,28 @@ layers = Math.min(BOND_LAYER_CAP, base)
 生效：只改 `server/**`，**必须分发并重启空闲节点**（有对局 / 连接的节点不动，见 §9.9）；
 `check-coverage` 必须仍是「未进补丁: 0」。
 
+### 9.92 管理员工具的盟约层数只能增加不能减少（2026-12-10）
+
+维护者报告：游戏内管理员工具的「盟约」页签里，层数只能往上加，填一个比当前低的数也加不上去。
+
+- **根因（两层，缺一不可）**：
+  1. 服务端 `server/match/match/testCommands.js` 的 `_testBond` 对 `want < cur` 直接
+     `BAD_TARGET`（detail `layers`），因为底层的 `PlayerState.addLayers` 只会加层；
+  2. 管理面板 `public/js/ui/adminTools.js` 的 `argsForRow` 用 `Number(bondLayers) > 0` 判断，
+     输入「0」既不按绝对值发，又被当成空输入 → 反而走「加一层」；输入更低的数则被服务端拒绝。
+- **修法**：
+  - `_testBond`：`want < cur` 走绝对值下调分支 —— 直接写 `ps.layers[id]` 后 `recompute()`，
+    **不**走 `addLayers`，因此不会触发 `onLayers`（远见/奇迹/维多利亚这类按层发奖不会为一次
+    调试回调），也不退还以前已经发过的奖励；`0` 删除该键。上调路径与 999 / 深潜不封顶的上限逻辑不变。
+  - 面板：输入框非空就发绝对层数（含 0），空着仍是「加一层」；盟约列表每行显示**目标当前层数**
+    （来自 `m.public.players[].bonds`），减层不用盲填。
+- **文档**：`docs/design/network.md` 的 `g.test bond` 协议说明、`docs/PLAYING.md` 第 14 节
+  （测试面板与管理员工具的层数语义）同步改成「可上调/下调、0 清空、不退款」。
+- **回归**：`test/match/admin-bond-decrease.test.js`（解析层、服务端下调分支、面板源码、真实对局
+  里自己 7→2→0 与观战管理员改别人 9→3）；`test/test-mode.test.js` 里原有的层数用例改成
+  断言下调成功并更新视图。
+
+生效：`server/**` 必须分发并重启空闲节点（有对局 / 连接的节点不动，见 §9.9）；
+`public/js` 刷新页面即可。`check-coverage` 必须仍是「未进补丁: 0」。
+
 

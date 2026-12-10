@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2413
+        "customBytes": 2647
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1512,7 +1512,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 29623
+        "customBytes": 30446
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -2174,7 +2174,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 29623
+        "customBytes": 30446
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -5071,7 +5071,7 @@
       {
         "path": "shared/testMode.js",
         "baseExists": true,
-        "customBytes": 13966
+        "customBytes": 14042
       },
       {
         "path": "shared/titles.js",
@@ -5346,7 +5346,7 @@
       {
         "path": "public/js/ui/adminTools.js",
         "baseExists": false,
-        "customBytes": 47625
+        "customBytes": 48865
       },
       {
         "path": "public/js/ui/aiTakeover.js",
@@ -6216,7 +6216,7 @@
       {
         "path": "public/js/ui/testAudit.js",
         "baseExists": true,
-        "customBytes": 4202
+        "customBytes": 4385
       },
       {
         "path": "public/js/ui/testConsole.js",
@@ -7948,7 +7948,7 @@
       {
         "path": "public/js/ui/adminTools.js",
         "baseExists": false,
-        "customBytes": 47625
+        "customBytes": 48865
       },
       {
         "path": "public/js/ui/assetUrls.js",
@@ -8318,7 +8318,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 29623
+        "customBytes": 30446
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -8478,7 +8478,7 @@
       {
         "path": "shared/testMode.js",
         "baseExists": true,
-        "customBytes": 13966
+        "customBytes": 14042
       },
       {
         "path": "shared/titles.js",

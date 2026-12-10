@@ -144,6 +144,16 @@ export function AdminTools({ open, onClose, anchor = null }) {
     isSelf: !!myId && x.playerId === myId,
   }));
   const [targetId, setTargetId] = useState('');
+  // ★ 2026-12-10（维护者：盟约层数只能增加不能减少）：
+  //   列表里直接显示「目标当前层数」，否则管理员只能盲填一个数 —— 填高了是加层，想减层也不知道当前是几。
+  //   数据来自 m.public.players[].bonds（服务端 bondList 已经带 layers，观战/队友都看得见）。
+  const pubPlayers = useStore((st) => (Array.isArray(st.match.public?.players) ? st.match.public.players : []));
+  const bondLayersNow = (bondId) => {
+    const who = targetId || myId;
+    const p = pubPlayers.find((x) => x && x.playerId === who);
+    const row = p && Array.isArray(p.bonds) ? p.bonds.find((b) => b && b.bondId === bondId) : null;
+    return row && Number.isFinite(row.layers) && row.layers > 0 ? row.layers : 0;
+  };
   // ★ 2026-11-18：召唤页签要「场上干员 → 该干员的召唤物」两级列表，所以订阅自己的棋盘。
   //   privateView().board 的每块带 uid / kind / id（chessId）/ tier（server/match/player/views.js pieceView）。
   //   只取 chess 的项：召唤物必须挂在一块在场的干员上（server 的 _testToken 校验 ps.find(ownerUid).piece.kind === 'chess'）。
@@ -479,11 +489,14 @@ export function AdminTools({ open, onClose, anchor = null }) {
   };
   // ★ 2026-11-18（维护者：悬赏提示「指令参数不对」，且没有数量输入框）：
   //   列表里的每一条发出什么参数，集中在这里，避免每个页签各写一套（悬赏就是这么漏掉 count 的）。
-  //   · 盟约：填了层数就按绝对值设置，否则老行为「加一层」
+  //   · 盟约：填了层数（含 0）就按绝对值设置，否则老行为「加一层」
   //   · 悬赏：填了数量就按这个数量发，缺省 1（服务端 _testBounty 认 count，范围 1..99）
   //   · 其余：只发 id
   const argsForRow = (tabId, key, rec) => {
-    if (tabId === 'bond' && Number(bondLayers) > 0) return { id: key, layers: Number(bondLayers) };
+    // ★ 2026-12-10（维护者：盟约层数只能增加不能减少）：
+    //   以前是 `> 0` 判断，于是「0」既不按绝对值发，又被当成空字符串 → 反而加一层；
+    //   现在只要输入框非空就按绝对层数发（0 = 清空），空着才走「加一层」。
+    if (tabId === 'bond' && String(bondLayers).trim() !== '') return { id: key, layers: Number(bondLayers) };
     if (tabId === 'bounty') {
       const n = Number(bountyCount);
       return Number.isInteger(n) && n > 0 ? { id: key, enemyKey: key, count: Math.min(n, 99) } : { id: key, enemyKey: key };
@@ -578,7 +591,9 @@ export function AdminTools({ open, onClose, anchor = null }) {
           ${shown.length ? shown.map(([key, rec]) => html`<button key=${key} type="button" class="admintools__row"
             disabled=${!!busy} title=${key} onClick=${() => send(tab, argsForRow(tab, key, rec), nameOf(rec, key))}>
             <span class="admintools__name">${nameOf(rec, key)}</span>
-            ${rec && rec.tier ? html`<span class="admintools__tier">${rec.tier}</span>` : null}
+            ${tab === 'bond'
+              ? html`<span class="admintools__tier">${t('层数')} ${bondLayersNow(key)}</span>`
+              : rec && rec.tier ? html`<span class="admintools__tier">${rec.tier}</span>` : null}
           </button>`) : html`<div class="admintools__empty">${t('没有匹配的条目')}</div>`}
         </div>`
 

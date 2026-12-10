@@ -4,7 +4,8 @@
 //
 // [ASSUMED] No official source settles a test console. Bounds are absolute and strict (a value
 // outside them is an error, never a clamp): funds 0..99999, LP 0..999, team LP 0..9999, bond
-// layers 0..BOND_LAYER_CAP, shop lists of 1..12 slots, round 1..MAX_SAFE_INTEGER (no practical
+// layers 0..TEST_LAYERS_MAX (an absolute count: a lower one is accepted and lowers it, 0 clears it),
+// shop lists of 1..12 slots, round 1..MAX_SAFE_INTEGER (no practical
 // upper limit; the match rechecks the mode's last / hidden round: deep echo is endless, normal
 // rooms still stop at lastRound / hiddenRound). A shape the catalogue does not name is BAD_MSG. A present field of the
 // wrong type or out of range is BAD_TARGET. A shape refusal is audited as { rejected: true } so

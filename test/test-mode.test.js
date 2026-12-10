@@ -391,10 +391,15 @@ test('bond activation, layers and strategy changes use the real calculator and u
   // 管理员工具的一键列表只发 id：省略 layers 表示「再加一层」，而不是整条指令失败。
   ok(h.cmd('bond', { id, count: 3 }));
   assert.equal(h.p.layers[id], 4);
-  const down = h.cmd('bond', { id, count: 0, layers: 2 });
-  assert.equal(down.error, 'BAD_TARGET');
-  assert.equal(down.detail, 'layers');
-  assert.equal(h.p.bondCountBonus[id], count);
+  // ★ 2026-12-10（维护者：管理员工具的盟约层数只能增加不能减少）：
+  //   绝对值可以下调：4 → 2 直接设成 2，count 同时生效，视图立刻跟着改；0 清空。
+  ok(h.cmd('bond', { id, count: 0, layers: 2 }));
+  assert.equal(h.p.layers[id], 2);
+  assert.equal(h.p.bondCountBonus[id], 0);
+  assert.equal(h.p.privateView().bonds.find((b) => b.bondId === id).layers, 2);
+  ok(h.cmd('bond', { id, layers: 0 }));
+  assert.equal(h.p.layers[id] || 0, 0);
+  assert.equal(h.p.privateView().bonds.find((b) => b.bondId === id)?.layers ?? 0, 0);
   const strategy = h.m.gd.bandIds().find(id => id !== h.p.bandId && h.m.gd.bandAllowed(id));
   ok(h.cmd('strategy', { id: strategy, resetLp: true }));
   assert.equal(h.p.bandId, strategy); assert.equal(h.p.lp, h.m.gd.startLp(strategy));

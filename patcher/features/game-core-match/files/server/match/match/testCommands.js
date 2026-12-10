@@ -10,8 +10,10 @@
 // [ASSUMED] Choices no official source settles:
 //   * Co-op test rooms are allowed. Only the current host commands, and a command changes that
 //     host's seat only. A normal room never gains the flag.
-//   * funds / lp / bond layers / team LP are absolute counts. A lower bond count is refused
-//     (addLayers cannot decrease). An equal count is a success that changes nothing.
+//   * funds / lp / bond layers / team LP are absolute counts. Bond layers may also be lowered
+//     (the maintainer's 2026-12-10 report: the admin panel could only add); a lower value writes
+//     the count directly and recomputes, so no gain event / milestone payout fires and nothing is
+//     refunded. 0 deletes the entry. An equal count is a success that changes nothing.
 //   * hp is the shared boss pool's current HP, written directly so it does not credit boss
 //     damage. It is refused while the pool does not exist. It is also accepted during
 //     FINAL_ASSAULT / HIDDEN_CORE, which is when the pool exists in a real match. teamLp is
@@ -440,14 +442,24 @@ export class MatchTestCommands {
     if (this.gd.modeInactiveBonds.has(id)) return fail(ERR.BAD_TARGET, 'bond');
     const cur = ps.layers[id] || 0;
     // layers 省略（管理员工具那种一键列表就是这样发的）＝加一层。绝对值语义保持不变：
-    // 明确给了数字就按数字来，给得比现在少仍然拒绝（层数不能减少）。
+    // 明确给了数字就按数字来 —— 比现在高就加、比现在低就减、相同就只重算（count）。
+    // ★ 2026-12-10（维护者：管理员工具的盟约层数只能增加不能减少）：
+    //   以前这里对 want < cur 直接 BAD_TARGET（addLayers 只会加层）。现在下调也是绝对设置：
+    //   直接写层数并 recompute，**不**走 addLayers —— 不会触发 onLayers（按层发奖的
+    //   远见/奇迹/维多利亚等不该为一次调试回调），也不会退还已经发过的奖励。
+    //   0 层删掉这个键（addLayers 的 `layers[id] || 0` 语义不变）。
     const want = layers === undefined ? cur + 1 : layers;
-    if (want < cur) return fail(ERR.BAD_TARGET, 'layers');
     // [ASSUMED] count is an absolute extra member count, applied by the ordinary bond calculator.
     // A count-only change still recomputes, so the player's own bond strip updates.
     if (count !== undefined) ps.bondCountBonus[id] = count;
     if (want === cur) {
       if (count !== undefined) ps.recompute();
+      return OK;
+    }
+    if (want < cur) {
+      if (want > 0) ps.layers[id] = want;
+      else delete ps.layers[id];
+      ps.recompute();
       return OK;
     }
     const delta = want - cur;
