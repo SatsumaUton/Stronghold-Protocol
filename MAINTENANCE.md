@@ -9994,4 +9994,18 @@ layers = Math.min(BOND_LAYER_CAP, base)
 生效：`server/**` 必须分发并重启空闲节点（有对局 / 连接的节点不动，见 §9.9）；
 `public/js` 刷新页面即可。`check-coverage` 必须仍是「未进补丁: 0」。
 
+### 9.93 干员卡的「盟约投影」说明收掉效果原文（2026-12-10）
+
+维护者决定（同日）：「只收掉效果原文」—— 干员卡里保留「盟约投影：视为【X】盟约成员」+ 生效标签，
+不再在卡面附上这条盟约的效果正文。
+
+- **改动**：`public/js/ui/detailPanel.js` 的 `ProjectionLine` 不再用 `bondEffectRecord` 解析
+  策略替换后的效果、也不退回 `projection.desc` / 盟约原文；随之去掉对 `./bondEffect.js` 的导入。
+- **不变**：服务端 `_echoProjectionInfo` 仍照旧给 `desc` / `effectId` —— buff 栏、已获祝福、
+  战斗判定都还在用；`test/content/projection-band-swap.test.js` 校验的是这份服务端数据，不受影响。
+  投影只对**场上**己方干员显示（2026-11-30 的口径）不变。
+- **回归**：`test/ui/detail-projection-no-effect-text.test.js`。
+
+`public/js` 刷新页面即可，不需要重启节点。`check-coverage` 必须仍是「未进补丁: 0」。
+
 
