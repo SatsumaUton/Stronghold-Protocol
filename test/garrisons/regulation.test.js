@@ -202,20 +202,21 @@ test('伊桑 sale: both forms respect shop level and exclude their own base id e
   }
 });
 
-test('伊桑 sale: only self or above-level stock leaves no reward and does not fall back to a smaller bond', t => {
+test('伊桑 sale: the most-member bond out of stock falls back to the next bond by member count', t => {
   for (const form of ['a', 'b']) {
     const { m, ps } = saleSetup(t);
     ps.shop.level = 3;
     ps.bondCountBonus.arcaneShip = 10;
     ps.bondCountBonus.lethaniaShip = 5;
     const ethan = give(m, ps, `chess_char_3_18_${form}`, 'hand');
-    // Keep a T5 arcane operator and a T3 operator of the smaller bond in stock; neither qualifies.
+    // Keep a T5 arcane operator (above the level-3 cap) and a T3 operator of the smaller bond in stock: the most-member
+    // bond rolls nothing, so the effect falls back to the next bond by member count and grants the T3 operator.
     for (const [id, entry] of m.pool.entries) {
       if (!['chess_char_5_11_a', 'chess_char_3_02_a'].includes(id)) m.pool.take(id, entry.left);
     }
     const funds = ps.funds;
     assert.deepEqual(m.handle('p_0', { t: 'g.sell', uid: ethan.uid }), { ok: true });
-    assert.equal(ps.allChess().length, 0);
+    assert.deepEqual(ps.allChess().map((p) => p.id), ['chess_char_3_02_a']);
     assert.ok(ps.funds > funds, 'sale payment is independent of reward availability');
   }
 });
