@@ -41,6 +41,23 @@ function savedRoom(now, { code = 'WKMN', accountId = 1527, leftHoursAgo = 1, lef
   return room;
 }
 
+/**
+ * 备战 / 「确认本局信息」阶段的保存房：`room.match` 已经建好（开局那一刻就存在），
+ * 玩家却在这个界面误关了窗口 —— 它同样是「正在 24 小时保存中的单人深潜房」。
+ */
+function savingBriefingRoom(now, opts = {}) {
+  const room = savedRoom(now, { ...opts, leftHoursAgo: 0 });
+  room.match = { phase: 'PREP' };
+  room.createdAt = now - 2 * HOUR;
+  room.lastMatchEndAt = 0;
+  room.lastHumanLeftAt = 0;
+  const seat = room.seats[0];
+  seat.left = false;
+  seat.connected = false;
+  seat.disconnectedAt = now - 5 * 60_000;
+  return room;
+}
+
 function makeLobby(now, rooms = []) {
   const lobby = Object.create(Lobby.prototype);
   lobby.rooms = new Map(rooms.map((r) => [r.code, r]));
@@ -71,6 +88,38 @@ test('savedSoloRoomOf：按账号找到正在保存的单人深潜房', () => {
   assert.ok(hit.hold.until > now, '窗口还没到');
   assert.equal(lobby.savedSoloRoomOf({ accountId: 9999 }), null, '别人的账号不算');
   assert.equal(lobby.savedSoloRoomOf({ accountId: null }), null, '游客没有存档');
+});
+
+test('savedSoloRoomOf：备战 / 确认本局信息阶段（match 还在）误关窗口的保存房也能找到', () => {
+  const now = Date.now();
+  const lobby = makeLobby(now, [savingBriefingRoom(now)]);
+  const hit = lobby.savedSoloRoomOf({ accountId: 1527 });
+  assert.ok(hit, '★ 2026-12-10：match 还在不代表对局还在打 —— 座位离线就是保存中的单人深潜房');
+  assert.equal(hit.room.code, 'WKMN');
+  assert.ok(hit.hold.until > now, '窗口还没到');
+  assert.equal(lobby.savedSoloRoomOf({ accountId: 9999 }), null, '别人的账号不算');
+});
+
+test('建房默认被拦：备战阶段的保存房同样先问「返回存档 / 放弃并新建」', () => {
+  const now = Date.now();
+  const lobby = makeLobby(now, [savingBriefingRoom(now)]);
+  const res = lobby.create({ accountId: 1527, playerId: 'p_new', adminId: true }, { mode: 'coop' });
+  assert.ok(res && res.error, '必须拒绝');
+  const held = parseSavedRunDetail(res.detail);
+  assert.ok(held, `detail 要是 saved-run 格式，实际是 ${res.detail}`);
+  assert.equal(held.code, 'WKMN');
+});
+
+test('确认放弃后，备战阶段的保存房也被收掉（不会接着撞「你已有一间正在进行对局的房间」）', () => {
+  const now = Date.now();
+  const room = savingBriefingRoom(now);
+  const lobby = makeLobby(now, [room]);
+  const disposed = [];
+  lobby.disposeRoom = (r, why) => { disposed.push({ code: r.code, why }); };
+  // 同上：stub lobby 没有完整的建房依赖，后面会失败；本用例钉的是「放弃那一刻旧房就被收掉」。
+  try { lobby.create({ accountId: 1527, playerId: 'p_new', adminId: true }, { mode: 'coop', discardSaved: true }); } catch { /* 后续依赖缺失，忽略 */ }
+  assert.deepEqual(disposed.map((d) => d.code), ['WKMN'], '旧房必须被收掉');
+  assert.equal(room.seats[0].left, true, '座位要先标成玩家主动放弃（墓碑回填靠它）');
 });
 
 test('savedSoloRoomOf：窗口过了 / 自己放弃过 / 多人房都不算', () => {

@@ -11,7 +11,32 @@ let pendingRoom = null;
 let resumePromise = null;
 let autoRedirected = false;
 let silentResume = false;
+let resumePendingTimer = null;
 const RESUME_HOP_KEY = 'sp.accountResumeHopAt';
+/**
+ * `__SP_ACCOUNT_RESUME_PENDING` 的**唯一**写入口，带看门狗。
+ *
+ * ★ 2026-12-10（玩家反馈「在确认本局信息界面误关窗口后重开，一直卡在进入房间的加载界面」）：
+ *   这个标记是给 main.js 的 `/r/CODE` 深链看的 —— 它为真时 schedulePendingJoin 不会去 room.join。
+ *   以前有两条路会把它设成 true 却**永远不清**：
+ *     · installAccountObserver 在 autoResume 时先置 true，可 tryAuto 一旦因为「账号令牌还没到」
+ *       直接 return，就再没人清它；
+ *     · 页面带着恢复意图换了节点，令牌却没回来（账号会话过期 / 未登录）。
+ *   于是深链的「待加入」一直等一个永远不结束的恢复，重试耗尽后页面就停在 `entering`。
+ *   现在：每次置 true 都挂一个看门狗（一次恢复请求的最坏耗时 6+8+8 秒之外再留余量），
+ *   到点一定清掉，最坏也只是回到大厅，不会永久卡住。
+ */
+const RESUME_PENDING_MAX_MS = 30_000;
+function setResumePending(on) {
+  if (resumePendingTimer) { clearTimeout(resumePendingTimer); resumePendingTimer = null; }
+  try { window.__SP_ACCOUNT_RESUME_PENDING = !!on; } catch { /* ignore */ }
+  if (!on) return;
+  resumePendingTimer = setTimeout(() => {
+    resumePendingTimer = null;
+    try { window.__SP_ACCOUNT_RESUME_PENDING = false; } catch { /* ignore */ }
+  }, RESUME_PENDING_MAX_MS);
+  // 后台标签页的定时器可能被节流：不主动 unref（浏览器没有这个概念），到点自然会跑。
+}
 
 function watchExitRecent(ms = 60_000) {
   try {
@@ -26,7 +51,7 @@ function clearResumeFlags() {
     sessionStorage.removeItem('sp.accountResumeSilent');
     sessionStorage.removeItem(RESUME_HOP_KEY);
   } catch { /* ignore */ }
-  try { window.__SP_ACCOUNT_RESUME_PENDING = false; } catch { /* ignore */ }
+  setResumePending(false);
 }
 
 async function accountRoomCode() {
@@ -110,7 +135,7 @@ const RESUME_TIMEOUT_MS = 8000;
  */
 export function requestAccountResume() {
   if (resumePromise) return resumePromise;
-  try { window.__SP_ACCOUNT_RESUME_PENDING = true; } catch { /* ignore */ }
+  setResumePending(true);
 
   const waitFor = (pred, ms) => new Promise((resolve) => {
     if (pred()) { resolve(true); return; }
@@ -173,7 +198,7 @@ export function requestAccountResume() {
         return await attempt();
       }
     } finally {
-      try { window.__SP_ACCOUNT_RESUME_PENDING = false; } catch { /* ignore */ }
+      setResumePending(false);
       resumePromise = null;
     }
   })();
@@ -246,12 +271,22 @@ export function installAccountObserver() {
     } catch { /* ignore */ }
   }
   // Block the /r/CODE pending-join from creating a second seat before account.resume runs.
-  if (autoResume) { try { window.__SP_ACCOUNT_RESUME_PENDING = true; } catch { /* ignore */ } }
+  if (autoResume) { setResumePending(true); }
   const tryAuto = () => {
     if (!autoWanted) return;
     if (watchExitRecent()) { autoWanted = false; clearResumeFlags(); log('watch-exit-cooldown'); return; }
-    if (!window.__SP_ACCOUNT_TOKEN) { log('no-token'); return; }
-    if (autoAttempts >= 4) { autoWanted = false; log('gave-up'); return; }
+    // 令牌迟迟不来时不能把 __SP_ACCOUNT_RESUME_PENDING 一直留着：那会让 /r/CODE 的待加入
+    // 永远等着。已经确认「没有账号」（__SP_ACCOUNT_USER 也为空）就直接收尾；只是令牌晚到
+    // （账号还在）则继续等 —— setResumePending 的看门狗会兜住最坏情况。
+    if (!window.__SP_ACCOUNT_TOKEN) {
+      log('no-token');
+      if (!window.__SP_ACCOUNT_USER) {
+        autoWanted = false;
+        setResumePending(false);
+      }
+      return;
+    }
+    if (autoAttempts >= 4) { autoWanted = false; setResumePending(false); log('gave-up'); return; }
     if (net.status !== 'online' && window.__SP_ACCOUNT_USER) {
       // The title screen has not entered the lobby yet on a target page restored from the account path.
       try {
@@ -271,7 +306,7 @@ export function installAccountObserver() {
       // 现在只是等一会儿再试，次数与 tryAuto 共用一个上限。
       if (e && e.code === 'NOT_READY') {
         if (autoWanted && autoAttempts < 4) setTimeout(tryAuto, 800);
-        else { autoWanted = false; try { window.__SP_ACCOUNT_RESUME_PENDING = false; } catch { /* ignore */ } log('not-ready-gave-up'); }
+        else { autoWanted = false; setResumePending(false); log('not-ready-gave-up'); }
         return;
       }
       // ★ 这里原来是「跳一次 /r/CODE 再去恢复」的自动跳转，已整段删除（2026-10-27）。
@@ -282,7 +317,7 @@ export function installAccountObserver() {
       if (autoWanted && autoAttempts < 4) setTimeout(tryAuto, 700);
       else {
         autoWanted = false;
-        try { window.__SP_ACCOUNT_RESUME_PENDING = false; } catch { /* ignore */ }
+        setResumePending(false);
         // A local refresh is silent: never tell the player something is wrong for their own reload.
         if (!silentResume) {
           // 2026-11-08（玩家反馈「跨设备恢复对局只看到『当前节点没有可恢复的账号对局』」）：

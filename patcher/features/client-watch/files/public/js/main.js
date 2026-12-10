@@ -121,11 +121,18 @@ let joinTimer = null;
 let joinInFlight = false;
 /** schedulePendingJoin 已重试几次（有界重试；清掉待加入时归零）。 */
 let pendingJoinTries = 0;
+/**
+ * 这次待加入是**什么时候**开始的（只在 pendingJoin 首次出现时记一次，清掉时归零）。
+ * 用它做整体兜底：账号恢复（requestAccountResume）本身就可能要 20 秒以上，不能拿
+ * 「重试次数」当唯一上限 —— 否则等身份恢复的每一次轮询都会消耗次数，十几秒就耗尽。
+ */
+let pendingJoinSince = 0;
 /** The rehearsal installer (battle/rehearsal.js): its tasks follow the match on screen (see wireNet's store hook). */
 let rehearsal = null;
 
 function clearPendingJoin() {
   pendingJoinTries = 0;
+  pendingJoinSince = 0;
   store.patch('ui', { pendingJoin: null, pendingSpectate: false });
   clearRoomParam();
   try { sessionStorage.removeItem('mm.pendingRoom'); } catch { /* ignore */ }
@@ -183,12 +190,27 @@ function schedulePendingJoin() {
   // 旧代码在这几种情况下直接 return，玩家看到的就是「跳过去了，但什么也没发生，
   // 还得自己再点一次公开同盟」。
   const MAX_TRIES = 40;                 // 40 × 350 ms ≈ 14 秒，足够等身份/连接就位
+  // ★ 2026-12-10（玩家反馈「在确认本局信息界面误关窗口后重开，一直卡在‘正在进入深潜’、连大厅都回不去」）：
+  //   账号恢复（requestAccountResume）的等待是 6 + 8 + 8 秒，慢网/跨设备还可能再重试几轮；
+  //   这段时间 __SP_ACCOUNT_RESUME_PENDING 一直为真，旧代码每 350 ms 消耗一次 `pendingJoinTries`，
+  //   14 秒就耗尽。耗尽那一支是 `pendingJoinTries = 0; return;` —— **既不重试、也不清 pendingJoin**，
+  //   路由就永远停在 `entering`（画面正是「正在进入深潜…」转圈），连大厅都回不去。
+  //   现在分两条线：
+  //     · 等账号恢复时**不消耗**那 40 次，改由整体时长 `WAIT_RESUME_MS` 兜底；
+  //     · 任何一条线走到上限，都清掉待加入并给出明确提示，让页面回到大厅（不是永久卡住）。
+  const WAIT_RESUME_MS = 40_000;        // 整体兜底：覆盖一次账号恢复的最坏耗时（6+8+8 秒）
+  if (store.get().ui.pendingJoin && !pendingJoinSince) pendingJoinSince = Date.now();
+  const giveUp = () => {
+    clearPendingJoin();
+    toast(t('进入房间超时，已返回大厅。若对局还在，请在大厅右上角点「恢复对局」。'), 'warn', { ttl: 10000 });
+  };
   const attempt = async () => {
-    if (window.__SP_ACCOUNT_RESUME_PENDING) { retry(); return; }
+    if (window.__SP_ACCOUNT_RESUME_PENDING) { retry(false); return; }
     const s = store.get();
     const code = s.ui.pendingJoin;
     if (!code) return;                  // 已清掉（用户自己进了房 / 关掉了）
     if (!s.session.entered || net.status !== 'online') { retry(); return; }
+    if (joinInFlight) { retry(false); return; }   // 上一次 room.join 还没回来：绝不并发重复发包
     if (s.room) {
       // 深潜房不是同盟（维护者 2026-11-08）：说的对象跟着当前房间的模式走
       const inDive = s.room.variant === 'deepecho';
@@ -215,9 +237,17 @@ function schedulePendingJoin() {
       clearPendingJoin();
     }
   };
-  const retry = () => {
-    if (pendingJoinTries >= MAX_TRIES) { pendingJoinTries = 0; return; }
-    pendingJoinTries += 1;
+  /**
+   * @param {boolean} [count] 这次等待要不要计入那 40 次。等账号恢复时传 false：
+   *   身份恢复本来就慢，不能因为「还在等」就把上限烧掉。
+   */
+  const retry = (count = true) => {
+    if (!pendingJoinSince) pendingJoinSince = Date.now();   // 兜底：没有起点就现在算起（绝不一上来就 giveUp）
+    if (Date.now() - pendingJoinSince >= WAIT_RESUME_MS) { giveUp(); return; }
+    if (count) {
+      if (pendingJoinTries >= MAX_TRIES) { giveUp(); return; }
+      pendingJoinTries += 1;
+    }
     clearTimeout(joinTimer);
     joinTimer = setTimeout(() => { attempt().catch(() => {}); }, JOIN_DELAY_MS);
   };

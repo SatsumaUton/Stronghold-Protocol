@@ -5225,6 +5225,19 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
    * 与 `accountRoomConflict` 分开：那一个回答「有没有挡路的座位」（同一账号只能占一处），
    * 这一个回答「有没有一局存档在等他」—— 两者在**重启之后**正好分工相反：
    * 重启后座位被标成 `left`，`accountRoomConflict` 会跳过它，可存档明明还在。
+   *
+   * ★ 2026-12-10（玩家反馈「在确认本局信息界面误关窗口后重开，存档也放弃不了」）：
+   *   这里原来还有一条 `room.match` 就 `continue` —— 那是按「对局已经结束（match 置空）」写的，
+   *   可是**备战/确认本局信息阶段 match 已经建好**（`room.match` 在开局那一刻就存在），
+   *   此时玩家误关窗口、座位离线，`soloHoldOf`（`matchmaker /api/account/room` 用它下发
+   *   `soloHold`）**认得出这是一局保存中的单人深潜**，大厅于是弹出「返回存档 / 放弃并新建」；
+   *   而这里却因为 `room.match` 把它跳过，返回 null：
+   *     · `discardSaved:true` 的分支找不到那间房，收不掉；
+   *     · 紧接着 `oneRoomPerAccount` 又看到那个 `match`，回「你已有一间正在进行对局的房间」。
+   *   玩家既要回去回不去、要放弃也放弃不了。
+   *   判据改为只认 `savedRunHold`（`savedRunHoldOf` 已经限定「深潜 + 最多 1 个真人座位 +
+   *   这个座位离线且不是自己放弃 + 窗口未过期」）—— 备战中的保存房与打完的保存房走同一条路，
+   *   多人对局（多个真人座位）依然不会被当成「保存房」误收。
    * @param {any} session
    * @returns {{ room: any, hold: any } | null}
    */
@@ -5233,7 +5246,7 @@ const cheatRoom = room.experimental?.cheatConsole === true && !room.watcherOf(se
     if (!accountId) return null;
     const now = this.now();
     for (const room of this.rooms.values()) {
-      if (!room || room.disposed || room.match) continue;
+      if (!room || room.disposed) continue;
       const hold = this.savedRunHold(room, now);
       if (!hold) continue;
       const seats = Array.isArray(room.seats) ? room.seats.filter((s) => s && !s.isBot) : [];

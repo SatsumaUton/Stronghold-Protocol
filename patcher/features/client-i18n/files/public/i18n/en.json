@@ -3845,5 +3845,6 @@
   "已出局": "eliminated",
   "你当前处于观战位，只能修改房间内其他玩家，不能修改自己。": "You are spectating: you can only modify other players in the room, not yourself.",
   "对局还在：房间 {code} 在「{node}」节点上。点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code} is on the “{node}” node. Click “Resume match” at the top right of the lobby to go straight there.",
-  "对局还在：房间 {code}。它不在当前节点上，点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code}. It is not on this node; click “Resume match” at the top right of the lobby to go straight there."
+  "对局还在：房间 {code}。它不在当前节点上，点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code}. It is not on this node; click “Resume match” at the top right of the lobby to go straight there.",
+  "进入房间超时，已返回大厅。若对局还在，请在大厅右上角点「恢复对局」。": "Timed out entering the room; you are back in the lobby. If your match is still running, click “Resume match” at the top right of the lobby."
 }

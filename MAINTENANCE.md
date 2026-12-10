@@ -10008,4 +10008,41 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 `public/js` 刷新页面即可，不需要重启节点。`check-coverage` 必须仍是「未进补丁: 0」。
 
+### 9.94 「确认本局信息」界面误关窗口：卡在「正在进入深潜」、存档也放弃不了（2026-12-10）
+
+现场：玩家在深潜的备战 / 「确认本局信息」界面误关窗口，重开页面后一直停在「正在进入深潜…」
+转圈，**回不去大厅**；后端明明还有这局（大厅也弹「返回存档 / 放弃并新建」），可选了「放弃」
+建房又被回一句「你已有一间正在进行对局的房间，请先结束或离开它」。两个独立的死胡同：
+
+1. **客户端：深链的待加入没人收尾**（`public/js/main.js` 的 `schedulePendingJoin`）。
+   命中 `/r/CODE` / `?room=CODE` 时 `ui.pendingJoin` 会等账号恢复
+   （`__SP_ACCOUNT_RESUME_PENDING`；`requestAccountResume` 单次最坏 6+8+8 秒）。
+   旧代码在等待的每一次 350 ms 轮询都消耗 `pendingJoinTries`，14 秒耗尽；
+   耗尽那一支是 `pendingJoinTries = 0; return;` —— **既不重试、也不清 `pendingJoin`**，
+   `selectRoute` 因为 `ui.pendingJoin` 一直返回 `entering`（画面就是 `screens/entering.js` 的
+   「正在进入深潜…」），玩家连大厅都回不去。
+   现在：等账号恢复时传 `retry(false)`（不计数），另设 `WAIT_RESUME_MS = 40 秒` 整体兜底；
+   任何一条线到上限都 `clearPendingJoin()` + 明确提示「进入房间超时，已返回大厅。若对局还在，
+   请在大厅右上角点『恢复对局』」。账号观察器的 `__SP_ACCOUNT_RESUME_PENDING` 也收口到
+   `setResumePending()`（30 秒看门狗；重试放弃 / 确认无账号等早退路径都会主动清掉），
+   不再出现「标记永远是 true、深链永远等下去」。
+
+2. **服务端：`savedSoloRoomOf` 漏掉备战阶段的保存房**（`server/lobby.js`）。
+   它的筛选里原来有一条 `room.match` 就 `continue`，那是按「对局结束后 match 已置空」写的；
+   可是**备战 / 确认本局信息阶段 `room.match` 已经建好**。此时玩家离线，`soloHoldOf`
+   （`/mm/api/account/room` 用它下发 `soloHold`，玩家看得到「返回存档」）认得出这是保存中的
+   单人深潜；`savedSoloRoomOf` 却把这间房跳过 → `create` 的 `discardSaved:true` 分支收不掉它 →
+   紧接着 `oneRoomPerAccount` 看到同一个 `match`，回「你已有一间正在进行对局的房间」。
+   判据改成只认 `savedRunHold`（`savedRunHoldOf` 已限定「深潜 + 最多 1 个真人座位 + 该座位离线
+   且不是自己放弃 + 窗口未过期」）：备战中的保存房与打完的保存房走同一条收房路径；
+   多人对局（≥ 2 个真人座位）仍然不会被当成保存房误收。
+
+- **回归**：`test/ui/join-entry-stuck.test.js`（待加入的整体兜底 / 旧死胡同已删 / 看门狗 /
+  四语言包文案）；`test/persist/saved-run-create-guard.test.js` 新增「备战阶段能找回、先拦、
+  放弃后当场收房」三条。
+- **i18n**：新提示已加进 `public/i18n/{en,ja,ko,zh-TW}.json`。
+
+生效：`public/js` 刷新页面即可；`server/**` 必须分发并重启**空闲**节点（有对局 / 连接的节点不动，
+见 §9.9）。`check-coverage` 必须仍是「未进补丁: 0」。
+
 
