@@ -663,11 +663,15 @@ export class MatchPhases {
         //   不跨回合混抽。1–13 层（以及 16 层以后循环到的数据回合 1–13）都用该回合自己的模板；
         //   全局种子（全敌人表随机组合）不再覆盖回合模板 —— 否则第 N 层抽到的其实是 1–13 回合的随机混合，
         //   看起来像「没有回合对齐」。
+        // ★ 2026-12-10（玩家：后面出怪重复）：回合模板的怪种是固定的（同回合变体只改数量），
+        //   只留它会让 16 层以后整段只有 2–6 种怪。所以**深层**把全表种子模板也作为候选并入
+        //   （`echoSkipSeeds: !deepWave`），回合模板仍是候选之一，且 1–15 层不受影响
+        //   （它们根本不进 echoRandomWave）。
         echoPoolAll: deepWave,
         echoPoolRoundOnly: false,
         echoTemplates: true,
         echoTemplatesAny: false,
-        echoSkipSeeds: true,
+        echoSkipSeeds: !deepWave,
         // 16 层以后两个出怪点都要用（维护者 2026-11-05）
         echoAllRoutes: deepWave,
         // 16 层以后每层的规模按深度设计（echoWaves.echoDeepWaveShape），时限也固定成最后一关的时长，
