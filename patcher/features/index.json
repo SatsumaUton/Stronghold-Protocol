@@ -194,7 +194,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 80133
+        "customBytes": 81293
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2437
+        "customBytes": 2647
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1397,7 +1397,7 @@
       {
         "path": "server/match/match/echoCrossVersion.js",
         "baseExists": false,
-        "customBytes": 23227
+        "customBytes": 24491
       },
       {
         "path": "server/match/match/echoCurse.js",
@@ -1532,7 +1532,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 80133
+        "customBytes": 81293
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -2059,7 +2059,7 @@
       {
         "path": "server/match/match/echoCrossVersion.js",
         "baseExists": false,
-        "customBytes": 23227
+        "customBytes": 24491
       },
       {
         "path": "server/match/match/echoCurse.js",
@@ -2194,7 +2194,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 80133
+        "customBytes": 81293
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -4774,7 +4774,7 @@
       {
         "path": "server/workers/simulation.js",
         "baseExists": false,
-        "customBytes": 2550
+        "customBytes": 3079
       }
     ]
   },
@@ -5310,6 +5310,11 @@
         "path": "public/js/webFonts.js",
         "baseExists": true,
         "customBytes": 279
+      },
+      {
+        "path": "public/js/battle/simLoader.js",
+        "baseExists": true,
+        "customBytes": 10819
       }
     ]
   },
@@ -7861,6 +7866,11 @@
         "customBytes": 66936
       },
       {
+        "path": "public/js/battle/simLoader.js",
+        "baseExists": true,
+        "customBytes": 10819
+      },
+      {
         "path": "public/js/data.js",
         "baseExists": true,
         "customBytes": 37244
@@ -8143,7 +8153,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 80133
+        "customBytes": 81293
       },
       {
         "path": "server/match/PlayerState.js",
@@ -8243,7 +8253,7 @@
       {
         "path": "server/match/match/echoCrossVersion.js",
         "baseExists": false,
-        "customBytes": 23227
+        "customBytes": 24491
       },
       {
         "path": "server/match/match/echoCurse.js",
@@ -8459,6 +8469,11 @@
         "path": "server/soloHold.js",
         "baseExists": false,
         "customBytes": 13829
+      },
+      {
+        "path": "server/workers/simulation.js",
+        "baseExists": false,
+        "customBytes": 3079
       },
       {
         "path": "shared/constants.js",

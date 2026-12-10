@@ -10129,4 +10129,50 @@ layers = Math.min(BOND_LAYER_CAP, base)
 生效：`server/**` 必须分发并重启**空闲**节点（有对局 / 连接的节点不动，见 §9.9）；
 `check-coverage` 必须仍是「未进补丁: 0」。
 
+### 9.97 深渊回响的规程战场不进战斗数据源：地面敌人生成在出怪口后不再移动（2026-12-10）
+
+现场：玩家反馈深渊回响（`variant: 'deepecho'`）里，有的回合地面敌对目标生成在红门（出怪口）
+之后原地不动；飞行单位照常前进。维护者口径：**只在地面单位上出现，只在深渊回响模式里**。
+
+根因是**战场记录少了一半**：
+
+- 回响的战场池是四个版本正式战场的并集，其中「规程·序列Ⅰ」的 10 张（`act3autochess_m01`…`m06`、
+  `m09`…`m12`）只在 `data/echo-stages.json` 的 `stages` 里，`data/stages.json` 没有这些记录。
+- `GameData` 会把它们并进 `gd.raw.stages`（`crossVersionStages`，渲染 / 波次生成都查得到），但
+  `Match.ds = dataSourceFor(this.data)` 用的是**原始** `this.data`：`Battle` 拿 `stageId` 查
+  `data.getStage(id)` 得到 `null`，退回 `{ id: 'empty', rows: [] }`。
+- 空场地的 `Grid` 每一格都是 `EMPTY_TILE`（`pass: 'NONE'`）：`walkable` / `groundPassable` 全 false，
+  `planLeg` 在 `onWall` 上把 `nearestWalkable` 找遍也找不到可走格，于是 `R.blocked`，敌人永远停在
+  出生点。飞行单位走直线、不查网格，所以不受影响 —— 正好对得上「只有地面、只有回响」。
+- 浏览器那侧同样：`public/js/battle/simLoader.js` 的 `SIM_DATA_FILES` 不含 `echoStages`，
+  `loadBrowserSim` 装进 `raw.stages` 的只有 11 个文件；画面靠 `ui/echoStages.js` 的 `echoStageRec`
+  兜底，战斗却没有这份表。`test/match/echo-client-parity.test.js` 两端都用 `m.ds`，也看不见空图。
+
+修法（只补**战斗数据源**，不改 spec 形状、不碰渲染）：
+
+- `server/match/match/echoCrossVersion.js` 新增 `withEchoStageRecords(stages)`：把
+  `data/echo-stages.json` 的 `stages` **只补缺失的 id**（另一个版本的内容包本来就有这些图，它自己的
+  记录优先；没有可补的 id 时返回同一个对象）。
+- `server/match/Match.js`：`deepecho` 房在 `gd.raw.stages` 的基础上建 `this.ds`
+  （`this.data` 的敌人 / 悬赏卡 / boss 保持原样；跨版本敌人在波次的 spawn 里带 `enemyDef`，不靠这张表）。
+- `public/js/battle/simLoader.js`：载入时把 `echo-stages.json` 的 `stages` 并进 `raw.stages`
+  （原版内容优先复用页面已加载的 store，没加载到再取一次；内容包用自己的 `echoStages`；文件缺失只是
+  不合并，老部署 / 精简内容照旧跑）。
+- `server/workers/simulation.js`：预演工人线程也并一次，否则 bot 的候选场次在一张空图上评分。
+
+- **回归**：`test/match/echo-stage-data.test.js`（新增）——`Match.ds` 解析得到规程图 19 行；
+  按 spec 在 `Match.ds` 上复算，地面敌人 10 秒内真的移动、`route.blocked` 为 false，飞行照旧；
+  `loadBrowserSim` 带 / 不带 `echo-stages.json` 两种情况；`withEchoStageRecords` 只补缺失、不覆盖。
+  另跑 `test/match/{echo-client-parity,clientCombat-review,clientCombat,bond-timers,rehearsal*}.test.js`
+  与 `test/match/{echo-cross-stages,echo-cross-version-cache,echoCrossVersion,echoWaves,deepwave-route-index,
+  echo-spec-rules,echoDive.integration}.test.js`、`test/ui/{echo-stages-client,render-stage-fallback}.test.js`、
+  `test/sim/{battle,enemy-blocked-route,enemy-wall-escape}.test.js`。
+
+- 另发现（本轮未改）：`echoWaves.js` 的 `stageRoutes` 用缓存键 `${tpl.bgm}|${tpl.id}` 去和
+  `other.bgm` 比较，条件恒真，跨模板的出兵口合并实际从未生效。它影响的是「16 层以后多个口都出怪」
+  的预期，与本条「原地不动」无关；改动会改变出怪口分布，留待单独评估。
+
+生效：`server/**` 与 `public/js/battle/simLoader.js`（玩家刷新页面即生效）；`server/**` 必须分发并重启
+**空闲**节点（有对局 / 连接的节点不动，见 §9.9）；`check-coverage` 必须仍是「未进补丁: 0」。
+
 

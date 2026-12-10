@@ -59,6 +59,31 @@ export async function loadBrowserSim({ base = '/sim/', dataBase = '/data/', fetc
   // one — the loader fails (the next b.start retries it; meanwhile the server's deadline takes the field over)
   const missing = SIM_DATA_FILES.filter((n, i) => !files[i] || typeof files[i] !== 'object');
   if (missing.length) throw new Error(`simulation data unavailable: ${missing.join(', ')}`);
+  // 「深渊回响」的跨版本战场记录（`data/echo-stages.json`）不在 `data/stages.json` 里。画面用
+  // ui/echoStages.js 的 echoStageRec 兜底，战斗模拟也必须拿到同一份场地记录 —— 否则 Battle 退回空场地
+  // （没有可走格），地面敌人生成后 planLeg 直接 blocked，永远停在出怪口；飞行单位走直线不受影响。
+  // 内容包（`data` 参数）用自己的 `echoStages`（没有就跳过）；原版内容先复用页面已加载的 store，
+  // 没加载到时再取一次。只补缺失的 id（另一个版本的记录表本来就有这些图，它自己的口径优先）；
+  // 文件缺失只是不合并（老部署 / 精简内容照旧跑）。
+  const stagesAt = SIM_DATA_FILES.indexOf('stages');
+  let echoLib = data ? (data.echoStages ?? null) : null;
+  if (stagesAt >= 0 && !data && typeof reuse === 'function' && original && original()) {
+    const local = reuse('echoStages');
+    if (local && typeof local === 'object') echoLib = local;
+  }
+  if (stagesAt >= 0 && !data && !echoLib) echoLib = await fetchOnce('echo-stages');
+  const echoStages = echoLib && typeof echoLib === 'object' && echoLib.stages && typeof echoLib.stages === 'object'
+    ? echoLib.stages : null;
+  if (echoStages && stagesAt >= 0 && files[stagesAt] && typeof files[stagesAt] === 'object') {
+    const table = files[stagesAt];
+    let merged = null;
+    for (const [id, rec] of Object.entries(echoStages)) {
+      if (Object.hasOwn(table, id)) continue;
+      merged = merged || { ...table };
+      merged[id] = rec;
+    }
+    if (merged) files[stagesAt] = merged;
+  }
   const raw = {};
   SIM_DATA_FILES.forEach((n, i) => { raw[n] = deepFreeze(files[i]); });
   // another official version's set (versions M1, DESIGN §35.23): its version marker, so the content modules find kits

@@ -256,7 +256,7 @@ import { MatchPhases } from './match/phases.js';
 import { MatchEcho } from './match/echoPhase.js';
 import { ECHO_LAST_ROUND, echoScale, isEchoRound } from './match/echo.js';
 import { echoCurveOf } from './match/echoConfig.js';
-import { crossVersionEnemies, crossVersionStages, crossVersionBosses } from './match/echoCrossVersion.js';
+import { crossVersionEnemies, crossVersionStages, crossVersionBosses, withEchoStageRecords } from './match/echoCrossVersion.js';
 import { crossBountyOverlay } from './match/echoCrossBounty.js';
 import { MatchSetupVote } from './match/setupVote.js';
 import { MatchSpeedVote } from './match/speedVote.js';
@@ -683,7 +683,17 @@ export class Match {
     this.simPool = opts.simPool || null;
     /** how the bot rehearsals that were offered to `simPool` ended — separate from rehearsalStats (its keys are asserted) */
     this.rehearsalPoolStats = { pooled: 0, accepted: 0, fallbacks: 0 };
-    this.ds = dataSourceFor(this.data);
+    // 「深渊回响」的场地池含 `data/echo-stages.json` 里、本版 `data/stages.json` 没有的图（规程·序列Ⅰ 的
+    // m01~m06 / m09~m12 等）。GameData 已把记录并进 `gd.raw.stages`（渲染兜底、波次生成都查得到），但战斗的
+    // DataSource 还是按 `this.data` 建的 —— Battle 用 `stageId` 查不到记录就退回空场地
+    // `{ id: 'empty', rows: [] }`：网格没有可走格，地面敌人 `planLeg` 直接 `R.blocked`，永远停在出怪口；
+    // 飞行单位走直线，所以只有地面单位「不移动」（2026-12-10 玩家反馈）。
+    // 这里只把**场地记录**并进 ds：敌人 / 悬赏卡 / boss 保持原样（跨版本敌人在波次的 spawn 里带
+    // `enemyDef`，不靠这张表），客户端那份数据也要同样合并（public/js/battle/simLoader.js）。
+    const echoStageTable = this.echoVariant === 'deepecho'
+      ? withEchoStageRecords(this.gd.raw && this.gd.raw.stages ? this.gd.raw.stages : this.data.stages)
+      : null;
+    this.ds = dataSourceFor(echoStageTable && echoStageTable !== this.data.stages ? { ...this.data, stages: echoStageTable } : this.data);
     /**
      * client-side combat (DESIGN §14) — see the header.
      *

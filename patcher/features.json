@@ -363,7 +363,8 @@
       "name": "客户端核心（启动、连接、资源、音频、状态存储）",
       "status": "ported-main",
       "files": [
-        "public/js/*.js"
+        "public/js/*.js",
+        "public/js/battle/simLoader.js"
       ],
       "tests": [
         "hello 带账号令牌、重连恢复",
@@ -484,6 +485,7 @@
         "public/i18n/ko.json",
         "public/i18n/zh-TW.json",
         "public/js/assets.js",
+        "public/js/battle/simLoader.js",
         "public/js/data.js",
         "public/js/main.js",
         "public/js/net.js",
@@ -604,6 +606,7 @@
         "server/sim/simdata.js",
         "server/sim/units.js",
         "server/soloHold.js",
+        "server/workers/simulation.js",
         "shared/constants.js",
         "shared/experimental.js",
         "shared/protocol.js",
