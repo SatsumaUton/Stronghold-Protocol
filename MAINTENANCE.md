@@ -9882,3 +9882,63 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`dashboard/public/` 由 dashboard 进程按请求读盘，**不需要重启**，刷新控制台即可；文件已同步到部署目录。`patcher/features/*/files/dashboard/` 属于 gitignore 的快照，已重新生成（私有仓库同步）。
 
+### 9.90 单人深潜断点续玩（崩溃 / 重启不许从第 1 层重来）与对局中 `room.join` 接管（2026-12-10）
+
+维护者反馈（NKSL 房间）：一局已经打到**深度 56**，04:18 对局宿主 `version-hang` 后房间回到等待室；玩家 06:26 再点「开始」，
+看到的是**全新的一局**（新 seed、第 1 层准备阶段），检查点也没了。排查结论：房间没有被重置 ——
+旧行为里 `onMatchEnd` 立刻把 `room.match` 置空，房间文档就不再引用那个检查点，下一轮 `flush` 按「无人引用」把它删掉。
+`NKSL #3` 的检查点在事故后已经删除，**不可回填**；这条修复只对**之后**发生的中断生效。
+
+#### 9.90.1 规则：什么时候留、什么时候续
+
+- **只对单人深渊回响**：房间是 `mode:'coop' + variant:'deepecho'`，真人座位 ≤ 1（`_keepSavedCheckpoint` 与
+  `soloLikeRun` 同口径；`solo` 弹窗参数不可靠，真人数量才是判据）。多人深潜不留 —— 检查点里的座位只属于当时那几个人。
+- **只对异常中断留**：`plugin-crash | plugin-hang | plugin-start | version-crash | version-hang | version-start | host-stopped`。
+  `admin-aborted`（管理员终止）、`abandoned`（玩家放弃去新建）是**有人做了决定**，正常结算（团灭 / 通关）也一样，
+  一律不留并清掉旧引用。
+- 调参房（`room.echoCfg`）与作弊控制台房（`experimental.cheatConsole`）不留；它们本来也不进榜。
+- **续玩窗口**沿用 `soloResumeWindowMs(room)`（官方 `singleReconnectTime`，24 小时），以引用的 `at`（中断那一刻）为起点。
+- **座位换了人就不续**：`playerId` 不符、且 `accountId` 也对不上，拒绝恢复并把引用作废，避免别人的存档回到这间房。
+- **恢复失败不回退成死按钮**：照常 `startMatch` 开一局新的。失败路径**不记榜**（崩溃那一刻 `_recordEchoBoard` 已经记过
+  「到此为止」），用 `persister.dropRestored` 清掉半截对局；`abortRestoredMatch` 会再记一次，所以不能走它。
+
+#### 9.90.2 数据：`savedCheckpoint` 是房间文档对检查点的唯一引用
+
+- `onMatchEnd` 在 `room.match` 置空**之前**调用 `_keepSavedCheckpoint`，结果写到 `room.savedCheckpoint`：
+  `{ id, seed, matchNo, round, phase, reason, at, playerId, accountId }`（`lobbyState.savedCheckpointDoc` 裁剪）。
+- 这个引用必须进 `persister.roomKey` / `writeLobby.named`，否则 `flush` 会把它当孤儿删掉；房间文档字段也叫
+  `savedCheckpoint`。`isSavedSoloDeepechoRoomDoc` 把它认作「保房证据」（与 `soloHold` 并列）。
+- 房间下发 `room.state` 时，没有对局且存在引用就带 `savedRun`（`round / phase / reason / at`），房间界面据此说明
+  「上一局在第 N 层中断（原因）。点「继续深潜」会从那一层的检查点继续」，按钮文案同时变成「继续深潜」。
+- 点「开始」走 `start()` → `startSavedRun()` → `persister.resumeSavedRun()`：**成功**后摘掉 `room.savedCheckpoint`，
+  这一局从此刻起由 `matchRef` 继续持有检查点；失败则清引用、丢半截对局、开新局。
+
+#### 9.90.3 对局中 `room.join` 接管：不改座位 `playerId`
+
+玩家反馈第二条：对局进行中退出房间再重进，界面一直停在「正在进入深潜…」。
+
+- 根因：`room.join` 的同账号接管分支把座位 `playerId` 换成了本次 join 的新会话。对局帧全部以**旧 pid** 为键，
+  `Match.players` / 平台推送 / `MatchProxy` 都改不了；换完之后 `sendToPlayer(旧 pid)` 在房间里找不到座位，
+  玩家只收到 `room.state`（`inMatch:true`），收不到任何 `m.public`。
+- 修法：对局进行中**座位一个字段都不动**，改为让新连接**继承旧座位的身份**（与 `resumeAccount` 同一条路径）：
+  旧会话还在就 `registry.rotateToken`，已经没了就 `registry.adopt(旧 pid)`；把轮换后的 token + 旧 `playerId`
+  推给本页（`account.resume`），本页重连后用旧身份 hello，`onHello` 照常 `resync`。
+- 客户端：`accountObserver.adoptAccountSeat` 先把本页认作旧 `playerId` 再重连 —— 否则 `main.js onWelcome` 会把
+  「prevId ≠ 新 playerId」判成服务端会话重置并 `backToLobby`，刚接管的房间与对局会被清掉。
+  常驻监听 `account.resume`（请求期临时监听优先，挂着时不抢）。
+- 兜底自愈：`game.js` 在「房间说对局在进行、手里却一直没有对局帧」时，12 秒后重发一次 hello
+  （服务端把重复 hello 当 resync）；这条路径不改 pid，不会碰座位。
+
+#### 9.90.4 回归
+
+- `test/persist/echo-saved-run-resume.test.js`：留引用判据（异常原因 / 多人 / 调参 / 作弊 / 正常结算）、
+  引用进房间文档并随读档回来、`flush` 不删检查点、点开始按检查点恢复（同 seed / 同局号）、
+  窗口过期与换人不续、恢复失败开新局且不重复记榜。
+- `test/lobby-account-resume.test.js`：对局中同账号 `room.join` 接管不改座位 pid、新页收到旧身份；
+  旧会话已不在时按座位重建；未开局时仍按原行为把座位交给新会话。
+- 界面文案在 `public/i18n/{en,ja,ko,zh-TW}.json` 已补齐（`node tools/i18n.mjs check --all --strict` 0 missing）。
+
+生效：`server/**` 改完必须分发并重启**空闲节点**（有对局 / 连接的节点不动，见 §9.9）；`public/js` 与
+`public/i18n` 玩家刷新页面即可。`check-coverage` 必须仍是「未进补丁: 0」。
+
+

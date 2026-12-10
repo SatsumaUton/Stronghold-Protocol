@@ -180,6 +180,14 @@ export function roomDoc(room, matchRef, sessionOf) {
     // 「深渊回响」单人房正在被 24 小时保存（维护者 2026-11-08）：控制台 / 后台据此打「已保存 · 剩 N 小时」的标记。
     // 只在真的处于「没人玩、等回来」时才有这个键，普通房间的存档与以前逐字节一致。
     ...(soloHold ? { soloHold } : {}),
+    // ★ 2026-12-10（断点续玩：崩溃 / 重启打断的单人深潜）：
+    //   这一局被异常打断（宿主崩溃 / 版本宿主停止 / 重启），房间留下了最后一个检查点，
+    //   等玩家回来点「开始」时**接着打**（persister.keepResume / resumeSavedRun）。
+    //   它也是房间文档对那个检查点的**唯一引用** —— 不写进来的话，下一轮 flush 会把它当
+    //   「没有房间要它了」删掉（NKSL 实测：深度 56 的一局崩溃后检查点就这样没了，玩家重进只能从第 1 层重来）。
+    //   只在真的留下存档时才有这个键，普通房间的存档与以前逐字节一致。
+    ...(plain(room.savedCheckpoint) && typeof room.savedCheckpoint.id === 'string'
+      ? { savedCheckpoint: savedCheckpointDoc(room.savedCheckpoint) } : {}),
     seats: room.seats.map(seat),
     // ★ 2026-10-31：必须存 `connected`。以前这里只存 playerId/name，于是 dashboard 拿到的
     //   观战者永远没有连接状态 —— matchmaker 用 `s.connected !== false` 判在线，
@@ -225,6 +233,29 @@ export function snapshotLobby({ registry, lobby, matchRef, now = Date.now(), kin
 }
 
 /**
+ * 「崩溃 / 重启打断的单人深潜」留给房间的检查点引用（房间文档里的 `savedCheckpoint`）。
+ *
+ * 只保留「怎么找回那一局」必需的字段：检查点 id、seed、局号，以及给界面看的回合 / 阶段 / 原因。
+ * 检查点本体在 `cp:<id>` 里，房间文档**不复制**它（一局的快照有几十 KB，每 10 秒重写一次会撑爆 Redis）。
+ * @param {any} ref room.savedCheckpoint
+ * @returns {{ id: string, seed: number, matchNo: number, round: number, phase: string | null, reason: string | null, at: number,
+ *   playerId: string | null, accountId: string | null }}
+ */
+export function savedCheckpointDoc(ref) {
+  return {
+    id: String(ref.id),
+    seed: Number(ref.seed) >>> 0,
+    matchNo: Number.isSafeInteger(Number(ref.matchNo)) && Number(ref.matchNo) >= 0 ? Number(ref.matchNo) : 0,
+    round: Math.max(0, Math.floor(Number(ref.round) || 0)),
+    phase: typeof ref.phase === 'string' && ref.phase ? ref.phase : null,
+    reason: typeof ref.reason === 'string' && ref.reason ? ref.reason : null,
+    at: Number(ref.at) || 0,
+    playerId: typeof ref.playerId === 'string' && ref.playerId ? ref.playerId : null,
+    accountId: typeof ref.accountId === 'string' && ref.accountId ? ref.accountId : null,
+  };
+}
+
+/**
  * 房间文档描述的是不是「**深渊回响的单人深潜**」（`Lobby.soloLikeRun` 的存档侧同一条判据）：
  * 单人模式，或者 `variant:'deepecho'` 且**只有一个真人**的房间（AI 座位不算人）。
  *
@@ -249,7 +280,9 @@ export function soloLikeRoomDoc(r) {
   //   以前这里返回 false，于是读档时这个会话的窗口被砍到 30 分钟
   //   （`Math.min(ownRaw, RESTORED_WINDOW_CAP_MS)`）→ 会话当场过期 → 房间没人持有窗口 → 被回收。
   //   这正是「更新重启后保存的单人房间没了」的直接原因。房间文档带 `soloHold` 就是权威证据。
-  if (!r.match && r.matchLive !== true && !r.soloHold) return false;
+  // ★ 2026-12-10：`savedCheckpoint` 同样是证据 —— 崩溃打断的单人深潜房可能还没到「玩家离线」，
+  //   房间文档里就没有 soloHold，但那个检查点就是要留给玩家回来接着打的。别让它只拿到 30 分钟。
+  if (!r.match && r.matchLive !== true && !r.soloHold && !r.savedCheckpoint) return false;
   if (r.mode === 'solo') return true;
   // 只有深潜房才享受 24 小时（普通同盟房无论几个真人都走 15 分钟）
   if (String(r.variant) !== 'deepecho') return false;
@@ -491,6 +524,11 @@ function roomFrom(r, sessions, lobby, now) {
     room.matchKey = typeof r.matchKey === 'string' ? r.matchKey : null;
     room.matchKeys = Array.isArray(r.matchKeys) ? new Set(r.matchKeys.filter((k) => typeof k === 'string')) : null;
   }
+  // 「崩溃 / 重启打断、等玩家点开始接着打」的那个检查点（roomDoc 的 savedCheckpoint）。
+  // 只在房间此刻**没有**对局时恢复：有对局的重启走 restoreLocal 现成的路径，不需要这份引用。
+  if (!inMatch && plain(r.savedCheckpoint) && typeof r.savedCheckpoint.id === 'string') {
+    room.savedCheckpoint = savedCheckpointDoc(r.savedCheckpoint);
+  }
   r.seats.forEach((s, i) => {
     if (!plain(s)) return;
     if (s.seat !== i || !ID_RE.test(String(s.playerId)) || typeof s.name !== 'string' || typeof s.isBot !== 'boolean') return;
@@ -554,6 +592,10 @@ function fallbackRoom(r, lobby, now) {
     // 兜底重建同样要带上深潜标记（理由见 roomFrom）：没有它，恢复出来的深潜局会被当普通同盟局
     room.variant = r.variant === 'deepecho' && r.mode === 'coop' ? 'deepecho' : null;
     if (room.variant && plain(r.echoCfg)) room.echoCfg = r.echoCfg;
+    // 同 roomFrom：崩溃打断的那局还要能接着打（savedCheckpoint 是房间文档对检查点的唯一引用）
+    if (!r.match && plain(r.savedCheckpoint) && typeof r.savedCheckpoint.id === 'string') {
+      room.savedCheckpoint = savedCheckpointDoc(r.savedCheckpoint);
+    }
     (Array.isArray(r.seats) ? r.seats : []).forEach((s, i) => {
       if (!s || !s.playerId) return;
       room.seats[i] = {

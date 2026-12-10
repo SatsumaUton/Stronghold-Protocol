@@ -241,6 +241,21 @@ export function GameScreen() {
   const versionState = useStore((c) => versionContentStatus(c, version, roomCs), Object.is, contentSet);
   const versionReady = !version || versionState === 'ready';
   const voteRoom = useStore((s) => (s.room?.versionVote && !s.room.inMatch ? s.room : null));
+  /**
+   * ★ 2026-12-10（玩家反馈「对局进行中退出房间再重进，界面一直停在正在进入深潜…」）：
+   *   正常情况下服务端在重连的 resync 里会把 m.public 推回来；但只要这一次重连恰好丢掉了那条帧
+   *   （旧服务端 / 接管时旧身份的 socket 还没完全让位），页面就会永远停在这个转圈上。
+   *   房间已经说「对局在进行」、我们手里却一直没有对局帧时，隔一会儿重发一次 hello ——
+   *   服务端把重复 hello 当作 resync（onHello → runResync），这是唯一一条不依赖改 pid 的自愈路径。
+   */
+  const roomInMatch = useStore((s) => !!s.room?.inMatch);
+  useEffect(() => {
+    if (pub || !roomInMatch) return undefined;
+    const id = setTimeout(() => {
+      try { if (!store.get().match.public) net.rehandshake?.(); } catch { /* ignore */ }
+    }, 12000);
+    return () => clearTimeout(id);
+  }, [pub, roomInMatch]);
   // 协议启动！'s official sprites (ui/protocolBoot.js), fetched while the briefing and the band draft run
   useEffect(() => { if (gd.ready) preloadBootArt(); }, [gd.ready]);
   // 已选定策略 (PR #643, the event's draft end, video 7:36–7:44): once the draft is over the screen stays DRAFT_HOLD_MS on

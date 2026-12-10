@@ -5,7 +5,9 @@
 // 对局进行中（深潜 / 普通房在备战、结算界面）那个 join 会遇到两个分支：
 //   * 新会话的账号身份还没送到 —— 服务端**不能**直接回 ROOM_STARTED（客户端会以为进不去、退回大厅），
 //     要回 IDENTITY_PENDING，让客户端等 sp-account-token 到了重新握手再试一次；
-//   * 身份到了 —— 走「同账号接管自己的座位」，对局进行中也允许，连对局一起恢复；
+//   * 身份到了 —— 走「同账号接管自己的座位」，对局进行中也允许。★ 2026-12-10：接管**不改座位的
+//     playerId**（对局帧以旧 pid 为键），而是把座位原来的身份（轮换后的 token + 旧 pid）交给新页重连，
+//     连对局一起恢复；
 //   * 真游客没有身份可等 —— 照旧 ROOM_STARTED（进不去对局房是对的）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,17 +56,19 @@ test('对局进行中 + 账号身份还没送到：回 IDENTITY_PENDING（不是
   assert.equal(res.error, ERR.IDENTITY_PENDING, '身份在途不能报「房间已开局」—— 客户端会因此退回大厅');
 });
 
-test('对局进行中 + 身份到了：同账号接管自己的座位，连对局一起恢复', () => {
+test('对局进行中 + 身份到了：同账号接管自己的座位，座位 pid 不变、新页拿旧身份重连', () => {
   const lobby = makeLobby();
   const { host, room } = startedRoom(lobby);
   const fresh = { guest: false, playerId: 'p_again', accountId: host.accountId, name: 'Host', connected: true, ws: null };
   const res = lobby.join(fresh, { code: room.code });
   assert.deepEqual(res, { ok: true }, '接管成功');
-  const seat = room.seatOf('p_again');
-  assert.ok(seat, '座位已经交给新会话');
-  assert.equal(seat.playerId, 'p_again');
-  assert.equal(seat.connected, true);
-  assert.equal(room.seatOf(host.playerId), null, '旧会话的座位 id 已经被换掉（同一个人，不是两个座位）');
+  // ★ 2026-12-10：对局进行中绝不能换座位的 playerId —— Match.players / 对局推送都以旧 pid 为键，
+  //   换了之后 m.public 发不到人，客户端停在「正在进入深潜…」。座位必须原样保留。
+  assert.equal(room.seatOf(host.playerId)?.playerId, host.playerId, '座位仍然是原来的身份');
+  assert.equal(room.seatOf(host.playerId)?.connected, true);
+  assert.equal(room.seatOf('p_again'), null, '不能给新页另开一个座位（同一个人只占一处）');
+  assert.equal(lobby.registry.byId(host.playerId)?.playerId, host.playerId, '旧身份被按座位重建，挂在房间上');
+  assert.equal(lobby.registry.byId(host.playerId)?.roomCode, room.code, '重连后的 onHello 才找得到房间');
 });
 
 test('对局进行中 + 真游客：照旧 ROOM_STARTED（没有身份可等）', () => {

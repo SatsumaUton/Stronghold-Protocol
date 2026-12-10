@@ -104,3 +104,57 @@ test('游客 / 没有账号身份的会话不能恢复', () => {
   const anon = n.session('N', null);
   assert.equal(n.lobby.resumeAccount(anon)?.error, 'BAD_TARGET');
 });
+
+// 2026-12-10（玩家反馈「对局进行中退出房间再重进，界面一直停在正在进入深潜…」）：
+//   room.join 的接管分支以前把座位 playerId 换成本次 join 的新会话 —— 对局帧全部以旧 pid 为键，
+//   换完之后 `sendToPlayer(旧pid)` 在房间里找不到座位，玩家只收到 room.state（inMatch:true），
+//   收不到任何 m.public，客户端永远停在转圈。
+//   现在对局进行中不放碰座位一个字段，而是把座位**原来的身份**（token + 旧 pid）交给新页，让它重连。
+test('对局进行中同账号 room.join 接管：座位 playerId 不变，新页拿到旧身份重连', async () => {
+  const n = node();
+  const { a, room } = startedRoom(n);
+  const seatPid = a.playerId;
+  const b = n.session('B', 'acc_1');
+  assert.equal(n.lobby.join(b, { code: room.code })?.ok, true, '能接管');
+  await new Promise((r) => setImmediate(r));
+  const msg = n.framesOf(b).filter((m) => m.t === 'account.resume').pop();
+  assert.ok(msg, '新页收到 account.resume（客户端据此重连）');
+  assert.equal(msg.playerId, seatPid, '交给它的是座位原来的 playerId');
+  assert.equal(msg.roomCode, room.code);
+  assert.equal(room.seatOf(seatPid)?.playerId, seatPid, '座位一个字段都不动：对局帧仍然发得出去');
+  assert.equal(n.registry.byToken(msg.token)?.playerId, seatPid, 'token 指向原座位身份');
+  assert.equal(n.registry.byToken(msg.token)?.roomCode, room.code, '身份挂回房间，重连后的 onHello 才找得到房间');
+  assert.equal(n.framesOf(b).filter((m) => m.t === 'welcome').length, 0, '不能靠中途下发 welcome（客户端会判成会话重置）');
+  assert.equal(a.connected, false, '旧设备让位');
+});
+
+test('对局进行中 room.join 接管：旧会话已经没了 → 按座位重建身份（同样不改座位 pid）', async () => {
+  const n = node();
+  const { a, room } = startedRoom(n);
+  const seatPid = a.playerId;
+  n.registry.byPlayerId.delete(seatPid);
+  n.registry.byTokenMap.delete(a.token);
+  assert.equal(n.registry.byId(seatPid), null, '前提：旧会话确实没了');
+  assert.ok(room.seatOf(seatPid), '前提：座位还在');
+  const b = n.session('B', 'acc_1');
+  assert.equal(n.lobby.join(b, { code: room.code })?.ok, true, '要能按座位接管');
+  await new Promise((r) => setImmediate(r));
+  const msg = n.framesOf(b).filter((m) => m.t === 'account.resume').pop();
+  assert.ok(msg);
+  assert.deepEqual([msg.playerId, msg.roomCode], [seatPid, room.code], '还是原来那个座位');
+  const rebuilt = n.registry.byToken(msg.token);
+  assert.equal(rebuilt?.playerId, seatPid, '重建的会话用座位上的 playerId');
+  assert.equal(rebuilt?.roomCode, room.code, '会话挂回房间');
+  assert.equal(rebuilt?.accountId, 'acc_1', '账号身份也带回来');
+});
+
+test('未开局时同账号 room.join 接管仍把座位换到新会话（原有行为不变）', () => {
+  const n = node();
+  const a = n.session('A', 'acc_1');
+  assert.equal(n.lobby.create(a, { mode: 'coop', difficulty: 'ABYSS', variant: 'deepecho' }).ok, true);
+  const room = n.lobby.roomOf(a);
+  const b = n.session('B', 'acc_1');
+  assert.equal(n.lobby.join(b, { code: room.code })?.ok, true);
+  assert.equal(room.seatOf(b.playerId)?.playerId, b.playerId, '等待室里座位跟着新会话');
+  assert.equal(room.seatOf(a.playerId), null, '旧座位已经交出去了');
+});

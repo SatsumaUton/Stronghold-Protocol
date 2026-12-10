@@ -822,6 +822,15 @@ export class Room {
       // 上一局是怎么没的（'admin-aborted' / 'restart-aborted' / 'plugin-crash' / …）。
       // 只在房间**没在跑对局**、且确实有原因时才下发，所以正常房间的 room.state 逐字节不变。
       ...(!this.match && this.lastEndReason ? { endReason: this.lastEndReason } : {}),
+      // ★ 2026-12-10（「重进房间显示在准备阶段」）：崩溃 / 重启打断的单人深潜留下了检查点，
+      //   房间界面据此写明「上一局在第 N 层中断，点开始会从那里继续」。只有真的留着存档的房间
+      //   才有这个键，普通房间的 room.state 逐字节不变。
+      ...(!this.match && this.savedCheckpoint ? { savedRun: {
+        round: Math.max(0, Math.floor(Number(this.savedCheckpoint.round) || 0)),
+        phase: this.savedCheckpoint.phase || null,
+        reason: this.savedCheckpoint.reason || null,
+        at: Number(this.savedCheckpoint.at) || 0,
+      } } : {}),
       // a laddered room's official mode (规程's solo): omitted elsewhere, so a default room.state stays identical
       ...(this.modeId ? { modeId: this.modeId } : {}),
     };
@@ -2259,14 +2268,53 @@ case 'room.list': return this.roomList(msg);
        *   于是新设备上「甄选干员（自选编队）」、干员皮肤、技能模组全部显示为空。
        *   客户端只在**用户主动修改**时才会上报这些设置，所以不搬就等于丢了。
        *
-       *   现在接管时把座位上的设置原样灌进新会话。顺序放在改 `playerId` **之前** ——
-       *   旧座位的设置属于「这个座位」，不属于旧的那条会话。
+       *   现在接管时把座位上的设置原样灌进即将持有座位的那条会话。顺序放在改 `playerId`
+       *   **之前** —— 旧座位的设置属于「这个座位」，不属于旧的那条会话。
        */
-      for (const k of SEAT_SETTING_FIELDS) {
-        if (seat[k] !== undefined) session[k] = seat[k];
+      const settingsInto = (sess) => {
+        for (const k of SEAT_SETTING_FIELDS) {
+          if (seat[k] !== undefined) sess[k] = seat[k];
+        }
+        // 皮肤是座位上的单独字段（其余设置走 SEAT_SETTING_FIELDS），一起搬
+        if (seat.skins && typeof seat.skins === 'object') sess.skins = seat.skins;
+      };
+      /**
+       * ★ 2026-12-10（玩家反馈「对局进行中退出房间再重进，界面一直停在正在进入深潜…」）：
+       *   对局进行中**绝不能**把座位改成新会话的 playerId ——
+       *   `Match.players` / 平台推送全部以旧 pid 为键，改完之后 `sendToPlayer(oldPid)` 在房间里
+       *   找不到座位，玩家就只收到 `room.state`（`inMatch:true`）而收不到任何 `m.public`，
+       *   客户端便永远停在「正在进入深潜…」。
+       *   改为让新连接**继承旧座位的身份**（与 `resumeAccount` 完全同一条路径）：
+       *     · 旧会话还在 → 轮换它的 token，旧设备让位（上面已经关掉）；
+       *     · 旧会话已经没了 → 按座位重建一条（`registry.adopt`，和 account.resume 的兜底一样）；
+       *     · 把 token + 旧 playerId 交给本页，本页重连后用旧身份 hello，`onHello` 照常 resync。
+       *   座位一个字段都不动，对局完全不知道换过设备。
+       */
+      if (room.match) {
+        let target = this.registry.byId(oldSeatPid);
+        if (!target) target = this.registry.adopt(oldSeatPid, seat.name || session.name);
+        if (!target) return fail(ERR.INTERNAL, 'cannot readopt the seat');
+        if (target.accountId == null && session.accountId != null) target.accountId = session.accountId;
+        // 上面通用的让位分支把 roomCode 清成了 null —— 这条身份仍然属于这间房，要还回去，
+        // 否则重连上来的 onHello 找不到房间，结果和改 pid 一样（对局帧全丢）。
+        target.roomCode = room.code;
+        if (!target.name) target.name = session.name;
+        settingsInto(target);
+        const token = this.registry.rotateToken(target);
+        if (!token) return fail(ERR.INTERNAL, 'cannot rotate seat token');
+        // 座位此刻由这条身份的主人占着（新的 socket 马上重连上来）
+        seat.connected = true;
+        session.notice = null;
+        this.broadcastState(room);
+        // 先让 room.join 的 ok 回包出去，再送账号接管：客户端收下 token 后重连。
+        setImmediate(() => {
+          try {
+            sendSession(session, { t: 'account.resume', token, roomCode: room.code, playerId: oldSeatPid, name: target.name || seat.name || '' });
+          } catch { /* ignore */ }
+        });
+        return OK;
       }
-      // 皮肤是座位上的单独字段（其余设置走 SEAT_SETTING_FIELDS），一起搬
-      if (seat.skins && typeof seat.skins === 'object') session.skins = seat.skins;
+      settingsInto(session);
       seat.playerId = session.playerId;
       seat.name = session.name;
       seat.connected = true;
@@ -3821,7 +3869,49 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       this.limitWarn(`match limit (${this.opts.maxMatchesPerAddr}) reached for ${session.addr}`);
       return fail(ERR.RATE, 'too many running matches from your network');
     }
+    // ★ 2026-12-10（断点续玩）：崩溃 / 重启打断的单人深潜，房间留着最后一个检查点。
+    //   点「开始」= 从那个检查点继续，而不是从第 1 层重来（NKSL 实测：深度 56 的一局被 version-hang
+    //   打断，玩家重进只看到一间准备阶段的房，检查点也没了）。不可续时照常开新局。
+    const resumed = this.startSavedRun(room, key);
+    if (resumed) return resumed;
     return this.startMatch(room, key);
+  }
+
+  /**
+   * 这间房点「开始」时，是不是该**接着上一局**打（崩溃 / 重启打断的单人深潜）。
+   *
+   * 判据（与 persister.keepResume 落引用时同一条，逐条再验一遍）：
+   *   * 房间确实留着 `savedCheckpoint`（只有单人深潜被异常打断才会留）；
+   *   * 引用的那一刻还在 24 小时保存窗口里（窗口与 `soloResumeWindowMs` 同一条）；
+   *   * 房间里仍然只有**这一个**真人，而且就是中断时座位上的那个人 —— 换人 / 多人都不续，
+   *     否则等于把别人的存档交给现在坐在这个座位上的人。
+   * 返回 null 表示「不续，照常开新局」；返回 Promise 表示已经在恢复（失败也会回退到新开一局）。
+   * @param {any} room @param {string | null} [key]
+   * @returns {Promise<object> | null}
+   */
+  startSavedRun(room, key = null) {
+    const ref = room && room.savedCheckpoint;
+    if (!ref || typeof ref.id !== 'string' || !this.persistence?.resumeSavedRun) return null;
+    const at = Number(ref.at) || 0;
+    if (!(at > 0) || this.now() > at + this.soloResumeWindowMs(room)) {
+      room.savedCheckpoint = null;                 // 窗口已过：引用作废，下一轮 flush 连带删掉检查点
+      return null;
+    }
+    const humans = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot && !s.left);
+    if (humans.length !== 1) return null;
+    const seat = humans[0];
+    const sess = this.registry?.byId?.(seat.playerId) || null;
+    const samePerson = !ref.playerId || ref.playerId === seat.playerId
+      || (!!ref.accountId && ref.accountId === String((sess && sess.accountId) ?? (seat.accountId ?? '')));
+    if (!samePerson) { room.savedCheckpoint = null; return null; }
+    this.log.info(`[lobby] ${room.code} 点开始：从保存的检查点继续上一局（回合 ${Number(ref.round) || 0}）`);
+    return Promise.resolve(this.persistence.resumeSavedRun(room, key, room.matchKeys))
+      .then((ok) => {
+        if (ok) return OK;
+        // 检查点读不回来（store 掉了 / 版本不符）：不能让「开始」变成一个死按钮，照常新开一局。
+        this.log.warn(`[lobby] ${room.code}: the saved run could not be resumed, starting a new match`);
+        return this.startMatch(room, key);
+      });
   }
 
   /**
@@ -4428,6 +4518,31 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     try { this._recordEchoBoard(room, { reason }); } catch { /* 记不上不影响恢复流程 */ }
   }
 
+  /**
+   * 这一局结束时，要不要把最后一个检查点留给房间（玩家点「开始」接着打）。
+   *
+   * 只在「单人深渊回响 + 被**异常打断**（宿主崩溃 / 版本宿主停止 / 启动失败）」时成立：
+   *   * 自然结算（团灭 / 通关）与玩家主动结束（admin-aborted / abandoned）不留 —— 那一局已经结束，
+   *     留着就等于让玩家回到一个已经记过榜的存档；
+   *   * 多人深潜不留 —— 检查点里的座位是当时那几个人，重开会把别人挡在外面；
+   *   * 调参房 / 作弊控制台房不留 —— 本来就不进榜，也不需要断点续玩。
+   * @param {any} room @param {any} summary onMatchEnd 的结算 summary（异常结束时只有 { reason }）
+   * @returns {{ id: string, seed: number, matchNo: number, round: number, phase: string | null,
+   *   reason: string, at: number } | null}
+   */
+  _keepSavedCheckpoint(room, summary) {
+    if (!room || room.disposed || room.mode !== 'coop' || room.variant !== 'deepecho') return null;
+    if (room.echoCfg || room.experimental?.cheatConsole === true) return null;
+    const why = summary && typeof summary.reason === 'string' ? summary.reason : '';
+    // 崩溃 / 卡死 / 宿主启不起来 / 版本宿主停了：这些都算「被打断」，可以接着打。
+    // admin-aborted（管理员终止）、abandoned（玩家放弃存档去新建）是**有人做了决定**，不再续。
+    if (!/^(?:plugin|version)-(?:crash|hang|start)$/.test(why) && why !== 'host-stopped') return null;
+    const humans = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+    if (humans.length > 1) return null;                 // 多人深潜：检查点里的座位只属于当时那几个人
+    const ref = this.persistence?.keepResume?.(room, room.match, why) || null;
+    return ref ? { ...ref, reason: why, at: this.now() } : null;
+  }
+
   _recordEchoBoard(room, summary) {    const store = this.persistStore;
     if (!store || !room) return;
     const m = room.match;                       // 本进程 Match，或 MatchProxy（宿主内）
@@ -4650,6 +4765,19 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     ctx.ended = true;
     // 「深渊回响」深潜排行榜：必须在 room.match 置空**之前**读冻结前的状态。普通房一行都不走。
     try { this._recordEchoBoard(room, summary); } catch { /* 记不上不影响结算 */ }
+    // ★ 2026-12-10（玩家反馈「退出房间后重进显示在准备阶段」）：崩溃 / 重启打断的**单人**深潜，
+    //   把最后一个检查点留给房间，玩家点「开始」时接着打（见 persister.keepResume / start()）。
+    //   也必须在 room.match 置空之前 —— 检查点引用只认还活着的对局。
+    const resumeRef = this._keepSavedCheckpoint(room, summary);
+    if (resumeRef) {
+      room.savedCheckpoint = resumeRef;
+      this.log.info(`[lobby] ${room.code} 单人深潜中断，保留检查点（回合 ${resumeRef.round || 0}），点「开始」可从那里继续`);
+      // 立刻落一轮：房间文档要马上带上这个引用，否则进程在这之前退出时检查点会被下一轮 flush 当孤儿删掉。
+      try { this.persistFlush?.('saved-run'); } catch { /* ignore */ }
+    } else if (room.savedCheckpoint) {
+      // 这一局是**正常结算 / 主动结束**的：旧的中断存档就该作废（不能再让玩家回到它）。
+      room.savedCheckpoint = null;
+    }
     room.lastSummary = summary ?? null;
     // 这一局为什么没的：给客户端说对话用（管理员终止 ≠ 服务器重启）。自然打完的一局里
     // summary.victory 是有值的（settle.js finish 把 m.result 原样传进来），客户端那时看结算

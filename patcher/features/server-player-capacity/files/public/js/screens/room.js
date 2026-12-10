@@ -1283,6 +1283,25 @@ export function RoomScreen() {
   // 点难度胶囊也不能打开**正式模式**的选择协议（那个界面里没有深潜档位）。
   const echoRoom = room.variant === 'deepecho';
   const echoCode = echoRoom ? `DE-${DEEP_ECHO_DIFFICULTIES.indexOf(room.difficulty) + 1}` : info.code;
+  /**
+   * ★ 2026-12-10（断点续玩）：崩溃 / 重启打断的单人深潜，服务端在 room.state 里带回 `savedRun`
+   * （回合 + 阶段 + 中断原因）。有它 = 点「开始」会从那一局的检查点继续，而不是从第 1 层重来。
+   */
+  const savedRun = room.savedRun && typeof room.savedRun === 'object' ? room.savedRun : null;
+  const savedRound = savedRun ? Math.max(0, Math.floor(Number(savedRun.round) || 0)) : 0;
+  const savedReason = savedRun ? (() => {
+    switch (savedRun.reason) {
+      case 'version-crash': case 'version-hang': case 'version-start': return t('游戏版本运行异常');
+      case 'plugin-crash': case 'plugin-hang': case 'plugin-start': return t('插件运行异常');
+      case 'host-stopped': return t('对局宿主停止');
+      default: return t('上一局异常中断');
+    }
+  })() : '';
+  const savedRunText = savedRun
+    ? (savedRound > 0
+      ? t('上一局在第 {round} 层中断（{reason}）。点「继续深潜」会从那一层的检查点继续。', { round: savedRound, reason: savedReason })
+      : t('上一局中断（{reason}）。点「继续深潜」会从那一局的检查点继续。', { reason: savedReason }))
+    : '';
 
   /** Runs one request at a time; resolves true once the server took it (false: not sent, or refused — toasted). */
   const run = async (kind, fn) => {
@@ -1369,6 +1388,8 @@ export function RoomScreen() {
       ? html`<span class="t-lo">${t('等待所有博士载入「{version}」的数据', { version: versionLabel(roomVersion(room)) })}</span>`
     : facts.needsContent && !facts.contentReady
       ? html`<span class="t-lo">${t('等待所有博士载入房间的插件内容')}</span>`
+    : savedRun && facts.isHost
+      ? html`<span class="t-mint">${t('上一局留有检查点 · 点「继续深潜」接着打')}</span>`
     : facts.isHost
       ? facts.canStart
         ? html`<span class="t-mint">${echoRoom ? t('*深潜人数达标，准许开始深潜') : t('*同盟人数达标，准许进入模拟')}</span>`
@@ -1527,6 +1548,7 @@ export function RoomScreen() {
     <${SpectatorBar} room=${room} facts=${facts} myId=${me.playerId} busy=${busy} onRemove=${removeSpectator} onSit=${sit} onSpectate=${spectate} />
     <${VersionVote} room=${room} />
     ${bannerText ? html`<p class="rs-verbanner" data-testid="version-banner"><${Icon} name="info" />${bannerText}</p>` : null}
+    ${savedRun ? html`<p class="rs-verbanner rs-resume" data-testid="room-saved-run" data-round=${savedRound}><${Icon} name="info" />${savedRunText}</p>` : null}
     ${/* 匹配等待中的提示条（维护者 2026-11-02）：房主先在房间里打开「公开同盟」，这个房间就会
            进入等待匹配状态，别人在大厅点「多人匹配」时会被安排进来。以前这个状态在任何地方
            都没有显示 —— 房主以为没生效、别人以为没人等。这里把它明说出来：还差几个人、
@@ -1564,7 +1586,7 @@ export function RoomScreen() {
       <div class="room-bar__right rs-foot__right">
         ${facts.isHost
           ? html`<${Tooltip} text=${startLocked ? t('服务器暂时关闭了开始游戏，请稍后再试') : facts.canStart ? null : vote ? t('切换版本投票进行中，请等投票结束') : !facts.contentReady ? (facts.versionRoom ? t('仍有博士未载入「{version}」的数据', { version: versionLabel(curVersion) }) : t('仍有博士未载入房间的插件内容')) : t('仍有博士未准备就绪')}>
-              <${GoButton} label=${room.variant === 'deepecho' ? t('开始深渊回响') : t('开始模拟')} loading=${busy === 'start'} disabled=${!facts.canStart || !online || busy === 'start' || !!vote || startLocked} onClick=${start} />
+              <${GoButton} label=${room.variant === 'deepecho' ? (savedRun ? t('继续深潜') : t('开始深渊回响')) : t('开始模拟')} loading=${busy === 'start'} disabled=${!facts.canStart || !online || busy === 'start' || !!vote || startLocked} onClick=${start} />
             <//>`
           : facts.spectating
             ? html`<${GoButton} label=${t('观战中')} icon="eye" disabled=${true} />`

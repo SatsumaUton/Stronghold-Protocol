@@ -158,6 +158,101 @@ export class LobbyPersister {
     } : null;
   }
 
+  /**
+   * 一局**单人深潜**被异常打断（宿主崩溃 / 版本宿主停止 / 启动失败）时，把最后一个检查点留给房间：
+   * 玩家回到房间点「开始」时从它接着打，而不是从第 1 层重来（NKSL 实测，2026-12-10）。
+   *
+   * 只「留下一份引用」：检查点本体早就在 `cp:<id>` 里（每 10 秒 / 每个安全点写一次），
+   * 这里返回房间要记住的那几个字段（`room.savedCheckpoint`），由 `roomDoc` 写进房间文档。
+   * 返回 null = 这一局没有可续的检查点（刚开局还没存过档），调用方就不必再管。
+   *
+   * ⚠ 必须在 `room.match` 被置空**之前**调用：`localMatch` / `hostedMatch` 都要求对局还活着。
+   * @param {any} room @param {any} match @param {string} [reason] summary.reason（'version-hang' 等）
+   * @returns {{ kind: 'local', id: string, seed: number, matchNo: number, round: number, phase: string | null,
+   *   playerId: string | null, accountId: string | null } | null}
+   */
+  keepResume(room, match, reason = null) {
+    if (this.cluster || !room || room.disposed) return null;
+    if ((this.localMatch(room) || this.hostedMatch(room)) !== match) return null;
+    const rec = this.matches.get(match);
+    if (!rec || !rec.json) return null;                 // 还没存过档：这一局没有可续的内容
+    // 回合 / 阶段取检查点文档顶层的值（snapshotMatch 的 { phase, round, match, … }）——
+    // 与 restoreLocal 恢复时用的是同一个来源，界面上显示的「从第 N 层继续」才是真的会回来的那一层。
+    let round = null, phase = null;
+    try {
+      const doc = JSON.parse(rec.json)?.match || null;
+      const r = Number(doc && doc.round);
+      if (Number.isSafeInteger(r) && r >= 0) round = r;
+      if (typeof doc?.phase === 'string' && doc.phase) phase = doc.phase;
+    } catch { /* 存档串解析不出来就退回房间自己的进度 */ }
+    if (round == null) {
+      const lr = Number(room.liveRound);
+      if (Number.isSafeInteger(lr) && lr >= 0) round = lr;
+    }
+    if (!phase && typeof room.livePhase === 'string' && room.livePhase) phase = room.livePhase;
+    // 这一局属于谁（只有他回来点「开始」才有资格续）：中断那一刻座位上的真人。
+    // `accountId` 用来挡住「同一个人重连后 playerId 变了」的误判（room.join 接管的修复见 lobby.join）。
+    const seat = (Array.isArray(room.seats) ? room.seats : []).find((s) => s && !s.isBot) || null;
+    const sess = seat && this.registry?.byId ? this.registry.byId(seat.playerId) : null;
+    return {
+      kind: 'local', id: rec.id, seed: rec.seed >>> 0, matchNo: rec.matchNo, round, phase,
+      playerId: seat && typeof seat.playerId === 'string' ? seat.playerId : null,
+      accountId: (sess && sess.accountId != null) || (seat && seat.accountId != null) ? String((sess && sess.accountId) ?? seat.accountId) : null,
+    };
+  }
+
+  /**
+   * 保存中的单人深潜房点「开始」：从 `room.savedCheckpoint` 指的那份检查点继续那一局。
+   *
+   * 与 `restoreLocal` 走同一条恢复路径（座位 / seed / 局号 / 卡池都取自存档），区别只有：
+   *   * 引用来自房间自己（不是读档时的 match 引用）；
+   *   * 成功后摘掉 `room.savedCheckpoint` —— 这一局从此刻起由 `matchRef` 继续持有检查点；
+   *     失败也摘掉，并把半截对局清干净，调用方随后会开一局新的。
+   * @param {any} room @param {string | null} [key] per-network limit key of the starter
+   * @param {any} [keys]
+   * @returns {Promise<boolean>} true = 这一局已经按存档恢复
+   */
+  async resumeSavedRun(room, key = null, keys = null) {
+    const ref = room && room.savedCheckpoint;
+    if (!ref || typeof ref.id !== 'string' || this.cluster) return false;
+    const before = Number(room.matchCount) || 0;
+    try {
+      const ok = await this.restoreLocal(room, { kind: 'local', ...ref }, [], key, keys);
+      if (ok) {
+        room.savedCheckpoint = null;
+        this.log.info?.(`[persist] ${room.code} 从检查点继续上一局单人深潜（回合 ${Number(ref.round) || 0}）`);
+        // 立刻落一轮：房间文档现在由 matchRef 持有这个检查点，别再让下一轮 flush 把它当孤儿。
+        try { this.lobby.persistFlush?.('saved-run-resumed'); } catch { /* ignore */ }
+        return true;
+      }
+      this.log.warn?.(`[persist] ${room.code}: the saved checkpoint ${ref.id} could not be resumed`);
+    } catch (e) {
+      this.log.warn?.(`[persist] ${room.code}: saved run not resumed (${e?.message || e})`);
+    }
+    // 恢复失败：房间不能留着半截对局（版本宿主拒绝时 restoreLocal 会把 room.match 留在那儿），
+    // 也不能再挂着旧引用。**不记榜**：这一局的深度在崩溃那一刻已经由 _recordEchoBoard 记过了。
+    room.savedCheckpoint = null;
+    if (room.matchCount === ref.matchNo) room.matchCount = before;
+    this.dropRestored(room);
+    return false;
+  }
+
+  /** 丢掉一局恢复失败的对局，留下干净的等待室（不记榜、不发结算）。 */
+  dropRestored(room) {
+    if (room.match) {
+      const ctx = room.matchCtx;
+      room.match = null;
+      room.matchCtx = null;
+      room.matchKey = null;
+      try { this.lobby.disposeMatchCtx?.(ctx); } catch { /* ignore */ }
+    }
+    room.liveRound = 0;
+    room.livePhase = null;
+    for (const seat of room.seats || []) if (seat && !seat.isBot) seat.ready = false;
+    try { this.lobby.broadcastState?.(room); } catch { /* ignore */ }
+    try { this.lobby.persistFlush?.('saved-run-abandoned'); } catch { /* ignore */ }
+  }
+
   /** One round of writes (never throws): local checkpoints, the lobby document, then stale checkpoints. */
   async flush(reason = 'tick') {
     // 关闭开始之后，**定时 tick 一律不再跑**（维护者 2026-11-10）。
@@ -209,7 +304,11 @@ export class LobbyPersister {
       // ★ 2026-11-02：这两个必须进 key。lobbyState.roomDoc 靠它们决定写不写 listed / matchmaking，
       //   而写不写由「key 变了才重写」控制 —— 不放进来，房主点「公开同盟」之后 Redis 里的文档
       //   永远不会更新，匹配器就永远看不到这间房（跨节点公开同盟列表一直是空的，实测复现）。
-      room.listed, room.matchmaking];
+      room.listed, room.matchmaking,
+      // ★ 2026-12-10：「崩溃打断的单人深潜」留给房间的检查点引用（roomDoc.savedCheckpoint）。
+      //   不放进来，这个键出现 / 被摘掉都不会触发房间文档重写 —— 检查点要么被当成没人要而删掉，
+      //   要么在玩家已经开新局之后还挂着一份旧引用。
+      room.savedCheckpoint?.id ?? null];
     // ★ 2026-11-08：「深渊回响」单人房的 24 小时保存标记（lobbyState.soloHoldDoc）也要进 key。
     //   `roomDoc` 里的座位字段不含「谁在线」（`connected` 在 SEAT_FIELDS 里，但 roomKey 不比较它），
     //   所以玩家关掉页面时房间文档本来**不会重写** —— 不把标记算进 key，控制台就永远看不到
@@ -239,9 +338,13 @@ export class LobbyPersister {
     for (const room of this.lobby.rooms.values()) {
       const key = this.roomKey(room), prev = this.roomsStored.get(room.code);
       const local = !this.cluster && room.match ? this.matchRef(room) : null;
+      // ★ 2026-12-10：房间留着「崩溃打断那一局」的检查点时，文档必须继续认它（否则 flush 末尾把它删了）。
+      //   没变的那条记录也照样要认（文档里已经写着它）。
+      const saved = typeof room.savedCheckpoint?.id === 'string' ? room.savedCheckpoint.id : null;
       if (same(prev, key)) {
         roomCodes.add(room.code);
         if (local) named.add(local.id);
+        if (saved) named.add(saved);
         continue;
       }
       const doc = roomDoc(room, (r) => this.matchRef(r), sessionOf);
@@ -249,6 +352,7 @@ export class LobbyPersister {
       roomCodes.add(room.code);
       roomKeys.set(room.code, key);
       if (doc.match?.kind === 'local') named.add(doc.match.id);
+      if (typeof doc.savedCheckpoint?.id === 'string') named.add(doc.savedCheckpoint.id);
       rooms.push([room.code, JSON.stringify(doc)]);
     }
     const sessions = [], keys = new Map();
@@ -707,7 +811,7 @@ export class LobbyPersister {
   }
 
   /** A local match back from its checkpoint into its restored room. @returns {Promise<boolean>} */
-  async restoreLocal(room, ref, departed) {
+  async restoreLocal(room, ref, departed, key = room.matchKey, keys = room.matchKeys) {
     if (ref?.kind !== 'local' || typeof ref.id !== 'string') return false;
     const loaded = await this.store.loadCheckpoint(ref.id);
     const cp = loaded.value;
@@ -731,7 +835,7 @@ export class LobbyPersister {
     // 版本宿主（规程 / 一期 / 二期 / 内容集）：Match 在 worker 里，主进程拿不到本体 ——
     // 存档随 create 一起送过去，由宿主 restoreMatch；这里等它回 'restored'。
     const hosted = this.lobby.matchIsHosted?.(room) === true;
-    const result = this.lobby.startMatch(room, room.matchKey, room.matchKeys, { restore: {
+    const result = this.lobby.startMatch(room, key, keys, { restore: {
       seed: cp.seed, matchNo: cp.matchNo, seats: doc.seats, spectators: room.spectators.map((s) => s.playerId),
       ...(hosted ? { hostedDoc: doc, replay: cp.reason === CHECKPOINT_PREP_END } : {}),
       apply: (match) => {

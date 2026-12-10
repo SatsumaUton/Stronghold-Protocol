@@ -59,6 +59,17 @@ function adoptAccountSeat(msg) {
     console.warn('[account] 收下座位 token 失败', e);
     return false;
   }
+  /**
+   * ★ 2026-12-10（对局进行中 `room.join` 接管）：服务端把座位**原来那个** playerId 交回来，
+   *   房间与对局的每一帧都以它为准。本页刚拿到的 welcome 是另一个 id，若直接重连，
+   *   `main.js onWelcome` 会把「prevId ≠ 新 playerId」判成服务端会话重置，退回大厅
+   *   （`sessionResetNotice` + `backToLobby`），刚接管的房间与对局就全被清掉。
+   *   所以先把本页认作原 id：重连后的 welcome 与它一致，走「恢复会话」那条分支。
+   */
+  if (typeof msg.playerId === 'string' && msg.playerId) {
+    try { net.playerId = msg.playerId; } catch { /* ignore */ }
+    try { store.patch('me', { playerId: msg.playerId }); } catch { /* ignore */ }
+  }
   identity.setEntered(true);
   store.patch('session', { entered: true });
   // 重连：新的 hello 会带上刚保存的 token，服务端 byToken 命中原会话 → 推 room.state / resync。
@@ -299,6 +310,14 @@ export function installAccountObserver() {
   };
   net.on('status', (snap) => {
     if (snap && snap.status === 'online') { log('status-online'); setTimeout(tryAuto, 500); }
+  });
+  // ★ 2026-12-10（对局进行中 room.join 接管）：服务端在同账号接管一个**正在对局**的座位时，
+  //   不会改座位的 playerId（那会让对局帧发给一个不存在的座位），而是把原来的身份
+  //   （token + 旧 playerId）推到这里，让本页用旧身份重连。请求期的临时监听
+  //   （requestAccountResume 的 attempt）优先；它挂着时这里不抢。
+  net.on('account.resume', (msg) => {
+    if (resumePromise) return;
+    try { adoptAccountSeat(msg); } catch (e) { console.warn('[account] 主动接管失败', e); }
   });
   // 账号令牌（含管理员/服主角色）通常晚于 WebSocket 就绪到达。首帧 hello 里
   // 没有令牌时，服务端的 session.admin 会一直是 false：管理员建房就不再有
