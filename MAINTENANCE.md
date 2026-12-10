@@ -10098,4 +10098,35 @@ layers = Math.min(BOND_LAYER_CAP, base)
 生效：`public/js` 刷新页面即可；`server/**` 必须分发并重启**空闲**节点（有对局 / 连接的节点不动，
 见 §9.9）。`check-coverage` 必须仍是「未进补丁: 0」。
 
+### 9.96 乌萨斯的临时层在 SETTLE 被清掉：乌啾 / 折娅「有时」转化不了（2026-12-10）
+
+现场：玩家反馈乌萨斯（`ursusShip`）的临时层**有时**转化不成永久层。根因是生命周期被一次回退改坏：
+
+- 转化驻防（乌啾 `garrison_21`、折娅 `garrison_184`，`SERVER_CONVERT_TEMP_BOND` /
+  `SERVER_CONVERT_TEMP_BOND_BY_BOND_CHAR`）挂在 `onPrepStart`，按维护者口径在**下一次进入休整期**时
+  从共享临时池里消费一次，剩余丢弃（`prep.js` 在派发完 `onPrepStart` 后清账）。
+- 但 `server/match/match/settle.js` 在派发完 `onBattleResult` 后用
+  `finally { delete ps.tempLayers }` 清掉临时层袋子，下一 prep 自然读不到 —— 普通回合**永远**转化不了。
+- 只有 Boss 回合不经过 SETTLE（`bossRounds.js` 应用临时层后保留），所以玩家看到的是「有时能转、有时不能」。
+- 联防路径同样受影响：帮助者本人战斗的临时层在 `_finishCombat` 已写入（联防结果本身不允许新收益），
+  SETTLE 的删除把它一起清掉。
+
+修法（回到 `107933885`「统一战后临时盟约余额」的口径，回收 `1f47b318c` 的回退）：
+
+- `settle.js` 不再删除临时层，改为 `applyTempLayers(this.gd, ps, r)`：按本回合结算结果重建
+  （过滤未知盟约 / `noStack` / 非有限值，单条上限 10000；报告为空则清掉上一轮残留 ——
+  这条「清残留」是 `107933885` 的本意，不是把袋子无条件留着）。
+- `server/match/match/views.js` 的 `publicView()` 联盟约条目补传 `ps.tempLayers`：
+  此前只有私有视图 `server/match/player/views.js` 传了，队友 / 观战看到的公开视图没有临时层数。
+- 与 `docs/design/network.md`（「普通／Boss 结果带 `tempLayerGains` 保留到下一次进入休整期」）和
+  `docs/history/0.4.0.md` §37.258（临时层生命周期到下一次进入休整期）一致；规则文档不需要改。
+
+- **回归**：`test/garrisons/regulation.test.js` 的 `SERVER_CONVERT_TEMP_BOND`（共享池、只在进入 prep 时
+  转化、SETTLE 保留池、公开/私有视图都带 `tempLayers`）、`SETTLE clears a stale temporary balance...`、
+  `乌萨斯 kill temp layers flow into result.tempLayerGains...`；另跑
+  `test/bonds/regulation.test.js`、`test/match/{boss-layer-gains,hidden-layer-bonds,feedback3-unitecarry,settle-replay,watch-bonds}.test.js`。
+
+生效：`server/**` 必须分发并重启**空闲**节点（有对局 / 连接的节点不动，见 §9.9）；
+`check-coverage` 必须仍是「未进补丁: 0」。
+
 

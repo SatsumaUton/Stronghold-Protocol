@@ -6,7 +6,7 @@
 import { PHASE, layerGainRoom } from '../../../shared/constants.js';
 import { uniteSurvivors } from '../unite.js';
 import { buildResult } from '../results.js';
-import { FLOW_TICKER_PRIORITY, DELAYS, REVIVAL_WINDOW_SECONDS } from './common.js';
+import { FLOW_TICKER_PRIORITY, DELAYS, REVIVAL_WINDOW_SECONDS, applyTempLayers } from './common.js';
 import { msg } from '../../../shared/i18n.js';
 import { onSettle, resetRoundCounters } from '../botEmotes.js';
 import { creditedKillsOf } from '../../sim/spec.js';
@@ -99,21 +99,12 @@ export class MatchSettle {
         this.dispatch(ps, 'onLayers', { bondId, from: before, to: ps.layers[bondId], reason: 'battle' });
       }
       this._charDamageTickers(ps, r);
-      // 规程: temporary layers exist only for this dispatch. Converters read and consume them; they are not stored.
-      if (r.tempLayerGains && typeof r.tempLayerGains === 'object') {
-        const bag = {};
-        for (const [bondId, n] of Object.entries(r.tempLayerGains)) {
-          if (!this.gd.bond(bondId) || (this.gd.regulationLayers && this.gd.bond(bondId).noStack) || !(typeof n === 'number' && n > 0)) continue;
-          const add = Math.min(1e4, Math.floor(n));
-          if (add > 0) bag[bondId] = add;
-        }
-        if (Object.keys(bag).length) ps.tempLayers = bag;
-      }
-      try {
-        this.dispatch(ps, 'onBattleResult', { result: r, lpLoss: loss, perfect: counted === 0 && r.perfect !== false, unite: combinedUnite || null });
-      } finally {
-        delete ps.tempLayers;
-      }
+      // 规程: temporary layers outlive SETTLE. The converters are garrison hooks on `onPrepStart`
+      // (SERVER_CONVERT_TEMP_BOND / _BY_BOND_CHAR), so the ledger must reach the next prep, where enterPrep clears it
+      // after that dispatch. Rebuilding it from the settled result also clears a stale balance the round no longer
+      // reports; the helper of a 联防 keeps its own result's gains here (unite results can never add more).
+      applyTempLayers(this.gd, ps, r);
+      this.dispatch(ps, 'onBattleResult', { result: r, lpLoss: loss, perfect: counted === 0 && r.perfect !== false, unite: combinedUnite || null });
       ps.recompute();
     }
     // `_revivalHelpers` 现在只喂接力联防的记账（`_uniteRelay.eligible`）—— 救援资格已按维护者 2026-12-04 的
