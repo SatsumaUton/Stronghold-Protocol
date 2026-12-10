@@ -29,10 +29,10 @@ const HOUR = 3600_000;
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
 /** 保存中的单人深潜房（socket 不需要：这里只问判据）。 */
-function heldRoom({ variant = 'deepecho', humans = 1, connected = false, mode = 'coop', match = true } = {}) {
+function heldRoom({ variant = 'deepecho', humans = 1, connected = false, mode = 'coop', match = true, runStarted = true } = {}) {
   const seat = { playerId: 'p_1', name: '博士', connected, isBot: false };
   return {
-    mode, variant, disposed: false, match: match ? {} : null, lastHumanLeftAt: 0,
+    mode, variant, disposed: false, match: match ? {} : null, lastHumanLeftAt: 0, runStarted,
     activeHumans: () => (humans === 1 ? [seat] : [seat, { playerId: 'p_2', name: '另一位', connected: true, isBot: false }]),
   };
 }
@@ -51,6 +51,8 @@ test('soloHoldOf：只有「深潜 + 单人 + 不在线」才算保存中', () =
   assert.equal(soloHoldOf(heldRoom({ variant: null }), of), null, '普通房没有这回事');
   assert.equal(soloHoldOf(heldRoom({ mode: 'solo' }), of), null, 'mode 必须是 coop');
   assert.equal(soloHoldOf(heldRoom({ match: false }), of), null, '没开局不叫保存');
+  // ★ 2026-12-10：备战阶段（确认本局信息 / 策略 / 自选编 / 敌情）第一回合还没开始 —— 也不算保存。
+  assert.equal(soloHoldOf(heldRoom({ runStarted: false }), of), null, '还没开第一回合不算保存');
 
   // 没有会话（重启后还没回来）：退回官方 24 小时，并从「最后一个人离开」算起
   const noSess = heldRoom();
@@ -111,6 +113,9 @@ function twoRooms() {
   const solo = lobby.roomOf(a);
   lobby.addBot(a);
   lobby.startMatch(solo, 'k1');
+  // ★ 2026-12-10：深潜保存只认真的开过第一回合的局。真实服务端在第一帧 m.public（round ≥ 1）
+  //   置 `room.runStarted`；这里的 stub Match 不广播，所以直接标上。
+  solo.runStarted = true;
   a.connected = false;
   lobby.onDisconnect(a);
   const b = who('B', 'acc_B');

@@ -39,6 +39,9 @@ function savedSoloRoom(now) {
   seat.connected = false;
   seat.disconnectedAt = T0;
   room.lastHumanLeftAt = T0;
+  // ★ 2026-12-10：24 小时保存只认可**真的开过第一回合**的深潜（真实服务端在第一帧 m.public 置
+  //   `runStarted`；这里没有对局，直接标上 —— 它本来就是「玩到一半掉线」的房）。
+  room.runStarted = true;
   return { lobby, registry, room, seat };
 }
 

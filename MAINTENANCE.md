@@ -10045,4 +10045,57 @@ layers = Math.min(BOND_LAYER_CAP, base)
 生效：`public/js` 刷新页面即可；`server/**` 必须分发并重启**空闲**节点（有对局 / 连接的节点不动，
 见 §9.9）。`check-coverage` 必须仍是「未进补丁: 0」。
 
+### 9.95 备战界面就能点「保存并退出」：留下一间假存档，既回不去也建不了房（2026-12-10）
+
+现场：玩家在深潜的 **「确认本局信息」** 界面点「保存并退出」（按钮本来只该在真正开打后出现）：
+回到大厅**没有「恢复对局」**，再建房又被回「你已有一间正在进行对局的房间」/「已有保存房间」——
+彻底卡死。这次是 §9.94 那版判据的**前提错了**：
+
+- §9.94 把「备战阶段的离线单人深潜房」也当成保存房（`savedRunHoldOf` 只要求
+  「深潜 + 恰好 1 个真人座位 + 他离线 + 没自己放弃 + 24 小时窗口」）。可备战阶段
+  （确认本局信息 `INFO_CHECK` → 策略 `BAND_DRAFT` → 自选编 `CUSTOM_CHECK` → 敌情 `BATTLE_CHECK`）
+  **`m.public.round` 一直是 0，一层都没打**，服务端没有任何回合可存 —— 那是一间**假存档**：
+  房间文档里要么还没落盘（大厅看不到「恢复对局」），要么落盘了也只是一个挡住建房的 hold。
+- 客户端 `ExitModal` 的按钮只看 `echo && loneHuman`；`loneHuman` 在 `pub` 为空时保守返回 true，
+  备战阶段自然也算「单人深潜」。点它走 `exitToLobbyKeepSave()`：**不发 `g.leave`**，只关 socket
+  （为了让 24 小时保存生效），服务端于是认为「人只是掉线」，把备战房按 24 小时 hold 留着。
+  同一张弹窗里红色的「放弃深潜」在备战阶段也无效（服务端 `requestEchoGiveUp` 要求 `PREP`）。
+
+现在的口径 —— **24 小时保存只给「第一回合真的开始过」的深潜**（服务端 `server/soloHold.js`
+的 `diveStarted(room)`，客户端同口径的 `diveStartedPub(pub) = pub.round > 0`）：
+
+1. **服务端判据**：`soloHoldOf` / `savedRunHoldOf` 都先问 `diveStarted`。它认四条证据：
+   * `room.runStarted === true` —— 第一回合的 `m.public` 到达时置位（`lobby.matchBroadcast`），
+     **随房间文档持久化**（`lobbyState.roomDoc` 只在为真时写键，普通房存档逐字节不变）；
+     读档（`roomFrom` / `fallbackRoom`）时从文档恢复，所以**重启后合法的保存房不会丢**；
+   * `liveRound > 0`（活着的对局）；`lastSummary.roundsPassed > 0`（已结束的一局打到的深度）；
+   * `savedCheckpoint.round > 0`（崩溃续玩的检查点）。
+   * 旧文档（部署这一版之前写的）按 `liveRound > 0` / `soloHold.round > 0` /
+     `soloHold && matchLive === false` 推断（最后一条覆盖「打完了、match 已置空」的旧存档；
+     备战阶段的旧文档是 `matchLive: true` 且 0 回合，仍然是「没开过」，不会变成假存档）。
+2. **建房**：备战阶段的单人深潜旧房不再挡住建房 —— `create()` 的 prior 清理新增
+   `unstartedSoloRoom(prior)`（深潜 + `diveStarted` 为假 + 最多 1 个真人 + **没有**在线真人），
+   命中就 `disposeRoom(prior,'replaced')`；多人 / 有人在线的房仍按原样拒绝（不替别人做决定）。
+   真存档房的守卫一个字没动（`saved-run:<房号>:<分钟>`，只有 `discardSaved:true` 放行）。
+3. **客户端按钮**：`ExitModal` 先算 `runStarted = diveStartedPub(pub)`，`pregame = echo && !runStarted`。
+   备战阶段：
+   * 「保存并退出」与两段 24 小时存档说明块**都不显示**（服务端也真的没有可存的东西）；
+   * 「放弃深潜」也不显示（服务端本来就会 `WRONG_PHASE`）；
+   * 只给 **「离开房间」**，走 `quitMatch()` → `g.leave`：服务端把座位标成主动离开，
+     单人的备战房因此合法结束并被收掉（`lastSummary.roundsPassed = 0` → 不算保存）。
+   已开局（`pub.round > 0`）的单人深潜保持原样：保存并退出 + **24 小时提示语**（§9.87 / §9.86 的口径）。
+   新文案「本次深潜还没有开始：离开房间不会结算，也不会留下存档。」已进四个语言包。
+
+- **回归**：`test/ui/echo-pregame-leave.test.js`（按钮可见性 / 文案 / 四语言包 / 服务端同口径）；
+  `test/persist/saved-run-create-guard.test.js`（备战房不算保存房、建房直接收掉、有人在线时仍拒绝、
+  真存档房仍先拦后放弃）；`test/persist/solo-hold-after-match.test.js`、
+  `test/match/dive-solo-hold-badge.test.js`、`test/match/solo-hold-window.test.js`、
+  `test/persist/echo-hold-vs-abandon.test.js`、`test/persist/{solo-room-survives-restarts,saved-run-rescue,restore-solo-hold}.test.js`
+  的 fixture 补上「开过第一回合」证据，并新增反面断言（没开过局 → 没有 hold / 没有角标）。
+- §9.94 的**客户端**死胡同修复仍然有效（待加入的整体兜底、账号恢复看门狗）；只是「备战房也算
+  保存房」这一条被本节收回 —— 备战房现在既不会被算成存档，也不会挡住建房。
+
+生效：`public/js` 刷新页面即可；`server/**` 必须分发并重启**空闲**节点（有对局 / 连接的节点不动，
+见 §9.9）。`check-coverage` 必须仍是「未进补丁: 0」。
+
 

@@ -3,7 +3,7 @@
 // 维护者 2026-11-08：「在管理后台与节点控制台增加深渊回响单人房处于没有游玩状态保存24小时的房间增加标记显示」。
 //
 // 判据（与 lobby.soloLikeRun / soloResumeWindowMs 同一条链路，落在 lobbyState.soloHoldDoc）：
-//   * 深潜房（variant === 'deepecho'）且这一局真的开着；
+//   * 深潜房（variant === 'deepecho'）且这一局**真的开过第一回合**（`diveStarted`，2026-12-10）；
 //   * 房间里只有 **1 个真人**（AI 座位不算人）；
 //   * 那个人**不在线**（关掉页面 / 掉线 / 换设备）；
 //   * 他的会话还挂着 resumeWindowMs（单人房 = 官方 singleReconnectTime = 24 小时）。
@@ -30,6 +30,9 @@ function room(over = {}) {
   return {
     code: 'PBJH', mode: 'coop', difficulty: 'ABYSS', variant: 'deepecho',
     match: {},                                 // 这一局真的开着（没结束）
+    // ★ 2026-12-10：保存标记只认「真的开过第一回合」的深潜（见 soloHold.js diveStarted）。
+    //   这个替身就是玩到一半掉线的房，所以带上开局证据。
+    runStarted: true,
     disposed: false, modded: false,
     seats: [seat, null, null, null],
     spectators: [],
@@ -84,6 +87,12 @@ test('有人在玩 / 两个真人 / 不是深潜 / 没开局 → 都没有标记
   //   现在由 `savedRunHoldOf` 接手：不要求 match，只要「深潜 + 1 个真人 + 不是自己放弃 + 窗口没过」。
   //   反例（不该有标记）见 test/persist/solo-hold-after-match.test.js 与 saved-run-create-guard.test.js。
   assert.ok(soloHoldDoc(room({ room: { match: null } }), () => session()), '对局已结束但仍在保存窗口里 → 仍要标');
+
+  // ★ 2026-12-10（维护者：在「确认本局信息」界面点「保存并退出」，大厅没有恢复对局、再建房又被挡）：
+  //   备战阶段（INFO_CHECK / 策略 / 自选编 / 敌情）第一回合还没开始，没有任何进度可存 ——
+  //   这一版起**不算保存房**，否则会留下一个假的 24 小时 hold。
+  assert.equal(soloHoldDoc(room({ room: { runStarted: false, liveRound: 0 } }), () => session()), null,
+    '备战阶段不标「保存中」');
 });
 
 test('会话没了 / 没有断线时刻 → 不给猜出来的倒计时', () => {

@@ -82,6 +82,8 @@ function savedRoomLive(now, { code = 'WKMN', accountId = 'acc_12', leftHoursAgo 
   const room = {
     code, mode: 'coop', variant: 'deepecho', match: null, disposed: false,
     createdAt: now - leftHoursAgo * HOUR, lastMatchEndAt: now - leftHoursAgo * HOUR, lastHumanLeftAt: now - leftHoursAgo * HOUR,
+    // ★ 2026-12-10：保存只认开过第一回合的深潜（见 soloHold.js diveStarted）。
+    lastSummary: { roundsPassed: 44 },
     seats: [{ seat: 0, playerId: 'p_12', name: '12', isBot: false, accountId,
       left: !!leftReason, connected: false, ...(leftReason ? { leftReason } : {}) }, null, null, null],
     spectators: [],
@@ -166,6 +168,7 @@ test('A①：保存中的单人深潜房，startGrace 不挂宽限期定时器',
   seat.disconnectedAt = T0;
   room.lastHumanLeftAt = T0;
   room.match = null;                        // 最常见的保存形态（对局已结束）
+  room.runStarted = true;                   // ★ 2026-12-10：真的开过第一回合（stub 没有 m.public）
 
   assert.ok(savedRunHoldOf(room, undefined, now), '前提：此刻在 24 小时窗口里');
   lobby.startGrace(room, seat);
@@ -208,6 +211,7 @@ test('A③：removeMember(timeout) 不许清掉保存中的单人深潜座位（
   seat.connected = false;
   seat.disconnectedAt = T0;
   room.lastHumanLeftAt = T0;
+  room.runStarted = true;             // ★ 2026-12-10：保存中的深潜（stub 没有 m.public）
   room.match = null;
   const code = room.code;
 
@@ -347,6 +351,7 @@ test('C②：真实的「误删」→ 重启救回：disposeRoom 的墓碑被读
   seat.connected = false;
   seat.disconnectedAt = T0;
   room.lastHumanLeftAt = T0;
+  room.runStarted = true;             // 真的开过第一回合（真实服务端由 m.public 置位）
   room.match = null;
   const persister1 = new LobbyPersister({ store, registry, lobby, now: () => t });
   await persister1.flush('tick');

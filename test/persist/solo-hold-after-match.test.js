@@ -33,6 +33,8 @@ function finishedSoloRoom(now, { leftHoursAgo = 1, leftReason = null, variant = 
     mode: 'coop',
     variant,
     match: null,                       // ★ 关键：对局结束了
+    // ★ 2026-12-10：这一间打到过 44 层（hasLiveHuman / 24 小时窗口只认真的开过局的深潜）。
+    lastSummary: { roundsPassed: 44 },
     createdAt: now - leftHoursAgo * HOUR,
     lastMatchEndAt: now - leftHoursAgo * HOUR,
     lastHumanLeftAt: leftHoursAgo > 0 ? now - leftHoursAgo * HOUR : 0,
@@ -68,6 +70,16 @@ test('前提：soloHoldOf 在对局结束后返回 null（这是问题的起点�
   const now = Date.now();
   const room = finishedSoloRoom(now);
   assert.equal(soloHoldOf(room, () => null, undefined, now), null, '对局已结束 → 旧判据失效');
+});
+
+// ★ 2026-12-10（维护者：「保存并退出」在「确认本局信息」界面就能点，点完大厅没有恢复对局、再建房又被挡）：
+//   备战阶段（一层都没打）的房在旧版会被算出 24 小时保存 —— 那是个假存档，房间本身也没有任何进度。
+test('没开过第一回合的深潜房不算保存（备战阶段不产生假 hold）', () => {
+  const now = Date.now();
+  const brief = finishedSoloRoom(now);
+  brief.lastSummary = null;
+  assert.equal(savedRunHoldOf(brief, undefined, now), null, '一层都没打 → 没有 24 小时保存');
+  assert.equal(makeLobby(now).hasLiveHuman(brief), false, '也不该靠窗口判成「有人」');
 });
 
 test('对局结束后 1 小时：单人深潜房仍算「有人」，不能被判空', () => {

@@ -10,6 +10,11 @@
 //   * `Lobby.savedSoloRoomOf(session)` 找出这个账号名下正在保存的单人深潜房；
 //   * `create()` 默认**拒绝**（detail = `saved-run:<房号>:<剩余分钟>`），只有 `discardSaved:true` 才放行，
 //     并且放行时把那间房一起收掉（否则同一账号会同时挂着两间房）。
+//
+// ★ 2026-12-10（维护者：「保存并退出」在「确认本局信息」界面就能点，点完大厅没有恢复对局，再建房又
+//   报已有保存房间）：只有**真的开过第一回合**的深潜才算保存房（`soloHold.js` 的 `diveStarted`）。
+//   备战阶段的房（确认本局信息 / 策略 / 自选编 / 敌情）没有 hold，建房时按空房直接收掉 ——
+//   所以那间房既不会假装「有存档」，也不会把玩家永远挡在门外。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -19,7 +24,7 @@ import { parseSavedRunDetail } from '../../public/js/ui/diveWords.js';
 
 const HOUR = 3_600_000;
 
-/** 一间对局已结束、正在 24 小时窗口里的单人深潜房。 */
+/** 一间对局已结束、正在 24 小时窗口里的单人深潜房（打到过 44 层）。 */
 function savedRoom(now, { code = 'WKMN', accountId = 1527, leftHoursAgo = 1, leftReason = null } = {}) {
   const room = {
     code,
@@ -30,6 +35,8 @@ function savedRoom(now, { code = 'WKMN', accountId = 1527, leftHoursAgo = 1, lef
     createdAt: now - leftHoursAgo * HOUR,
     lastMatchEndAt: now - leftHoursAgo * HOUR,
     lastHumanLeftAt: now - leftHoursAgo * HOUR,
+    // ★ 2026-12-10：只有**真的开过第一回合**的深潜才有 24 小时保存（见 soloHold.js diveStarted）。
+    lastSummary: { roundsPassed: 44 },
     seats: [{
       seat: 0, playerId: 'p_12', name: '12', isBot: false, accountId,
       left: true, connected: false,
@@ -42,12 +49,16 @@ function savedRoom(now, { code = 'WKMN', accountId = 1527, leftHoursAgo = 1, lef
 }
 
 /**
- * 备战 / 「确认本局信息」阶段的保存房：`room.match` 已经建好（开局那一刻就存在），
- * 玩家却在这个界面误关了窗口 —— 它同样是「正在 24 小时保存中的单人深潜房」。
+ * 备战 / 「确认本局信息」阶段的房：`room.match` 已经建好（开局那一刻就存在），玩家在这个界面
+ * 误关了窗口 / 点了旧版的「保存并退出」。
+ *
+ * ★ 2026-12-10：它**不是**保存中的深潜房 —— 一层都没打，没有任何进度可存（见 soloHold.js diveStarted）。
+ *   旧版这里会算出 24 小时 hold，于是玩家回大厅没有「恢复对局」、建房又被它挡住（本次问题的根源）。
  */
 function savingBriefingRoom(now, opts = {}) {
   const room = savedRoom(now, { ...opts, leftHoursAgo: 0 });
   room.match = { phase: 'PREP' };
+  room.lastSummary = null;              // 一局都没打，没有结算
   room.createdAt = now - 2 * HOUR;
   room.lastMatchEndAt = 0;
   room.lastHumanLeftAt = 0;
@@ -90,36 +101,37 @@ test('savedSoloRoomOf：按账号找到正在保存的单人深潜房', () => {
   assert.equal(lobby.savedSoloRoomOf({ accountId: null }), null, '游客没有存档');
 });
 
-test('savedSoloRoomOf：备战 / 确认本局信息阶段（match 还在）误关窗口的保存房也能找到', () => {
+test('savedSoloRoomOf：备战 / 确认本局信息阶段的房**不算**保存房（一层都没打）', () => {
   const now = Date.now();
   const lobby = makeLobby(now, [savingBriefingRoom(now)]);
-  const hit = lobby.savedSoloRoomOf({ accountId: 1527 });
-  assert.ok(hit, '★ 2026-12-10：match 还在不代表对局还在打 —— 座位离线就是保存中的单人深潜房');
-  assert.equal(hit.room.code, 'WKMN');
-  assert.ok(hit.hold.until > now, '窗口还没到');
-  assert.equal(lobby.savedSoloRoomOf({ accountId: 9999 }), null, '别人的账号不算');
+  assert.equal(lobby.savedSoloRoomOf({ accountId: 1527 }), null,
+    '★ 2026-12-10：没开过第一回合就没有 24 小时保存，否则这里会留下一个挡住建房的假存档');
+  assert.equal(savedRunHoldOf(savingBriefingRoom(now), undefined, now), null, '窗口判据也不认它');
 });
 
-test('建房默认被拦：备战阶段的保存房同样先问「返回存档 / 放弃并新建」', () => {
-  const now = Date.now();
-  const lobby = makeLobby(now, [savingBriefingRoom(now)]);
-  const res = lobby.create({ accountId: 1527, playerId: 'p_new', adminId: true }, { mode: 'coop' });
-  assert.ok(res && res.error, '必须拒绝');
-  const held = parseSavedRunDetail(res.detail);
-  assert.ok(held, `detail 要是 saved-run 格式，实际是 ${res.detail}`);
-  assert.equal(held.code, 'WKMN');
-});
-
-test('确认放弃后，备战阶段的保存房也被收掉（不会接着撞「你已有一间正在进行对局的房间」）', () => {
+test('建房不再被备战阶段的旧房挡住：直接收掉，不弹「返回存档」', () => {
   const now = Date.now();
   const room = savingBriefingRoom(now);
   const lobby = makeLobby(now, [room]);
   const disposed = [];
   lobby.disposeRoom = (r, why) => { disposed.push({ code: r.code, why }); };
-  // 同上：stub lobby 没有完整的建房依赖，后面会失败；本用例钉的是「放弃那一刻旧房就被收掉」。
-  try { lobby.create({ accountId: 1527, playerId: 'p_new', adminId: true }, { mode: 'coop', discardSaved: true }); } catch { /* 后续依赖缺失，忽略 */ }
-  assert.deepEqual(disposed.map((d) => d.code), ['WKMN'], '旧房必须被收掉');
-  assert.equal(room.seats[0].left, true, '座位要先标成玩家主动放弃（墓碑回填靠它）');
+  // 同上：stub lobby 没有完整的建房依赖，后面会失败；本用例钉的是「旧房被当成空房收掉」。
+  let res;
+  try { res = lobby.create({ accountId: 1527, playerId: 'p_new', adminId: true }, { mode: 'coop' }); } catch { /* 后续依赖缺失，忽略 */ }
+  assert.ok(!res || !res.detail || !String(res.detail).startsWith('saved-run:'), '不能再回到「返回存档 / 放弃并新建」');
+  assert.deepEqual(disposed, [{ code: 'WKMN', why: 'replaced' }], '备战阶段的单人深潜旧房直接收掉');
+});
+
+test('备战房里有人的时候（另一个标签页正在准备）仍按原样拒绝，不拆别人的房', () => {
+  const now = Date.now();
+  const room = savingBriefingRoom(now);
+  room.seats[0].connected = true;
+  const lobby = makeLobby(now, [room]);
+  const disposed = [];
+  lobby.disposeRoom = (r, why) => { disposed.push({ code: r.code, why }); };
+  const res = lobby.create({ accountId: 1527, playerId: 'p_new', adminId: true }, { mode: 'coop' });
+  assert.ok(res && res.error, '有人在准备时不能建房');
+  assert.deepEqual(disposed, [], '不能拆一间还有人在线的房');
 });
 
 test('savedSoloRoomOf：窗口过了 / 自己放弃过 / 多人房都不算', () => {

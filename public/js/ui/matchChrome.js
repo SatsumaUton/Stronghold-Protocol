@@ -15,7 +15,7 @@ import { GuideButton } from './guide.js';
 import { recordQuit } from './stats.js';
 import { t, tParts, N_ } from '../../../shared/i18n.js';
 import { TestMark } from './testConsole.js';
-import { diveSpectatorExit } from './diveWords.js';
+import { diveStartedPub, diveSpectatorExit } from './diveWords.js';
 import { ladderName } from './hud.js';
 
 /**
@@ -319,13 +319,24 @@ export function ExitModal({ open, onClose, solo, onAway }) {
   //   「多人深渊回响只能放弃深潜」——和屏幕上单独显示的「保存并退出」自相矛盾。
   //   这里把「单人深潜」按真人数量（与服务端 soloLikeRun / soloHold 同口径）判一次，供正文与说明块共用。
   const soloRun = solo || (echo && loneHuman);
-  const quitLine = echo && !echoGiveUp
-    ? tParts(w.quitElsewhere, { quit: html`<b class="t-red">${t(w.quit)}</b>` })
-    : soloRun ? t(w.soloQuit) : tParts(w.quitLine, { quit: html`<b class="t-red">${t(w.quit)}</b>` });
+  /**
+   * ★ 2026-12-10（维护者：「保存并退出」在「确认本局信息」/ 准备界面就能点，点完大厅没有恢复对局，
+   *   再建房又报已有保存房间）：备战阶段（确认本局信息 / 策略 / 自选编 / 敌情）`pub.round` 还是 0，
+   *   服务端也还没有回合可存 —— 此时不该给「保存并退出」，只该给「离开房间」（走 quitMatch / g.leave）。
+   *   只有第一回合真正开始后（`diveStartedPub`）才显示保存退出与 24 小时存档说明；
+   *   已经开局的单人深潜保持原样（含 24 小时提示语）。
+   */
+  const runStarted = diveStartedPub(pub);
+  const pregame = echo && !runStarted;
+  const quitLine = pregame
+    ? t('本次深潜还没有开始：离开房间不会结算，也不会留下存档。')
+    : echo && !echoGiveUp
+      ? tParts(w.quitElsewhere, { quit: html`<b class="t-red">${t(w.quit)}</b>` })
+      : soloRun ? t(w.soloQuit) : tParts(w.quitLine, { quit: html`<b class="t-red">${t(w.quit)}</b>` });
   return html`<${Modal} open=${open} onClose=${onClose} tone="red" title=${t(w.title)} micro=${w.micro} width="6.8rem"
     actions=${html`
       <${Button} variant="secondary" onClick=${onClose}>${t('取消')}<//>
-      ${!soloRun ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
+      ${!soloRun && !pregame ? html`<${Button} variant="ice" icon="robot" loading=${busy === 'away'} onClick=${away}>${t('暂离（AI 托管）')}<//>` : null}
       ${/* ★ 2026-12-02 更正（维护者：「深渊回响里弹窗有离开房间按钮，检查并修复」）：
          2026-12-01 曾把「放弃深潜」与「离开房间」拆成两个按钮，想解决「同一按钮按投票状态改含义」
          的困惑。但多出来的「离开房间」会**绕过放弃投票直接退房**（自己和队友都拿不到结算），
@@ -333,7 +344,7 @@ export function ExitModal({ open, onClose, solo, onAway }) {
          现在深潜房**只有「放弃深潜」这一个红色按钮**：文案随投票在 发起 / 同意 / 撤回 之间切换，
          但**含义恒定 —— 都留在对局里，绝不退房**。
          非深潜对局保持上游 0.4.1 原样（一个「离开/放弃」按钮，见下面的 quit）。 */ null}
-      ${echo ? html`<${Button} variant=${echoVote ? 'secondary' : 'danger'} icon=${echoVote ? 'back' : 'exit'} loading=${busy === 'giveup'}
+      ${echo && !pregame ? html`<${Button} variant=${echoVote ? 'secondary' : 'danger'} icon=${echoVote ? 'back' : 'exit'} loading=${busy === 'giveup'}
         onClick=${giveUp}>${echoVote
         ? ((echoVote.agreed || []).includes(myId) ? t('撤回放弃 · 继续深潜') : t('同意放弃'))
         : (String(w.quit || '').includes('放弃') ? t(w.quit) : t('放弃深潜'))}<//>` : null}
@@ -349,22 +360,29 @@ export function ExitModal({ open, onClose, solo, onAway }) {
            深潜主题把 danger 换成了紫色实心按钮，原来的 secondary 是绿灰底，在紫色弹窗里
            和「取消」几乎同色、看不出是个动作。amber 只给这个按钮，不抢放弃按钮的层级。
            窄屏换行由 .modal__actions 的 flex-wrap 兜住，长语言（英/日/韩）也不会再互相压住。 */ null}
-      ${echo
-        ? (loneHuman ? html`<${Button} variant="amber" icon="exit" loading=${busy === 'exit-lobby'}
-            onClick=${exitToLobbyKeepSave}>${t('保存并退出')}<//>` : null)
-        : html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
-            onClick=${quit}>${t(w.quit)}<//>`}`}>
+      ${/* ★ 2026-12-10（维护者：备战界面不该有「保存并退出」）：
+            只有第一回合开始后（`runStarted`）才给保存退出；它必须有 24 小时存档兜底（单人深潜）。 */ null}
+      ${echo && !pregame && loneHuman ? html`<${Button} variant="amber" icon="exit" loading=${busy === 'exit-lobby'}
+            onClick=${exitToLobbyKeepSave}>${t('保存并退出')}<//>` : null}
+      ${/* 备战阶段（确认本局信息 / 策略 / 自选编 / 敌情）：还没开过局，没有存档可存，也没有东西可结算 ——
+            只给「离开房间」（`quitMatch` → g.leave），服务端会把座位标成主动离开并收掉这间空房。 */ null}
+      ${pregame ? html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+            onClick=${quit}>${t('离开房间')}<//>` : null}
+      ${!echo ? html`<${Button} variant="danger" icon="exit" loading=${busy === 'quit'}
+            onClick=${quit}>${t(w.quit)}<//>` : null}`}>
     <div class="exitm">
-      ${soloRun
-        ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
-        : html`<p>${tParts('{away}：由 AI 托管你的席位（自动部署、准备与选择），随时可以返回。', { away: html`<b class="t-ice">${t('暂离')}</b>` })}</p>
+      ${pregame
+        ? html`<p>${quitLine}</p>`
+        : soloRun
+          ? html`<p>${t(w.soloRest)}</p><p class="t-lo">${quitLine}</p>`
+          : html`<p>${tParts('{away}：由 AI 托管你的席位（自动部署、准备与选择），随时可以返回。', { away: html`<b class="t-ice">${t('暂离')}</b>` })}</p>
                <p>${quitLine}</p>`}
-      ${echo && loneHuman ? html`<div class="exitm__save" role="note">
+      ${echo && loneHuman && !pregame ? html`<div class="exitm__save" role="note">
       <b class="exitm__save-t">${t('退出到大厅不会丢掉这次深潜')}</b>
       <span class="exitm__save-d">${t('单人深渊回响有 24 小时存档：点「保存并退出」即可手动回大厅，下次进「深渊回响」可以接着打（直接关页面也一样会保留）。')}</span>
       <span class="exitm__save-hard">${t('只有点「放弃深潜」才会结算并结束这次深潜。')}</span>
     </div>` : null}
-    ${echo && !loneHuman ? html`<div class="exitm__save" role="note">
+    ${echo && !loneHuman && !pregame ? html`<div class="exitm__save" role="note">
       <b class="exitm__save-t">${t('多人深渊回响只能放弃深潜')}</b>
       <span class="exitm__save-d">${t('和队友一起的深潜没有单人存档，要结束只能发起「放弃深潜」并由所有存活玩家同意。')}</span>
     </div>` : null}
