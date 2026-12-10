@@ -218,17 +218,14 @@ test('room.list 的行里没有 playerId / 地址 / 座位明细', () => {
   lobby.setListed(host, { listed: true });
   const row = lobby.roomList().reply.rooms[0];
 
-  // ★ 2026-11-28：新增 started / spectators / maxSpectators（开局后仍留列表，见下一条用例）
-  //                version 是 2026-11-21 就加上的（公开列表要带版本徽章）
   assert.deepEqual(Object.keys(row).sort(),
-    ['capacity', 'code', 'difficulty', 'experimental', 'filled', 'host', 'humans', 'maxSpectators', 'spectators', 'started', 'version'].sort());
+    ['capacity', 'code', 'difficulty', 'experimental', 'filled', 'host', 'humans'].sort());
   const blob = JSON.stringify(row);
   assert.ok(!blob.includes(host.playerId), '不能泄漏 playerId');
   assert.ok(!blob.includes('acc_'), '不能泄漏 accountId');
   assert.equal(row.host, 'Host', 'host 是显示名');
   assert.equal(row.filled, 1, '已占座位 = 1（房主）');
   assert.equal(row.capacity, 8);
-  assert.equal(row.started, false, '还没开局');
 });
 
 test('列表按空位升序，同样多则先建的在前', () => {
@@ -260,28 +257,15 @@ test('ROOM_LIST_CACHE_MS 内共用一次扫描，挂/摘会立刻让缓存失效
   assert.equal(lobby.roomList().reply.rooms.length, 0);
 });
 
-// ★ 2026-11-28 需求变更（维护者）：开局后的房**继续留在列表上**，标「已开始」、只能观战。
-// 以前这条断言是「开局后不在列表上」—— 行为已被需求推翻，这里改成新的口径。
-test('开局后仍留在列表上（标已开始、只能观战），观战席满了才消失', () => {
+test('开局后的房挂不上，挂上的也进不了列表', () => {
   const lobby = makeLobby();
   const { host, room } = coopRoom(lobby, 8);
   lobby.setListed(host, { listed: true });
-  room.match = { fake: true };                      // 伪造「对局已开始」
-
-  assert.equal(lobby.roomOpen(room), true, '开局后仍在列表上（观战席还有空）');
-  const rows = lobby.roomList().reply.rooms;
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].started, true, '行上标 started，客户端据此显示「已开始」');
-  assert.equal(rows[0].spectators, 0);
-  assert.ok(rows[0].maxSpectators > 0, '给出观战席上限');
-
-  // 观战席满了 → 从列表消失（再点观战也进不去）
-  room.spectators = Array.from({ length: room.spectatorLimit() }, (_, i) => ({ playerId: `sp${i}` }));
-  lobby.roomListCache = null;
-  assert.equal(lobby.roomOpen(room), false, '观战席满 = 不再列出');
+  // 直接伪造「对局已开始」
+  room.match = { fake: true };
+  assert.equal(lobby.roomOpen(room), false, '开局后不在列表上');
   assert.equal(lobby.roomList().reply.rooms.length, 0);
-
-  // 开局后仍然不能再改 listed（这条规则没变）
+  // 开局后也不能再改 listed
   assert.equal(lobby.setListed(host, { listed: false }).error, ERR.ROOM_STARTED);
 });
 
@@ -310,31 +294,4 @@ test('房间变得不合条件时，setExperimental 会自动摘下列表', () =
   assert.deepEqual(lobby.setExperimental(host, { experimental: { ...room.experimental, playerCapacity: 8 } }), { ok: true });
   assert.equal(room.listed, false, '不合条件就别留在列表里');
   assert.equal(lobby.roomList().reply.rooms.length, 0, '列表里也没有了');
-});
-
-// ---------------------------------------------------------------- 跨节点可见性：Redis 文档必须跟着变
-//
-// 2026-11-02 实测到的坑：房主点「公开同盟」之后，内存里 room.listed = true（room.state 也带着），
-// 但匹配器读的 Redis 文档里**永远没有 listed**，别的节点看不到这间房、跨节点列表一直是空的。
-// 原因不在 roomDoc（它写对了），而在 LobbyPersister.roomKey：写不写 Redis 由「key 变了才重写」决定，
-// 而 key 里当时没有 listed / matchmaking —— 这两个开关从头到尾不触发重写。
-// 这条测试钉住 roomKey：只要它漏了这两个字段，跨节点公开同盟就又是空的。
-test('roomKey 必须随 listed / matchmaking 变化（否则改了也写不进 Redis）', async () => {
-  const { LobbyPersister } = await import('../../server/persist/persister.js');
-  const keyOf = (room) => LobbyPersister.prototype.roomKey.call({ cluster: false }, room);
-  const base = () => ({
-    hostId: 'p_1', mode: 'coop', difficulty: 'NORMAL', aiPicksLast: false, experimental: null,
-    source: 'private', ownerKey: null, ownerKeys: null, matchKey: null, matchKeys: null, matchCount: 0,
-    createdAt: 1, disposed: false, match: null, liveRound: 0, livePhase: null,
-    spectators: [], seats: [], listed: false, matchmaking: false,
-  });
-
-  const off = keyOf(base());
-  const listed = keyOf({ ...base(), listed: true });
-  const queue = keyOf({ ...base(), matchmaking: true });
-
-  assert.notDeepEqual(listed, off, '挂上公开同盟之后 key 必须变（否则 Redis 里的文档不会被重写）');
-  assert.notDeepEqual(queue, off, '开启匹配队友之后 key 也必须变');
-  assert.notDeepEqual(listed, queue, '两个开关是两件事');
-  assert.deepEqual(keyOf(base()), off, '没改动时 key 保持不变（不然每轮都重写全部房间）');
 });

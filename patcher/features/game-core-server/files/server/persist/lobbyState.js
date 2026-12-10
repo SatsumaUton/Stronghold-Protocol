@@ -171,6 +171,10 @@ export function roomDoc(room, matchRef, sessionOf) {
     ...(typeof room.modeId === 'string' && room.modeId ? { modeId: room.modeId } : {}),
     ttlMs: room.ttlMs, noExpire: room.noExpire === true, adminCreated: room.adminCreated === true,
     matchLive: !!room.match, liveRound: room.liveRound | 0, livePhase: room.livePhase || null,
+    // ★ 2026-12-10：这间深潜**真的开过局**（第一回合开始过）。`liveRound` 在 onMatchEnd 会被清零，
+    //   而「保存中」的判定要跨越对局结束 / 重启，所以单独存一个不会被清掉的标记。
+    //   备战阶段（确认本局信息 / 策略 / 自选编 / 敌情）不写它，房间存档与以前逐字节一致。
+    ...(room.runStarted === true ? { runStarted: true } : {}),
     // 「最后一个真人是什么时候走的」（维护者 2026-11-09）：`sweepOldRooms` 的僵尸房兜底拿它当 `since`，
     // 而它以前**没有进存档** —— 重启后恒为 0，`since` 就退到 `restoredAt`（= 重启那一刻），
     // 于是「保存中」的房间在重启后只剩 15 分钟，日志里是
@@ -516,6 +520,14 @@ function roomFrom(r, sessions, lobby, now) {
   //   而控制台的 `started` 仍按 `matchLive` 判成 true → 显示「准备中」，回合数却是 0/空。
   //   这里在读档重建的这一刻就把它归零：对局真的恢复了，`startMatch` 会重新写这些字段。
   //   （`liveRound` / `livePhase` 同理 —— 它们描述的是「活着的对局进度」，重建时还没有。）
+  // ★ 2026-12-10：但「这局开没开过」不能被一起抹掉 —— 24 小时保存要在重启后仍然认得出它。
+  //   新文档直接带 `runStarted`；旧文档（部署这一版之前写的）从持久化字段推断：
+  //     · `liveRound > 0` / `soloHold.round > 0` —— 打到过第一回合；
+  //     · `soloHold` 存在且 `matchLive === false` —— 对局已结束的保存房（旧文档没有 round）。
+  //   备战阶段的旧文档是 `matchLive: true` 且 0 回合，仍然算「没开过」，不会变成假存档。
+  room.runStarted = r.runStarted === true
+    || (Number.isSafeInteger(Number(r.liveRound)) && Number(r.liveRound) > 0)
+    || (plain(r.soloHold) && (Number(r.soloHold.round) > 0 || r.matchLive === false));
   room.liveRound = 0;
   room.livePhase = null;
   room.matchKey = null;
@@ -582,6 +594,10 @@ function fallbackRoom(r, lobby, now) {
     room.matchCount = Number.isSafeInteger(r.matchCount) ? r.matchCount : 0;
     // ★ 2026-12-01（同 roomFrom：控制台「准备中但回合数没了」）：兜底重建也把对局进度归零 ——
     //   文档里的 `matchLive` / `liveRound` 是**写档那一刻**的旧值，重建出来的房间此刻还没有对局。
+    //   同 roomFrom：开没开过局另存，不随对局进度清零（旧文档按 soloHold/liveRound/matchLive 推断）。
+    room.runStarted = r.runStarted === true
+      || (Number.isSafeInteger(Number(r.liveRound)) && Number(r.liveRound) > 0)
+      || (plain(r.soloHold) && (Number(r.soloHold.round) > 0 || r.matchLive === false));
     room.liveRound = 0;
     room.livePhase = null;
     room.matchKey = null;

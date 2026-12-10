@@ -19,6 +19,34 @@
 export const SOLO_HOLD_FALLBACK_SEC = 86_400;
 
 /**
+ * 这间深潜房**真的开过局**吗（第一回合开始过）。
+ *
+ * ★ 2026-12-10（维护者：在「确认本局信息」/ 准备界面点「保存并退出」，大厅没有恢复对局，再建房又
+ *   报「已有保存房间」）：以前 24 小时保存的判据只要求「深潜房 + 1 个真人 + 他离线」——
+ *   而**备战阶段**（INFO_CHECK / 策略 / 自选编 / 敌情，`m.public.round` 仍是 0）就已经满足这些条件。
+ *   于是在「确认本局信息」界面点保存退出，服务端会把这间**一层都没打**的房当成「保存中的深潜」：
+ *     · 大厅 / `/api/account/room` 要么看不见它（文档还没落盘），要么拿它当恢复目标；
+ *     · 建房又被同一账号的这间「存档房」挡住 —— 玩家既回不去也建不了新房。
+ *   现在「保存」只认真正开始过的局：
+ *     · `runStarted` —— 第一回合的 `m.public` 到达时置位（随房间文档持久化，重启后仍记得）；
+ *     · 内存里的 `liveRound > 0`（活着的对局）；
+ *     · 已结束的对局看 `lastSummary.roundsPassed`（深潜里就是到达的深度）；
+ *     · 崩溃续玩的检查点看它自己的 `round`。
+ *   备战阶段的房一律不算保存房 —— 它本来也没有任何进度可存。
+ *
+ * @param {any} room
+ * @returns {boolean}
+ */
+export function diveStarted(room) {
+  if (!room || room.disposed) return false;
+  if (room.runStarted === true) return true;
+  if (Number(room.liveRound) > 0) return true;
+  if (Number(room.lastSummary && room.lastSummary.roundsPassed) > 0) return true;
+  if (Number(room.savedCheckpoint && room.savedCheckpoint.round) > 0) return true;
+  return false;
+}
+
+/**
  * 座位是**玩家自己放弃的**（不是被系统移出的）—— 取 `seat.leftReason`（见 lobby.removeMember 的 opts.reason）。
  *
  * ★ 2026-11-29（维护者：「还是需要享受单人可以保存24小时的功能的」）：
@@ -46,6 +74,8 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
   // 深潜房在协议里是 `mode:'coop'` + `variant:'deepecho'`（见 lobbyState.roomDoc 的 variant 注释）——
   // 两个条件都要，别让一个只带 variant 的怪文档在控制台上标出「保存中」。
   if (!room || room.disposed || room.mode !== 'coop' || room.variant !== 'deepecho' || !room.match) return null;
+  // ★ 2026-12-10：备战阶段（还没开第一回合）不是「保存中的深潜」，见 diveStarted。
+  if (!diveStarted(room)) return null;
   const active = typeof room.activeHumans === 'function' ? room.activeHumans() : [];
   // ★ 2026-11-29（维护者：保存中的深潜房重启后就消失）：
   //   以前这里 `activeHumans().length !== 1` 直接 return null —— 而**重启后座位会被标成 left**
@@ -108,6 +138,9 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
 export function savedRunHoldOf(room, fallbackSec = SOLO_HOLD_FALLBACK_SEC, now = Date.now()) {
   if (!room || room.disposed) return null;
   if (room.mode !== 'coop' || room.variant !== 'deepecho') return null;
+  // ★ 2026-12-10：没开过局的深潜房（确认本局信息 / 策略 / 自选编 / 敌情）不产生 24 小时保存，
+  //   否则在备战界面点「保存并退出」就会留下一个挡住建房的假存档。见 diveStarted。
+  if (!diveStarted(room)) return null;
   const seats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
   if (seats.length === 0) return null;
   if (seats.length > 1) return null;                  // 多人局没有「保存单人房」

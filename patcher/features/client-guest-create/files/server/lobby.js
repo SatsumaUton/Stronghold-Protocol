@@ -289,7 +289,7 @@ import { msg, wireMessage } from '../shared/i18n.js';
 import { DEFAULT_VERSION, echoVersionSupported, versionById, versionSlug } from '../shared/versions.js';
 import { CARD_ROSTER, cardEntries, parseCardRoster } from '../shared/cardRoster.js';
 import { parseTestModeEnv, testModeGate, unrecognizedTestMode } from './testMode.js';
-import { holdLeftText, SOLO_HOLD_FALLBACK_SEC, savedRunHoldOf, soloHoldConflictDetail, soloHoldOf } from './soloHold.js';
+import { diveStarted, holdLeftText, SOLO_HOLD_FALLBACK_SEC, savedRunHoldOf, soloHoldConflictDetail, soloHoldOf } from './soloHold.js';
 
 /** Room code alphabet: uppercase letters without I and O (and no digits, so no 0/1). */
 export const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -1553,6 +1553,31 @@ export class Lobby {
    * @param {Room} room
    */
   /**
+   * 这间房能不能像「空房」一样在同一个账号建房时直接收掉：**单人深潜 + 还没开过局 + 没人在线**。
+   *
+   * ★ 2026-12-10（维护者：在「确认本局信息」点「保存并退出」后，再建房报「已有一间正在进行对局的房间」）：
+   *   备战阶段 `room.match` 已经建好（开局那一刻就存在），所以 `create()` 里原来那句
+   *   `if (prior.match) return fail(...)` 会把玩家永远挡在门外 —— 他既没有恢复入口，也建不了新房。
+   *   而备战阶段的房没有回合、没有结算、也没有存档（`diveStarted` 为 false），收掉它不会损失任何东西。
+   *
+   * 判据刻意很窄：
+   *   * `coop + deepecho`（深潜房），且 `diveStarted` 为 false（第一回合还没开始）；
+   *   * 最多 1 个真人座位（多人局不替别人做决定）；
+   *   * 房间里没有任何**在线**的真人（另一个标签页正在备战时不动它，仍按原样拒绝）。
+   * @param {any} room
+   * @returns {boolean}
+   */
+  unstartedSoloRoom(room) {
+    if (!room || room.disposed) return false;
+    if (room.mode !== 'coop' || room.variant !== 'deepecho') return false;
+    if (diveStarted(room)) return false;
+    const seats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+    if (seats.length > 1) return false;
+    if (seats.some((s) => !s.left && s.connected === true)) return false;
+    return true;
+  }
+
+  /**
    * 该会话账号在本节点已经拥有的房间（不含正在被创建的那间）。
    * 「一个账号同时只能有一间房」的判据（维护者 2026-12-02）。座位上的 accountId 由落座时写入；
    * 会话自身的 accountId 也要算 —— 换设备接管后座位上的 accountId 可能还没刷新。
@@ -1998,7 +2023,9 @@ case 'room.list': return this.roomList(msg);
     //   ⚠ 存档守卫已经在上面，所以这里收掉的 prior 一定不是「保存中的单人深潜房」。
     const prior = this.oneRoomPerAccount(session);
     if (prior) {
-      if (prior.match) return fail(ERR.BAD_MSG, msg('你已有一间正在进行对局的房间，请先结束或离开它'));
+      // ★ 2026-12-10：备战阶段（还没开第一回合）的单人深潜房没有存档可丢，直接收掉。
+      //   见 unstartedSoloRoom：多人 / 有人在线的房仍然按原样拒绝。
+      if (prior.match && !this.unstartedSoloRoom(prior)) return fail(ERR.BAD_MSG, msg('你已有一间正在进行对局的房间，请先结束或离开它'));
       try { this.disposeRoom(prior, 'replaced'); } catch { /* ignore */ }
     }
     // 跨节点（2026-12-02）：本节点没有，但该账号在**别的节点**上可能还有一间。
@@ -4876,6 +4903,9 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     if (msg.t === 'm.public') {
       const r = Number(msg.round);
       if (Number.isSafeInteger(r) && r >= 0) room.liveRound = r;
+      // ★ 2026-12-10：第一回合的 m.public 一到，这间深潜就算「真的开过局」（见 soloHold.js diveStarted）。
+      //   备战阶段（round 0）不算；这个标记随房间文档持久化，重启后 24 小时保存仍认得出来。
+      if (Number.isSafeInteger(r) && r > 0) room.runStarted = true;
       if (typeof msg.phase === 'string') room.livePhase = msg.phase;
       /**
        * ★ 2026-12-01（维护者：「房间被清理了记录依然要提交到排行榜，而且要有排行榜需要的内容」）：

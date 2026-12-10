@@ -24,6 +24,20 @@ export const isDiveResult = (res) => res?.variant === 'deepecho';
 /** The room is a dive room? (room.state.variant, mode:'coop'). */
 export const isDiveRoom = (room) => room?.variant === 'deepecho';
 
+/**
+ * 这局深潜**真的开始了**吗（第一回合已经开始过）—— 只看对局公开帧的 `round`。
+ *
+ * ★ 2026-12-10（维护者：在「确认本局信息」/ 准备界面就能点「保存并退出」）：备战阶段
+ *   （INFO_CHECK → 策略 BAND_DRAFT → 自选编 CUSTOM_CHECK → 敌情 BATTLE_CHECK）`pub.round` 一直是 0，
+ *   服务端也还没有任何回合可存。此时给「保存并退出」只会留下一个**假的 24 小时存档**，
+ *   玩家回大厅没有恢复对局，再建房又被同一账号的旧房挡住。
+ *   与服务端 `server/soloHold.js` 的 `diveStarted` 同口径（服务端另有 runStarted / lastSummary 兜底）。
+ * @param {any} pub m.public
+ * @returns {boolean}
+ */
+export const diveStartedPub = (pub) => !!pub && Number(pub.round) > 0;
+
+
 /** 「同盟成员」/「深潜成员」 */
 export const diveTeam = (dive) => (dive ? t('深潜成员') : t('同盟成员'));
 /** 「同盟通过回合」/「深潜通过回合」 */

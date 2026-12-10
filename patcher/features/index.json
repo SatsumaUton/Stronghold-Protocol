@@ -7,7 +7,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "server/http/config.js",
@@ -24,7 +24,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "server/match/aiDigest.js",
@@ -386,7 +386,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "server/phaseMetrics.js",
@@ -403,7 +403,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "shared/playerCapacity.js",
@@ -489,7 +489,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       }
     ]
   },
@@ -511,7 +511,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       }
     ]
   },
@@ -548,7 +548,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "server/net.js",
@@ -568,7 +568,7 @@
       {
         "path": "test/match/room-list.test.js",
         "baseExists": false,
-        "customBytes": 16573
+        "customBytes": 13471
       },
       {
         "path": "test/match/lobby-doc-listed.test.js",
@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 2302
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1804,7 +1804,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "server/match/aiDigest.js",
@@ -2344,7 +2344,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 44747
+        "customBytes": 46297
       },
       {
         "path": "server/persist/node.js",
@@ -4469,7 +4469,7 @@
       {
         "path": "server/soloHold.js",
         "baseExists": false,
-        "customBytes": 11650
+        "customBytes": 13829
       },
       {
         "path": "server/stateTransport.js",
@@ -5132,22 +5132,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332173
+        "customBytes": 332357
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 384871
+        "customBytes": 385085
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371083
+        "customBytes": 371305
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317700
+        "customBytes": 317869
       },
       {
         "path": "public/manifest.json",
@@ -5506,7 +5506,7 @@
       {
         "path": "public/js/ui/diveWords.js",
         "baseExists": false,
-        "customBytes": 8486
+        "customBytes": 9312
       },
       {
         "path": "public/js/ui/diyModel.js",
@@ -5776,7 +5776,7 @@
       {
         "path": "public/js/ui/matchChrome.js",
         "baseExists": true,
-        "customBytes": 28131
+        "customBytes": 29764
       },
       {
         "path": "public/js/ui/matchEnemies.js",
@@ -7838,22 +7838,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332173
+        "customBytes": 332357
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 384871
+        "customBytes": 385085
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371083
+        "customBytes": 371305
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317700
+        "customBytes": 317869
       },
       {
         "path": "public/js/assets.js",
@@ -7978,7 +7978,7 @@
       {
         "path": "public/js/ui/diveWords.js",
         "baseExists": false,
-        "customBytes": 8486
+        "customBytes": 9312
       },
       {
         "path": "public/js/ui/echoBlessing.js",
@@ -8073,7 +8073,7 @@
       {
         "path": "public/js/ui/matchChrome.js",
         "baseExists": true,
-        "customBytes": 28131
+        "customBytes": 29764
       },
       {
         "path": "public/js/ui/matchEnemies.js",
@@ -8138,7 +8138,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 382204
+        "customBytes": 384284
       },
       {
         "path": "server/match/Match.js",
@@ -8378,7 +8378,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 44747
+        "customBytes": 46297
       },
       {
         "path": "server/persist/persister.js",
@@ -8458,7 +8458,7 @@
       {
         "path": "server/soloHold.js",
         "baseExists": false,
-        "customBytes": 11650
+        "customBytes": 13829
       },
       {
         "path": "shared/constants.js",
@@ -8525,22 +8525,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332173
+        "customBytes": 332357
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 384871
+        "customBytes": 385085
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371083
+        "customBytes": 371305
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317700
+        "customBytes": 317869
       }
     ]
   },
@@ -8809,22 +8809,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332173
+        "customBytes": 332357
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 384871
+        "customBytes": 385085
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371083
+        "customBytes": 371305
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317700
+        "customBytes": 317869
       },
       {
         "path": "public/download/stronghold-android.apk",
