@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2302
+        "customBytes": 2437
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1492,7 +1492,7 @@
       {
         "path": "server/match/match/settle.js",
         "baseExists": true,
-        "customBytes": 14949
+        "customBytes": 14783
       },
       {
         "path": "server/match/match/setupVote.js",
@@ -1522,7 +1522,7 @@
       {
         "path": "server/match/match/views.js",
         "baseExists": true,
-        "customBytes": 40228
+        "customBytes": 40255
       },
       {
         "path": "server/match/match/watch.js",
@@ -2154,7 +2154,7 @@
       {
         "path": "server/match/match/settle.js",
         "baseExists": true,
-        "customBytes": 14949
+        "customBytes": 14783
       },
       {
         "path": "server/match/match/setupVote.js",
@@ -2184,7 +2184,7 @@
       {
         "path": "server/match/match/views.js",
         "baseExists": true,
-        "customBytes": 40228
+        "customBytes": 40255
       },
       {
         "path": "server/match/match/watch.js",
@@ -8303,7 +8303,7 @@
       {
         "path": "server/match/match/settle.js",
         "baseExists": true,
-        "customBytes": 14949
+        "customBytes": 14783
       },
       {
         "path": "server/match/match/setupVote.js",
@@ -8328,7 +8328,7 @@
       {
         "path": "server/match/match/views.js",
         "baseExists": true,
-        "customBytes": 40228
+        "customBytes": 40255
       },
       {
         "path": "server/match/player/economy.js",
