@@ -38,8 +38,6 @@ import { progressLabel } from '../itemProgress.js';
 import { garrisonText, itemText } from './showTags.js';
 import { BondTimers } from './bondTimers.js';
 import { bondDisplay } from './bondStrip.js';
-// 盟约投影的说明要按「策略替换后的效果」解析（维护者 2026-11-21）：与盟约条 / 战斗同一条效果
-import { bondEffectRecord } from './bondEffect.js';
 import { useEffect, useMemo } from '../../vendor/hooks.module.v2.js';
 import { Button, Icon, MicroLabel, TierChip, confirmDialog, html, useTicker } from './components.js';
 import { BondGlyph, GIcon, Img, OperatorImage, RichText, TokenAvatar, UnitThumb, diyToken } from './gameComponents.js';
@@ -262,8 +260,13 @@ export function MorphGrantLine({ item, off = null, carried = null, mode = 'offic
 
 /**
  * 「盟约投影」的效果条目（维护者 2026-11-06）：拿到投影后，场上每个己方干员都算该核心盟约的成员 ——
- * 卡面上要像变形同构体那样有一条说明：「盟约投影：视为【X】成员」+ 这条盟约的效果原文。
+ * 卡面上要像变形同构体那样有一条说明：「盟约投影：视为【X】成员」。
  * 本来不属于该盟约的干员都挂（见 ChessDetail 的 projectedBond）：场上写「生效中」，没上场写「部署后生效」。
+ *
+ * ★ 2026-12-10（维护者：只收掉效果原文）：这条说明不再附上盟约的效果原文 —— 文字与当前档位 /
+ *   策略替换 / 投影自己的 desc 之间的对应关系玩家读起来只会更乱，效果看盟约条即可。
+ *   服务端 `_echoProjectionInfo` 仍照旧给 `desc` / `effectId`（buff 栏 / 已获祝福 / 战斗都在用），
+ *   只是干员卡这里不再渲染。
  *
  * ★ 2026-11-30（维护者：整备区的干员在干员信息界面里还有盟约投影的描述，应该没有）：
  *   ChessDetail 现在**只在场上**给这类干员挂这条说明（`onBoard` 条件回到了调用点）。
@@ -275,19 +278,10 @@ export function MorphGrantLine({ item, off = null, carried = null, mode = 'offic
 export function ProjectionLine({ projection, bondId, onBoard = true }) {
   const bond = data.lookup('bonds', bondId);
   if (!projection || !bond) return null;
-  // ★ 2026-11-21（玩家：选了「裁度」这类策略后，这里的说明还是规程原文）：
-  //   投影可能带 `effectId`（服务端按该玩家的策略替换算出来的，见 echoPhase._echoProjectionInfo）。
-  //   有它就按那条效果解析文字 —— 和盟约条 / 战斗用的是同一条效果；没有再退回投影自带的 desc。
-  const swapped = typeof projection.effectId === 'string' && projection.effectId
-    ? bondEffectRecord(bond, data.lookup('effects', projection.effectId), 0)
-    : null;
-  // 投影自带的说明拿不到时用盟约原文兜底（第三条数据源只有 id）
-  const desc = (swapped ? swapped.effectDescRaw || swapped.effectDesc || swapped.desc : null)
-    || projection.desc || bond.descRaw || bond.desc || '';
   // 维护者 2026-11-07 晚：投影不再强制「满档」—— 场上一名干员算一个成员（同名只算一个），
   // 激活 / 档位按原版人数门槛走，所以这里只说「视为成员」，档位由盟约条自己显示。
   return html`<p class=${cx('dhint', 'dhint--morph', 'is-worn')} data-projection=${bondId}>
-    <${Icon} name="info" /><span>${t('盟约投影：视为【{bond}】盟约成员', { bond: bond.name })}<span class="dmorph__tag is-on">${onBoard ? t('生效中') : t('部署后生效')}</span>${desc ? html`<br /><${RichText} text=${desc} />` : null}</span>
+    <${Icon} name="info" /><span>${t('盟约投影：视为【{bond}】盟约成员', { bond: bond.name })}<span class="dmorph__tag is-on">${onBoard ? t('生效中') : t('部署后生效')}</span></span>
   </p>`;
 }
 
