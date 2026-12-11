@@ -7,7 +7,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       },
       {
         "path": "server/http/config.js",
@@ -24,7 +24,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       },
       {
         "path": "server/match/aiDigest.js",
@@ -194,7 +194,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 81293
+        "customBytes": 81912
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -234,7 +234,7 @@
       {
         "path": "server/match/snapshot.js",
         "baseExists": true,
-        "customBytes": 46099
+        "customBytes": 46408
       },
       {
         "path": "server/match/StubMatch.js",
@@ -271,7 +271,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 141108
+        "customBytes": 150527
       },
       {
         "path": "matchmaker/check-mail.mjs",
@@ -311,12 +311,12 @@
       {
         "path": "matchmaker/public/account-title.js",
         "baseExists": false,
-        "customBytes": 54056
+        "customBytes": 54261
       },
       {
         "path": "matchmaker/public/admin.html",
         "baseExists": false,
-        "customBytes": 105372
+        "customBytes": 107655
       },
       {
         "path": "matchmaker/public/client.js",
@@ -371,7 +371,7 @@
       {
         "path": "matchmaker/server.js",
         "baseExists": false,
-        "customBytes": 66777
+        "customBytes": 69286
       },
       {
         "path": "matchmaker/test/feedback.test.cjs",
@@ -386,7 +386,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       },
       {
         "path": "server/phaseMetrics.js",
@@ -403,7 +403,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       },
       {
         "path": "shared/playerCapacity.js",
@@ -489,7 +489,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       }
     ]
   },
@@ -511,7 +511,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       }
     ]
   },
@@ -548,12 +548,12 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       },
       {
         "path": "server/net.js",
         "baseExists": true,
-        "customBytes": 60695
+        "customBytes": 60970
       },
       {
         "path": "shared/constants.js",
@@ -676,7 +676,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 141108
+        "customBytes": 150527
       },
       {
         "path": "dashboard/announce.png",
@@ -836,7 +836,7 @@
       {
         "path": "dashboard/public/app.js",
         "baseExists": false,
-        "customBytes": 76524
+        "customBytes": 76702
       },
       {
         "path": "dashboard/public/index.html",
@@ -1307,7 +1307,7 @@
       {
         "path": "server/match/host/proxy.js",
         "baseExists": true,
-        "customBytes": 17596
+        "customBytes": 17779
       },
       {
         "path": "server/match/invariants.js",
@@ -1372,7 +1372,7 @@
       {
         "path": "server/match/match/echoBoard.js",
         "baseExists": false,
-        "customBytes": 12283
+        "customBytes": 16964
       },
       {
         "path": "server/match/match/echoBounty.js",
@@ -1427,7 +1427,7 @@
       {
         "path": "server/match/match/infra.js",
         "baseExists": true,
-        "customBytes": 9467
+        "customBytes": 9529
       },
       {
         "path": "server/match/match/intents.js",
@@ -1467,7 +1467,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 42449
+        "customBytes": 43120
       },
       {
         "path": "server/match/match/platform.js",
@@ -1532,7 +1532,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 81293
+        "customBytes": 81912
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -1632,7 +1632,7 @@
       {
         "path": "server/match/snapshot.js",
         "baseExists": true,
-        "customBytes": 46099
+        "customBytes": 46408
       },
       {
         "path": "server/match/StubMatch.js",
@@ -1779,7 +1779,7 @@
       {
         "path": "server/http/routes.js",
         "baseExists": true,
-        "customBytes": 25844
+        "customBytes": 26035
       },
       {
         "path": "server/http/static.js",
@@ -1804,7 +1804,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 389053
       },
       {
         "path": "server/match/aiDigest.js",
@@ -1969,7 +1969,7 @@
       {
         "path": "server/match/host/proxy.js",
         "baseExists": true,
-        "customBytes": 17596
+        "customBytes": 17779
       },
       {
         "path": "server/match/invariants.js",
@@ -2034,7 +2034,7 @@
       {
         "path": "server/match/match/echoBoard.js",
         "baseExists": false,
-        "customBytes": 12283
+        "customBytes": 16964
       },
       {
         "path": "server/match/match/echoBounty.js",
@@ -2089,7 +2089,7 @@
       {
         "path": "server/match/match/infra.js",
         "baseExists": true,
-        "customBytes": 9467
+        "customBytes": 9529
       },
       {
         "path": "server/match/match/intents.js",
@@ -2129,7 +2129,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 42449
+        "customBytes": 43120
       },
       {
         "path": "server/match/match/platform.js",
@@ -2194,7 +2194,7 @@
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 81293
+        "customBytes": 81912
       },
       {
         "path": "server/match/operatorTraits.js",
@@ -2294,7 +2294,7 @@
       {
         "path": "server/match/snapshot.js",
         "baseExists": true,
-        "customBytes": 46099
+        "customBytes": 46408
       },
       {
         "path": "server/match/StubMatch.js",
@@ -2324,7 +2324,7 @@
       {
         "path": "server/net.js",
         "baseExists": true,
-        "customBytes": 60695
+        "customBytes": 60970
       },
       {
         "path": "server/packs.js",
@@ -2344,7 +2344,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 46297
+        "customBytes": 46418
       },
       {
         "path": "server/persist/node.js",
@@ -2354,7 +2354,7 @@
       {
         "path": "server/persist/persister.js",
         "baseExists": true,
-        "customBytes": 57522
+        "customBytes": 57701
       },
       {
         "path": "server/persist/store.js",
@@ -5132,22 +5132,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332357
+        "customBytes": 332583
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385085
+        "customBytes": 385395
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371305
+        "customBytes": 371558
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317869
+        "customBytes": 318095
       },
       {
         "path": "public/manifest.json",
@@ -5351,7 +5351,7 @@
       {
         "path": "public/js/ui/adminTools.js",
         "baseExists": false,
-        "customBytes": 48865
+        "customBytes": 48905
       },
       {
         "path": "public/js/ui/aiTakeover.js",
@@ -6323,7 +6323,7 @@
       {
         "path": "public/js/screens/authGate.js",
         "baseExists": false,
-        "customBytes": 17897
+        "customBytes": 18708
       },
       {
         "path": "public/js/screens/authSession.js",
@@ -7037,7 +7037,7 @@
       {
         "path": "public/css/screens/game-reghud.css",
         "baseExists": false,
-        "customBytes": 36746
+        "customBytes": 37846
       },
       {
         "path": "public/css/screens/game-shop-canvas.css",
@@ -8298,7 +8298,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 42449
+        "customBytes": 43120
       },
       {
         "path": "server/match/match/platform.js",
@@ -8368,7 +8368,7 @@
       {
         "path": "server/match/snapshot.js",
         "baseExists": true,
-        "customBytes": 46099
+        "customBytes": 46408
       },
       {
         "path": "server/match/waves.js",
@@ -8393,7 +8393,7 @@
       {
         "path": "server/persist/persister.js",
         "baseExists": true,
-        "customBytes": 57522
+        "customBytes": 57701
       },
       {
         "path": "server/sim/Battle.js",
@@ -8520,7 +8520,7 @@
       {
         "path": "matchmaker/server.js",
         "baseExists": false,
-        "customBytes": 66777
+        "customBytes": 69286
       },
       {
         "path": "public/js/ui/feedbackNotice.js",
@@ -8540,22 +8540,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332357
+        "customBytes": 332583
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385085
+        "customBytes": 385395
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371305
+        "customBytes": 371558
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317869
+        "customBytes": 318095
       }
     ]
   },
@@ -8824,22 +8824,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332357
+        "customBytes": 332583
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385085
+        "customBytes": 385395
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371305
+        "customBytes": 371558
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 317869
+        "customBytes": 318095
       },
       {
         "path": "public/download/stronghold-android.apk",
@@ -8871,7 +8871,7 @@
       {
         "path": "public/js/screens/authGate.js",
         "baseExists": false,
-        "customBytes": 17897
+        "customBytes": 18708
       },
       {
         "path": "public/js/ui/authGateHost.js",
