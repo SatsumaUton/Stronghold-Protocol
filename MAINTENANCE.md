@@ -10440,3 +10440,23 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点；刷新页面即可看到新的数值。
 
+### 9.112 深渊回响：出怪分批（手机不卡）+ 清场即结算（2026-12-12）
+
+现场（玩家）：
+1. 出怪一多手机就卡——231 层 1239 只，旧行为是 `_processSpawns` 在一个 tick 里把**所有已到时间**的排队怪都放出来；场面一清空，积压的几百只同帧入场。
+2. 怪都打完了却要等计时器才结算——120 秒出怪窗口把剩下的怪排在未来的时间点，`_checkEnd` 必须等 `_pending` 清空，于是空场干等。
+
+修正（只作用于**深潜普通场**，普通 / boss / 隐秘核心场不变）：
+- `server/match/match/combat.js` 的 spec flags 新增 `echoSpawnCatchUp: true` 和 `echoSpawnsPerTick: 2`。
+- `server/sim/battle/spawns.js` 的 `_processSpawns()`：
+  * 每个 tick 最多放 `echoSpawnsPerTick` 只（2 × 30 Hz = **60/s**），积压不会同帧倒出；
+  * 场面**清空**时，队首不再等它原本的时间点，直接提前放（仍按上面的节流）——清完一批立刻下一批，全部清完 `_checkEnd` 立即 `cleared`，不再空等 120 秒窗口。
+- 同场存活上限仍是 `ECHO_DEEP_LIVE_CAP = 240`；总只数 / HUD 不变。
+
+验证：
+- `test/sim/battle.test.js` 新增：10 只同时到点 → 每 tick 只出 2；60 秒后才该出的队列在空场时立即放出并在杀完后 `cleared`；普通场仍按原时间轴。
+- `test/match/echoDive.integration.test.js`：231 层 spec 带 `echoSpawnCatchUp` / `echoSpawnsPerTick=2`。
+- `echoDive.integration.test.js` + `test/sim/battle.test.js` **112 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点（运行中的对局要等该节点空闲重启后，下一场战斗才会带新 flag）；客户端刷新页面加载新的 sim。
+

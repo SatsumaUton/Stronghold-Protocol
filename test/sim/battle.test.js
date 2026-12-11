@@ -641,3 +641,38 @@ test('per-battle caps: a spec may lift its own alive/time caps above the engine 
   queued.step();
   assert.equal(queued.b.aliveEnemies().length, 2, 'the queued enemy takes the freed slot');
 });
+
+// 2026-12-12（玩家：深渊回响出怪一多手机就卡 / 怪清完却要等计时）：
+// 深潜普通场把出怪队列当预备队：每个 tick 最多 2 只（不把积压一次性倒出来）；
+// 场面清空时把下一批提前放出来，而不是空等 120 秒窗口。
+test('deep echo spawn queue: paced per tick and pulled forward when the field is empty', () => {
+  const defs = { enemies: { enemy_walker: walker({ hp: 1 }) } };
+  // ① pacing: 10 due spawns at once → only 2 per tick, not all in one frame.
+  const burst = makeBattle({
+    defs, enemies: [{ key: 'enemy_walker', time: 0, count: 10 }],
+    flags: { maxAliveEnemies: 10, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none',
+  });
+  burst.step();
+  assert.equal(burst.enemies().length, 2, 'at most echoSpawnsPerTick per tick');
+  burst.step();
+  assert.equal(burst.enemies().length, 4, 'the backlog drains 2 per tick');
+
+  // ② catch-up: a queued spawn scheduled at 60 s is released at once when the field is empty.
+  const late = makeBattle({
+    defs, enemies: [{ key: 'enemy_walker', time: 60, count: 4 }],
+    flags: { maxAliveEnemies: 4, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none',
+  });
+  late.step();
+  assert.equal(late.enemies().length, 2, 'empty field pulls the 60 s spawns to now');
+  for (let i = 0; i < 200 && !late.b.finished; i++) {
+    for (const e of late.b.aliveEnemies()) late.b.dealDamage(null, e, { amount: 1e9, type: 'true' });
+    late.step();
+  }
+  assert.equal(late.b.finished, true, 'the battle ends after the last queued enemy dies, not at the time limit');
+  assert.equal(late.result().reason, 'cleared');
+
+  // ③ normal battles keep the official schedule: a 60 s spawn is not pulled forward.
+  const normal = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 60, count: 1 }], timeLimit: 120, content: 'none' });
+  normal.step();
+  assert.equal(normal.enemies().length, 0, 'without the deep-echo flag the time axis is unchanged');
+});

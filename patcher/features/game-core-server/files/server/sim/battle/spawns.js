@@ -58,12 +58,26 @@ export class BattleSpawns {
 
   _processSpawns() {
     const now = this.time + 1e-9;
-    while (this._pending.length && this._pending[0].time <= now) { // loop-cap: pending spawn queue
+    // 2026-12-12（玩家反馈：出怪一多手机就卡；清完场却要等计时器才结算）：
+    // 深潜普通场把 `_pending` 当「预备队」，而不是严格时间轴：
+    //   * 每个 tick 最多放 `echoSpawnsPerTick` 只（默认 2，30 Hz = 60/s）——积压的几百只不会在一个 tick 里
+    //     全倒出来（旧行为是：场面一清空，所有已经过期的排队怪在同一帧放完，手机直接卡住）；
+    //   * 场面**清空**时，下一条不再等它原本的 120 秒窗口，直接提前放（仍然按上面的节流）。
+    //     这样「怪都打完了」就继续出下一批、清完立刻结算，不会空场等到时限。
+    // 普通模式 / boss / 隐秘核心场没有这个 flag，时间轴一个字节都不变。
+    const echo = this.flags?.echoSpawnCatchUp === true && this.kind === 'normal';
+    const perTick = echo ? Math.max(1, Math.floor(Number(this.flags?.echoSpawnsPerTick) || 2)) : Infinity;
+    const catchUp = echo && !this._anyEnemyAlive();
+    let released = 0;
+    while (this._pending.length && released < perTick) { // loop-cap: pending spawn queue
+      const p = this._pending[0];
+      if (!catchUp && p.time > now) break;
       // Deep echo's total can be thousands; keep at most `maxAliveEnemies` alive and let the rest wait in the
       // queue. The loop stops before shifting, so the queued spawns keep their order and are never lost.
       if (this.aliveEnemies().length >= this.maxAliveEnemies) break;
-      const p = this._pending.shift();
+      this._pending.shift();
       this._safe(() => this.spawnEnemy(p.enemyKey, { ...p, _precounted: p.precounted, _scheduled: true }), 'spawnEnemy');
+      released++;
     }
   }
 
