@@ -442,6 +442,20 @@ export function buildBossWave(gd, rng, factions, round, { bossId, solo, cfgRound
   const map = rc && rc.bossTemplates && typeof rc.bossTemplates === 'object' ? rc.bossTemplates : {};
   let templateId = typeof map[bossId] === 'string' ? map[bossId] : null;
   if (!templateId) {
+    // 2026-12-12（玩家：敌方情报里的 boss 和场上的不是同一只）：
+    // 深潜返场可以抽到**任何** boss，但 boss_1..7 的模板在 R14、boss_8..10 在 R15。
+    // `cfgRound` 是玩家上次实际打过的 boss 回合，只含其中一批；抽到另一批时旧代码会回退成
+    // `Object.values(map)[0]` —— 面板显示 boss_8，场上却刷成 boss_1（或反过来）。
+    // 在所有模式回合的 `bossTemplates` 里找这只 boss 自己的模板，保证波次 / 面板 / 血池一致。
+    const rounds = gd && gd.mode && gd.mode.rounds;
+    if (rounds && typeof rounds === 'object') {
+      for (const rc2 of Object.values(rounds)) {
+        const t = rc2 && rc2.bossTemplates && rc2.bossTemplates[bossId];
+        if (typeof t === 'string') { templateId = t; break; }
+      }
+    }
+  }
+  if (!templateId) {
     const first = Object.values(map).find((v) => typeof v === 'string');
     templateId = first || null;
   }

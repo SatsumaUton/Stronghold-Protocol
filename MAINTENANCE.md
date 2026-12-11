@@ -10497,3 +10497,26 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点；本局信息刷新页面即可看到新数值。
 
+### 9.115 深渊回响：返场 boss 的情报 / 波次 / 血池不再各刷各的（2026-12-12）
+
+现场（玩家截图）：敌方情报写「假想敌：鳍」，准备阶段场上的 boss 模型却是另一只。
+
+原因：深潜返场可以抽到**所有** boss，但 boss 的波次模板分两批——`boss_1..7` 在 R14 的 `bossTemplates`，
+`boss_8..10`（隐秘核心那三只）在 R15。`_planBossWaves` 传的 `cfgRound` 是玩家上次实际打过的 boss 回合，
+只含其中一批；`buildBossWave` 在 `map[bossId]` 缺失时**回退成 `Object.values(map)[0]`**，于是：
+面板 / 血池用抽中的 boss，波次却用另一批的第一个模板 → 场上刷成另一只。
+
+修正：
+- `server/match/waves.js` 的 `buildBossWave`：`cfgRound` 的模板表里没有这只 boss 时，**遍历该模式所有回合的
+  `bossTemplates`** 找到这只 boss 自己的模板；找不到才走原来的第一个回退。普通模式 / 官方 boss 回合不受影响。
+- 这样波次领袖、`echo.bossId`（面板）、`startFinalAssault` 的共享血池三处重新指向同一个 boss。
+
+验证：
+- `test/match/echo-boss-return-pick.test.js` 新增：`boss_8/9/10` 配 `cfgRound=14`、`boss_1/7` 配 `cfgRound=15`，
+  波次领袖的 `enemyKey` 必须等于该 boss 自己的 `enemyKey`（不再 fallback 成别的 boss）。
+- `test/match/echoDive.integration.test.js` 的返场血量测试改为取**非领袖小怪**的波次缩放（领袖 HP 本来就走共享血池，
+  没有 `hpMul`）；`echo-boss-return-pick` + `echoDive` **86 通过 / 0 失败**。
+- `waves-crosscheck.test.js` 的 `expected ''` 失败是**改前就有**的数据/版本校验（用改动前的 `waves.js` 复跑同样失败）。
+
+生效：`server/**` 分发 + 重启空闲节点；客户端刷新页面。
+
