@@ -512,7 +512,7 @@
 /* 规程 top bar, countdown and ready button from the active official pack (ui/prefab/hud.js; ac_n_initial keeps the
    hand-made top bar). The band is the prefab's 510×68 at the official 1.44×; the default bar's bracket frames and +
    marks are its own look and stay off. */
-.gtop__band.gtop__band--pf { display: block; filter: none; }
+.gtop__band.gtop__band--pf { display: block; filter: none; pointer-events: none; }
 .gtop--pf .gtop__plus { display: none; }
 .gtop--pf .gtop__frame::before, .gtop--pf .gtop__frame::after { display: none; }
 .gtop__clock--pf { align-items: flex-start; }
@@ -530,7 +530,11 @@
 .readybtn--pf .readybtn__key { position: absolute; right: .1rem; bottom: .02rem; line-height: 1.2; background: rgba(0, 0, 0, .55); }
 /* the ready face on the countdown, where the official holder puts it (ui/prefab/hud.js cornerOffset) */
 .gtop__clock--pf { position: relative; }
-.readywrap.readywrap--pf { position: absolute; left: var(--pf-rx, 0); top: var(--pf-ry, 100%); z-index: 3; align-items: flex-start; }
+.readywrap.readywrap--pf { position: absolute; left: var(--pf-rx, 0); top: var(--pf-ry, 100%); z-index: 3; align-items: flex-start; pointer-events: none; }
+.readywrap.readywrap--pf .readybtn, .readywrap.readywrap--pf .readywrap__why, .readywrap.readywrap--pf .readywrap__count { pointer-events: auto; }
+/* the corner-placed ready face is absolute and can overlap other top-right controls (pause / 2x speed);
+   keep those controls clickable above it */
+.gtop__clock--pf .pausebtn, .gtop__right .speedvote, .gtop__right .otwarn, .gtop__right .pausevote { position: relative; z-index: 4; }
 /* the 🔍 buttons stay above the band's long shadow (board_shadow overflows the 510-unit root) */
 .gtop--pf .gtop__frame { z-index: 2; }
 .gtop__band.gtop__band--pf { position: relative; z-index: 1; }
