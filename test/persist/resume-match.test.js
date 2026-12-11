@@ -70,6 +70,43 @@ test('startMatch 的 restore：座位/seed/局号取自存档，走 apply 而不
   assert.equal(room.match, appliedWith, '房间挂上恢复出来的对局');
 });
 
+test('restoreLocal：同账号新会话（座位 playerId 已变）也能恢复检查点', async () => {
+  // 2026-12-12：保存房里的检查点记的是**存档那一刻**的 playerId；玩家换设备 / 新会话回来时，
+  // account.resume 会把房间座位换成新的 playerId。restoreLocal 必须在灌档前把检查点里的旧 id
+  // 重绑到当前座位，否则 checkSnapshot 的座位校验会拒绝恢复（或恢复出一个没有当前会话的局）。
+  const registry = new SessionRegistry();
+  const lobby = new Lobby({ registry, getData: () => DATA, log: quiet });
+  const host = { playerId: 'p_old', name: 'H', connected: true, roomCode: null, ws: null, guest: false, accountId: 'acc_test' };
+  assert.equal(lobby.create(host, { mode: 'solo', difficulty: 'NORMAL' }).ok, true);
+  const room = lobby.roomOf(host);
+  assert.equal(lobby.startMatch(room).ok, true);
+  const cpDoc = snapshotMatch(room.match);
+  const seed = room.match.seed >>> 0;
+  const matchNo = room.matchCount;
+  assert.ok(cpDoc && cpDoc.seats?.[0]?.playerId === 'p_old');
+
+  // 第二个进程：同账号的新会话，座位 playerId 已经不是 p_old
+  const registry2 = new SessionRegistry();
+  const lobby2 = new Lobby({ registry: registry2, getData: () => DATA, log: quiet });
+  const host2 = { playerId: 'p_new', name: 'H2', connected: true, roomCode: null, ws: null, guest: false, accountId: 'acc_test' };
+  assert.equal(lobby2.create(host2, { mode: 'solo', difficulty: 'NORMAL' }).ok, true);
+  const room2 = lobby2.roomOf(host2);
+  assert.equal(room2.seats[0].playerId, 'p_new');
+  const store = {
+    async loadCheckpoint() {
+      return { ok: true, value: { kind: 'local', room: room2.code, matchNo, seed, reason: 'band-draft', match: cpDoc } };
+    },
+  };
+  const persister = new LobbyPersister({ store, registry: registry2, lobby: lobby2, log: quiet });
+  const ok = await persister.restoreLocal(room2, {
+    kind: 'local', id: `L.${room2.code}.${matchNo}.${seed.toString(36)}`, seed, matchNo, accountId: 'acc_test',
+  }, []);
+  assert.equal(ok, true, '检查点必须恢复');
+  assert.equal(room2.match.players.has('p_new'), true, '对局里是当前会话的 playerId');
+  assert.equal(room2.match.players.has('p_old'), false, '旧检查点的 playerId 不能再留在对局里');
+  assert.equal(room2.match.round, cpDoc.round, '回合数不变');
+});
+
 test('startMatch 正常开局仍然走 start()，且局号 ++', () => {
   const seen = [];
   const Stub = stubMatchClass(seen);

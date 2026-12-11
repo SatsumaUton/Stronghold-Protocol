@@ -10623,6 +10623,7 @@ R15 `hp=11.192754`）。
   - `roomFrom` / `fallbackRoom` 恢复这两个标记；`soloLikeRoomDoc` / `isSavedSoloDeepechoRoomDoc` / 墓碑恢复都拒绝 `runAbandoned`。
 - `server/soloHold.js`：`diveStarted()` 认 `savedRound`；`soloHoldOf()` / `savedRunHoldOf()` 对 `runAbandoned` 直接返回 `null`。
 - `server/lobby.js`：`onMatchEnd` 给 `reason='abandoned'` 的深潜局置 `runAbandoned=true`；新开一局（非检查点恢复）时清掉；保留检查点的局先不记排行榜，避免中断/恢复各记一次。
+- `server/persist/persister.js`：`restoreLocal()` 在灌档前把检查点里的真人 `playerId` 重绑到房间当前座位（同账号换设备 / 新会话时座位 id 会变）。不重绑的话 `checkSnapshot` 的座位校验会拒绝恢复，或恢复出一个没有当前会话的对局。
 
 **规则边界**：
 
@@ -10630,6 +10631,8 @@ R15 `hp=11.192754`）。
 - 投「放弃深潜」/ 全队放弃（`abandoned`）→ 不保存，断线后也不进保存窗口；
 - 自然结算（团灭 / 通关）与崩溃 / 卡死 / 宿主停止维持原有口径。
 
-**测试**：`test/persist/echo-round-survives-restart.test.js`（8 条：回合跨 1/5 次重启、`liveRound` 回填、放弃标记跨重启、放弃后新局可保存）；`test/persist/*.test.js` 165 通过 / 0 失败；`node patcher/check-coverage.mjs` = 未进补丁 0。
+**测试**：`test/persist/echo-round-survives-restart.test.js`（8 条：回合跨 1/5 次重启、`liveRound` 回填、放弃标记跨重启、放弃后新局可保存）；`test/persist/resume-match.test.js` 的「同账号新会话」重绑用例；`test/persist/*.test.js` 165 通过 / 0 失败；`node patcher/check-coverage.mjs` = 未进补丁 0。
+
+**2026-12-12 现场操作**：把 WYGJ（玩家 AL，第 2 局、R22、`round-start` 检查点）复制给 GJEW / MACS / BURZ，座位分别改成 12 / 小烱 / 聆言。克隆体只带 `savedCheckpoint`（没有活着的 `match`），玩家进房点「开始」才恢复，避免离线时 AI 把存档继续打下去。三间房分别落在 node-12 / node-14 / node-15，原 node-11 / node-5 / node-26 上的空壳房已用管理员 `close` 关闭；CYYU 是玩家主动放弃，未复制。
 
 生效：`server/**` 字符 + 30 节点分发；只重启空闲节点（`matches=0 && sockets=0 && rooms=0`）。
