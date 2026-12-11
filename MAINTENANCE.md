@@ -10479,3 +10479,21 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点；`public/js` 刷新页面。
 
+### 9.114 深渊回响：限伤过了安全阀后继续按层数增长（2026-12-12）
+
+现场（维护者）：修完诅咒后 400 层和 900 层都显示 268亿——敌方生命的 `ECHO_HP_CAP = 1e6` 安全阀在 ~92 层就封顶，限伤跟着封顶，所有深层都是同一个「最大值」。
+
+修正（`server/match/match/echoPhase.js` 的 `_echoHitLimitMul()`）：
+- 未到安全阀：继续按「本回合血量 / R15 血量」放大（与之前一致）。
+- 过了安全阀：按层数**线性**继续增长，到 999 层正好到**单人 boss 血池上限** `675000 × ECHO_HP_CAP = 6750亿`。
+  公式：`mul = capped + (maxMul - capped) × (round - capDepth) / (maxDepth - capDepth)`，
+  其中 `maxMul = 675000 × 1e6 / 300000 = 2.25e6`，`capDepth` 由房间曲线解出（本服当前版本约 92 层）。
+- 诅咒仍不参与；`maxDepth = min(999, 房间 depthCap)`。这样 999 层的限伤再高也不会超过 boss 总血量，保留「防一击必杀」的意义。
+- 当前版本实测：**92 层 268亿 / 400 层 2570亿 / 900 层 6059亿 / 999 层 6750亿**（不再出现 400 = 900）。
+
+验证：
+- `test/match/echoDive.integration.test.js` 更新为「随深度单调增长」：400/900 不再相等，999 层等于 `675000 × 1e6`（6750亿）；诅咒仍不改变同层数值。
+- `echoDive.integration` / `echo-effectiveness` / `damage-limit-info` 通过。
+
+生效：`server/**` 分发 + 重启空闲节点；本局信息刷新页面即可看到新数值。
+
