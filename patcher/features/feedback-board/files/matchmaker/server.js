@@ -488,6 +488,27 @@ function parseRedisBulk(s) {
   if (!m || Number(m[1]) < 0) return null;
   return s.slice(m[0].length, m[0].length + Number(m[1]));
 }
+// 账号编号缓存：节点房间文档里不一定带 tag（旧存档/旧进程），后台显示时按 accountId 从账号库补一次。
+const roomTagCache = new Map();
+async function fillAccountTags(list) {
+  const ids = [...new Set((Array.isArray(list) ? list : []).map((p) => p && p.accountId).filter(Boolean))];
+  if (!ids.length) return;
+  const now = Date.now();
+  const missing = ids.filter((id) => { const c = roomTagCache.get(String(id)); return !c || now - c.at > 60_000; });
+  if (missing.length) {
+    try {
+      const [rows] = await account.db().query('SELECT id, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [missing]);
+      for (const r of rows) roomTagCache.set(String(r.id), { tag: /^\d{4}$/.test(String(r.tag || '')) ? r.tag : null, at: now });
+      for (const id of missing) if (!roomTagCache.has(String(id))) roomTagCache.set(String(id), { tag: null, at: now });
+    } catch { /* 数据库不可用时保留房间文档里的 tag */ }
+  }
+  for (const p of Array.isArray(list) ? list : []) {
+    if (!p || p.tag || !p.accountId) continue;
+    const c = roomTagCache.get(String(p.accountId));
+    if (c && c.tag) p.tag = c.tag;
+  }
+}
+
 async function roomInfo(code, node) {
   const raw = parseRedisBulk(await redisHget(`sp:n${node}:`, code));
   if (!raw) return null;
@@ -516,6 +537,9 @@ async function roomInfo(code, node) {
       .filter((s) => !s.isBot)
       .map((s, i) => ({
         name: String(s.name || ''),
+        // 账号编号（#四位）：管理后台 / 节点控制台的玩家名统一显示成「名字#编号」。
+        tag: (typeof s.tag === 'string' && /^[0-9]{4}$/.test(s.tag)) ? s.tag
+          : (typeof s.accountTag === 'string' && /^[0-9]{4}$/.test(s.accountTag) ? s.accountTag : null),
         // 账号 ID：恢复对局按「账号」而不是「昵称」精确匹配（昵称可以重名、可以改，
         // 用昵称匹配会把玩家送去别人的对局）。guest 座位的 accountId 为 null。
         accountId: s.accountId ? String(s.accountId) : null,
@@ -540,7 +564,16 @@ async function roomInfo(code, node) {
       // 2026-10-31：**保持** `!== false`（缺字段=在线），理由同上面座位那段。
       //   真正修的是 lobbyState 现在会存 connected（已分发到 30 个节点）；
       //   等节点陆续重启、Redis 里都有真实值之后，这里和座位一起改成 `=== true` 才有意义。
-      .map((s) => ({ name: String(s.name || ''), connected: s.connected !== false }));
+      .map((s) => ({
+        name: String(s.name || ''),
+        tag: (typeof s.tag === 'string' && /^[0-9]{4}$/.test(s.tag)) ? s.tag
+          : (typeof s.accountTag === 'string' && /^[0-9]{4}$/.test(s.accountTag) ? s.accountTag : null),
+        accountId: s.accountId ? String(s.accountId) : null,
+        connected: s.connected !== false,
+      }));
+    // 旧房间/旧进程的座位可能没有 tag：按 accountId 从账号库补当前编号。
+    await fillAccountTags(players);
+    await fillAccountTags(spectatorPlayers);
     // ★ 2026-11-17：liveRound 只在有 m.public 广播时才更新（lobby.js matchBroadcast）——
     //   从存档恢复的对局、或所有玩家都离线（AI 托管）时它是 0，后台就会把跑到深层的深潜房
     //   显示成「准备中」。doc.match.round 是 persister 每轮 flush 从活着的对局上读的，一直是准的，

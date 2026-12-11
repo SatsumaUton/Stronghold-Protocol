@@ -138,7 +138,7 @@ export function AdminTools({ open, onClose, anchor = null }) {
   const isSpectatorAdmin = !!myId && spectatorIds.includes(myId) && !roomSeats.some((x) => x && x.playerId === myId);
   const targetChoices = roomSeats.filter((x) => x && x.playerId && !(isSpectatorAdmin && x.playerId === myId)).map((x) => ({
     id: x.playerId,
-    name: x.name || x.playerId,
+    name: x.name ? `${x.name}${x.tag ? `#${x.tag}` : ''}` : x.playerId,
     ai: !!x.ai,
     dead: !!x.dead,
     isSelf: !!myId && x.playerId === myId,

@@ -2529,6 +2529,7 @@ case 'room.list': return this.roomList(msg);
       // 称号（维护者 2026-11-07）：观战席也显示，和座位卡同一套
       ...(session.title && typeof session.title === 'object' && session.title.name ? { title: session.title } : {}),
       ...(session.accountId ? { accountId: String(session.accountId) } : {}),
+      ...(session.tag ? { tag: String(session.tag) } : {}),
       ...(session.token ? { token: String(session.token) } : {}),
     });
     session.roomCode = room.code;
@@ -2554,6 +2555,7 @@ case 'room.list': return this.roomList(msg);
     this._purgeIdentitySpectators(room, session);
     room.spectators.push({
       playerId: session.playerId, name: session.name, connected: session.connected,
+      ...(session.tag ? { tag: String(session.tag) } : {}),
       // Keep the content report so settingsCs still stamps a needsContent room's cs while they watch.
       content: seat.content ?? null, contentGen: seat.contentGen || 0,
     });

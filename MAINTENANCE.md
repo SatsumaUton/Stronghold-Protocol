@@ -10241,3 +10241,24 @@ layers = Math.min(BOND_LAYER_CAP, base)
 - `node tools/i18n.mjs check --all --strict`；`node patcher/check-coverage.mjs`、`check-deepecho`、`check-repo-split`。
 
 生效：`public/js` 刷新生效；`matchmaker/**` 必须重启 matchmaker（不影响对局）。
+
+### 9.101 管理后台 / 节点控制台房间列表显示玩家名#编号（2026-12-11）
+
+现场：管理后台（`matchmaker/public/admin.html`）和节点控制台（`dashboard/public/app.js`）的房间列表只显示玩家名，没有账号 `#四位编号`；同名玩家难以区分。
+
+口径：房间里每个真实账号玩家统一显示 `名字#编号`；游客（没有 accountId）保持原名。观战席同样显示编号。
+
+实现：
+- `matchmaker/server.js` `roomInfo()`：座位的 `players[]` / `spectatorPlayers[]` 增加 `tag`；旧房间文档 / 旧节点进程没有 `tag` 时，按 `accountId` 从账号库补一次（60 秒缓存）。
+- `server/persist/lobbyState.js`：座位存档加 `tag`，观战席存档加 `accountId` / `tag`，保证重启后后台仍能显示编号。
+- `dashboard/public/app.js`、`matchmaker/public/admin.html`：房间列表的玩家/观战名统一走 `nameTag(p)` = `名字#编号`；tooltip 同。
+- `public/js/ui/adminTools.js`：对局内管理员工具的目标下拉也显示 `名字#编号`。
+- `server/lobby.js`：观战席创建时带上 `tag`。
+
+验证：
+- `content/rooms.json` / `http://127.0.0.1:3080/api/status` 的房间 `players[]` 全部带 `tag`（实测 17/17）。
+- `node --test test/health/{departed-vs-offline,offline-not-counted}.test.js test/match/echo-room-dir.test.js test/persist/departed-reason-restart.test.js test/match/dive-solo-hold-badge.test.js`：25/25。
+- `node patcher/check-coverage.mjs`、`check-deepecho`、`check-repo-split`。
+
+生效：`dashboard/public/app.js`、`admin.html` 浏览器刷新；`matchmaker/server.js` 重启 matchmaker；`server/**` 分发 + 重启空闲节点。
+

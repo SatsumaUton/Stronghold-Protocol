@@ -23,6 +23,8 @@ const VERSION_LABELS = {
   'act3autochess@V3_1_1': '第三期下半',
 };
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// 节点控制台/房间列表统一显示账号编号：玩家名#四位编号（没有账号的游客保持原名）。
+const nameTag = (p) => esc(p.name || '') + (p.tag ? '#' + esc(p.tag) : '');
 const nodeLabel = (target) => {
   if (target === 'all') return '全部 30 个节点';
   const n = Number(String(target).replace(/^node-/, ''));
@@ -363,16 +365,16 @@ function renderRoomsTable() {
       const tag = p.left === true
         ? '<i class="is-left" title="' + esc(leftText ? `已离场：${leftText}` : '已离场') + '">已离场' + (leftText ? '·' + leftText : '') + '</i>'
         : (p.connected === false ? '<i>离线</i>' : '');
-      return '<span class="room-player' + (p.host ? ' is-host' : '') + (p.left === true ? ' is-left' : '') + '" title="' + esc(p.name || '') + '">'
+      return '<span class="room-player' + (p.host ? ' is-host' : '') + (p.left === true ? ' is-left' : '') + '" title="' + nameTag(p) + '">'
         + '<span class="room-kind ' + kind.cls + '">' + kind.text + '</span>'
-        + esc(p.name || '') + (p.host ? '<em>房主</em>' : '') + tag
+        + nameTag(p) + (p.host ? '<em>房主</em>' : '') + tag
         + '</span>';
     }).join('') || '<span class="room-empty">—</span>';
     // 2026-10-31：以前只在 connected === false 时标「离线」，字段缺失就什么都不显示，
     //   看起来像在线。改成明确区分三种：true=在线（不标）、false=离线、其它=未知。
     const spectatorHtml = (x.spectatorPlayers || []).map((p) => {
       const tag = p.connected === true ? '' : (p.connected === false ? '<i>离线</i>' : '<i>状态未知</i>');
-      return '<span class="room-spectator">' + esc(p.name || '') + tag + '</span>';
+      return '<span class="room-spectator">' + nameTag(p) + tag + '</span>';
     }).join('') || '<span class="room-empty">—</span>';
     const count = (n) => '<span class="room-count' + (!n ? ' is-zero' : '') + '">' + (n == null ? '—' : n) + '</span>';
     // 「真人」列只数在线的（matchmaker 的 humans 已经不数离场/离线）；已离场的人让这一列不再虚高，
