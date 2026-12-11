@@ -10417,3 +10417,26 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点；`public/js/ui/echoStatus.js` 刷新页面。
 
+### 9.111 深渊回响：限伤不再被「本回合诅咒」压低（900 层 268亿 < 400 层 289亿，2026-12-12）
+
+现场（维护者）：900 层的「本回合限伤」只有 **268亿**，而 400 层是 **289亿** —— 越深反而越低。
+
+原因：`_echoHitLimitMul()` 直接读 `gd.enemyScale(round)`，而深潜的 `enemyScale` 会把**本回合诅咒**
+乘进 `hpMul`（例如「硬壳」敌方生命 +8%）。400 层恰好抽到硬壳：`268亿 × 1.08 ≈ 289亿`；
+900 层没有硬壳，于是显示回 268亿。另外深度到 ~90 层后敌方生命已到 `ECHO_HP_CAP = 1e6` 安全阀，
+之后再深也是同一个值（268亿 = `300000 × 1e6 / 11.192754`，本局用的是 `act3autochess-v3_1_1` 的
+R15 `hp=11.192754`）。
+
+修正：
+- `server/match/match/echoPhase.js` 的 `_echoHitLimitMul()` 改为**只走深度曲线**：
+  `echoScale(this.round, baseEnemyScale(R15), R15, echoCurveOf(echoCfg))`，与 `gd.echoScaleOf` 同一套曲线，
+  但**不乘 `_echoCurseFx().enemyHpMul`**。这样随深度单调不减；到安全阀后持平（相对强度不变）。
+- 同一条数同时用于战斗 spec 的 `hitLimitMul` 和「本局信息」的 `m.public.echo.hitLimit`，显示与实际一致。
+
+验证：
+- `test/match/echoDive.integration.test.js` 新增「限伤随深度单调不减」：400 层加「硬壳」不改变限伤，
+  900 层不低于带诅咒的 400 层。
+- `test/match/echoDive.integration.test.js` **80 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点；刷新页面即可看到新的数值。
+
