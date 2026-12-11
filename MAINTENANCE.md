@@ -10204,7 +10204,7 @@ layers = Math.min(BOND_LAYER_CAP, base)
 - `server/match/match/echoBoard.js`：`echoBoardEntry` 保留 `accountId` / `tag`；新增 `echoBoardDisplayName` 与 `resolveEchoBoardNames`（读榜后换名）。
 - `server/http/routes.js` `/api/dive/board`：`readEchoBoard` 之后调用 `resolveEchoBoardNames`。
 - `matchmaker/account.cjs`：新增内部接口 `POST /api/account/names`（只接受本机 socket），按 id 批量返回当前 `昵称#编号`；matchmaker 是唯一持有账号库的进程。
-- 旧成绩没有 `accountId`：能可靠对应的都回填了（座位 accountId 优先；其次按名字映射到唯一/已知账号），共 2686/2970 个玩家名有编号。剩下 284 个是**没有账号的游客、改名后无法反查的旧名、或同名多账号无法唯一确定**的记录；没有真实编号可取，保持原名（不用猜测的编号）。
+- 旧成绩没有 `accountId`：能可靠对应的都回填了（座位 accountId 优先；其次按名字映射到唯一/已知账号），共 2686/2970 个玩家名有编号。剩下没有账号绑定/无法反查的记录，榜上显示 `名字#游客`（游客或未绑定账号；有账号 id 或改名历史映射的仍显示 `昵称#编号`）。
 - 改名历史：新增 `account_name_history`（旧昵称/旧编号/旧名字 → 新昵称/新编号/新名字）。自助 `POST /api/auth/set-name` 与后台改名都写一条。
 - 读榜时，旧成绩里没有 `accountId` 的名字也发给 matchmaker；命中改名历史就按旧昵称找回账号，显示账号**当前**的 `昵称#编号`（之后再次改名还会继续更新）。
 - 历史表建立之前的改名没有记录（后台改名只在 `admin_audit` 留了 1 条新昵称，自助改名此前完全没留旧名），这类旧名字无法可靠反查，保持原名。
