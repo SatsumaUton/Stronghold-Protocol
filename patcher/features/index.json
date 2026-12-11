@@ -7719,7 +7719,7 @@
       {
         "path": "content/announcements.json",
         "baseExists": false,
-        "customBytes": 33223
+        "customBytes": 35354
       }
     ]
   },
@@ -7748,7 +7748,7 @@
       {
         "path": "content/announcements.json",
         "baseExists": false,
-        "customBytes": 33223
+        "customBytes": 35354
       },
       {
         "path": "dashboard/public/app.js",

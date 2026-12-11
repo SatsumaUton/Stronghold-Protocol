@@ -10537,3 +10537,14 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点；`game.css` 刷新页面。
 
+### 9.117 公告板：深渊回响修复与调整（2026-12-12）
+
+`content/announcements.json` 顶部新增一条玩家公告（公告板 `BULLETIN BOARD`，matchmaker `/mm/api/announcements` 每分钟读取 root `content/`，无需重启）：
+- 标题：深渊回响修复与调整：限伤、祭坛 99、出怪节奏与返场首领（2026-12-12）。
+- 内容覆盖：本局信息限伤（92 层约 268 亿 / 400 层约 2570 亿 / 900 层约 6059 亿 / 999 层 6750 亿）、
+  祭坛生命 99 禁用、出怪分批与清场即结算、迷雾/遮蔽隐藏侵蚀词条、返场首领三处一致、ticker 分条与两行。
+- 文件同步到 root `content/`（matchmaker 实际读取）、`node-1/content/`，并镜像进
+  `patcher/features/game-core-data` 与 deepecho 快照。
+
+验证：新增 `test/ui/announcements-board.test.js`（最新一条/结构/日期顺序/tag 长度/关键修复点齐全）通过。
+
