@@ -10520,3 +10520,20 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点；客户端刷新页面。
 
+### 9.116 深潜播报不再拼成一行；ticker 允许两行（2026-12-12）
+
+现场（玩家截图）：「本回合诅咒「抽成」… ｜ 侵蚀词条：护符、护盾、…」被拼成一条 ticker，换行后第二行被 ticker 的 `.3rem` 高度裁掉。
+
+修正：
+- `server/match/match/echoPhase.js` 的 `_echoFlushAnnounce()`：**每条播报单独发一条 `m.ticker`**（客户端 `ui/ticker.js` 本身有队列），
+  不再用 `　｜　` 拼成一行。诅咒 / 侵蚀词条 / 节点信息各自完整显示。
+- `public/css/screens/game.css`：`.ticker` 高度 `.3rem → .38rem`，`.ticker__line` 允许换行（`white-space: normal`）、
+  字号 `.16rem → .15rem`、`line-height: 1.12`，`.rt` 可收缩；个别较长的单条播报也能显示两行而不被裁。
+
+验证：
+- `test/match/echoDive.integration.test.js`：诅咒 / 侵蚀词条分两条播报、不再含 `｜`；原有「固定诅咒不重复播」用例同步更新。
+- `test/ui/ticker-wrap.test.js`：ticker 高度 / 换行 / 行高 / 可收缩钉住。
+- `echoDive.integration` + `ticker-wrap` **83 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点；`game.css` 刷新页面。
+

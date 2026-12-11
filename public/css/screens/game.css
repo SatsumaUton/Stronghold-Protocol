@@ -1043,15 +1043,16 @@
 
 /* ---- ticker -------------------------------------------------------------------------------------------- */
 /* a slim strip hugging the bottom of the top bar; the bond strip starts right below it (.gm__bonds top) */
-.ticker { position: absolute; top: 1.0rem; left: 50%; transform: translateX(-50%); width: 7.6rem; height: .3rem; overflow: hidden; pointer-events: none; z-index: 4; }
+.ticker { position: absolute; top: 1.0rem; left: 50%; transform: translateX(-50%); width: 7.6rem; height: .38rem; overflow: hidden; pointer-events: none; z-index: 4; }
 .ticker__line {
-  position: absolute; right: 0; top: 0; height: 100%; display: flex; align-items: center; gap: .1rem; white-space: nowrap;
-  padding: 0 .24rem; font-size: .16rem; color: var(--text-hi);
+  position: absolute; right: 0; top: 0; height: 100%; display: flex; align-items: center; gap: .1rem; white-space: normal;
+  padding: 0 .24rem; font-size: .15rem; line-height: 1.12; color: var(--text-hi);
   background: linear-gradient(90deg, transparent, rgba(10, 14, 12, .97) 10%, rgba(10, 14, 12, .97) 90%, transparent);
   border-top: 1px solid rgba(255, 198, 0, .35); border-bottom: 1px solid rgba(255, 198, 0, .35);
   animation: ticker-in 420ms var(--ease-out), ticker-out 380ms var(--ease-in-out) 4.8s forwards;
   left: 0; justify-content: center;
 }
+.ticker__line .rt { min-width: 0; text-align: center; }
 .ticker__icon { width: .22rem; height: .22rem; color: var(--gold); flex: none; }
 @keyframes ticker-in { from { transform: translateX(80%); opacity: 0; } }
 @keyframes ticker-out { to { transform: translateX(-40%); opacity: 0; } }
