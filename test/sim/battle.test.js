@@ -614,3 +614,20 @@ test('temporary layer ledgers isolate players with the same bond id', () => {
   assert.equal(h.b.result().perPlayer.p1.tempLayerGains.yanShip, 7);
   assert.equal(h.b.result().perPlayer.p2.tempLayerGains.yanShip, 24);
 });
+
+test('per-battle caps: a spec may lift its own alive/time caps above the engine defaults', () => {
+  const defs = { enemies: { enemy_walker: walker() } };
+  // 601 live enemies in one battle: allowed only when the spec carries the echo-only flag.
+  const lifted = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 601 }], flags: { maxAliveEnemies: 601, maxBattleTime: 5000 }, timeLimit: 1, content: 'none' });
+  lifted.step();
+  assert.equal(lifted.b.maxAliveEnemies, 601);
+  assert.equal(lifted.b.maxBattleTime, 5000);
+  assert.equal(lifted.b.total, 601, 'the HUD total counts every scheduled enemy');
+  assert.equal(lifted.enemies().length, 601, 'no spawn is refused at 601 with the lifted cap');
+
+  const normal = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 601 }], timeLimit: 1, content: 'none' });
+  normal.step();
+  assert.equal(normal.b.maxAliveEnemies, 600, 'without the flag the engine default is unchanged');
+  assert.equal(normal.b.maxBattleTime, 3600, 'the default battle time cap is unchanged');
+  assert.equal(normal.enemies().length, 600, 'the 601st living enemy is still refused');
+});

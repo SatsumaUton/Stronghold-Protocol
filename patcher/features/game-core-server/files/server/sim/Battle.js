@@ -45,7 +45,7 @@
 //   leaderHits.js    per-operator damage taken off the current leader pool (boss / hidden only; not in BattleResult)
 //   util.js          fin / clone
 
-import { TICK, ROWS, COLS, DP_DEFAULTS, MAX_HOOK_DEPTH, AUTO_OP_COOLDOWN } from './constants.js';
+import { TICK, ROWS, COLS, DP_DEFAULTS, MAX_HOOK_DEPTH, AUTO_OP_COOLDOWN, MAX_ALIVE_ENEMIES, MAX_BATTLE_TIME } from './constants.js';
 import { GEO } from '../../shared/constants.js';
 import { createRng } from './rng.js';
 import { Grid } from './grid.js';
@@ -106,6 +106,17 @@ export class Battle {
     this.timeLimit = opts.timeLimit == null || !(tl > 0) ? (bossLike ? Infinity : 60) : tl;
     // startOpCooldown: the operation cooldown of the battle-start deployment (skills.js AUTO_OP_COOLDOWN)
     this.flags = { layerGainsEnabled: this.kind === 'normal', ...DP_DEFAULTS, startOpCooldown: AUTO_OP_COOLDOWN, ...(opts.flags || {}) };
+    // 「深渊回响」的深层只数会超过普通模式的 600；该模式在自己的 spec flags 里带 `maxAliveEnemies`，
+    // 只放开这一场战斗，`constants.js MAX_ALIVE_ENEMIES` 对普通模式/原版不变（2026-12-11）。
+    const maxAlive = Number(opts.flags?.maxAliveEnemies ?? opts.maxAliveEnemies);
+    // Hard safety ceiling: a spec may only lift its own battle's cap, never allocate an unbounded queue.
+    this.maxAliveEnemies = Number.isSafeInteger(maxAlive) && maxAlive > 0
+      ? Math.min(maxAlive, 20000) : MAX_ALIVE_ENEMIES;
+    // The battle's own hard time cap. Deep echo needs more than MAX_BATTLE_TIME (3600) once its wave is
+    // thousands of enemies; the spec carries that per battle. Everything else keeps 3600.
+    const maxBattle = Number(opts.flags?.maxBattleTime ?? opts.maxBattleTime);
+    this.maxBattleTime = Number.isSafeInteger(maxBattle) && maxBattle > 0
+      ? Math.min(maxBattle, 86400) : MAX_BATTLE_TIME;
     const soc = Number(this.flags.startOpCooldown);
     this.flags.startOpCooldown = this.flags.startOpCooldown != null && Number.isFinite(soc) && soc >= 0 ? soc : AUTO_OP_COOLDOWN;
     // DP knobs may arrive as undefined/null/strings (e.g. a template without `dp`): never let them poison DP with NaN.

@@ -144,7 +144,7 @@ export class BattleLifecycle {
   }
 
   /** Run until finished or `maxSeconds` of game time elapsed. Returns the result when finished. */
-  runToEnd(maxSeconds = MAX_BATTLE_TIME) {
+  runToEnd(maxSeconds = this.maxBattleTime ?? MAX_BATTLE_TIME) {
     const limit = this.time + maxSeconds;
     while (!this.finished && this.time < limit) this.step(); // loop-cap: battle time limit
     return this.finished ? this.result() : null;
@@ -166,7 +166,7 @@ export class BattleLifecycle {
       if (!this._hasPendingEnemySchedules()) { this._finish('cleared'); return; }
     }
     if (this.time >= this.timeLimit - 1e-9) { this._timeout(); return; }
-    if (this.time >= MAX_BATTLE_TIME) { this._timeout(); return; }
+    if (this.time >= (this.maxBattleTime ?? MAX_BATTLE_TIME)) { this._timeout(); return; }
   }
 
   _hasPendingEnemySchedules() {

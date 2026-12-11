@@ -114,6 +114,9 @@ export class FieldRunner {
     this.done = false;
     this.stopped = false;
     this.crashes = 0;
+    // Deep echo's own battle may ask for more than HARD_CAP_SECONDS (its wave is thousands of enemies);
+    // take the longest cap among these fields, defaulting to the engine's hard cap for every other mode.
+    this.hardCap = Math.max(HARD_CAP_SECONDS, ...fields.map((f) => Number(f.battle?.maxBattleTime) || 0));
   }
 
   /** Game seconds elapsed on the master clock (all fields step in lockstep). */
@@ -136,7 +139,7 @@ export class FieldRunner {
   }
 
   _runInstant() {
-    const cap = Math.ceil(HARD_CAP_SECONDS / TICK);
+    const cap = Math.ceil(this.hardCap / TICK);
     while (!this.stopped && !this.done && this.ticks < cap) { // loop-cap: tick cap
       this._tick();
       if (this.fields.every((f) => !f.live)) break;
@@ -160,7 +163,7 @@ export class FieldRunner {
       this._tick();
       if (this.fields.every((f) => !f.live)) break;
     }
-    if (this.time >= HARD_CAP_SECONDS) this._forceAll('timeout');
+    if (this.time >= this.hardCap) this._forceAll('timeout');
     this._checkDone();
   }
 
@@ -300,7 +303,7 @@ export class HeadlessJob {
     this.players = players;
     this.timeline = [timelineSample(battle)];
     this.every = Math.max(1, Math.round(TIMELINE_EVERY / TICK));
-    this.cap = Math.ceil(HARD_CAP_SECONDS / TICK);
+    this.cap = Math.ceil((Number(battle?.maxBattleTime) || HARD_CAP_SECONDS) / TICK);
     this.n = 0;
     this.crashed = false;
     this.done = false;
@@ -406,7 +409,7 @@ export class HeadlessPacer {
    * normal pacing — so a takeover late in a boss fight never stalls the host's event loop.
    */
   skipTo(entry, gt, { budgetTicks = Infinity } = {}) {
-    const cap = Math.ceil(Math.min(Number(gt) || 0, HARD_CAP_SECONDS) / TICK);
+    const cap = Math.ceil(Math.min(Number(gt) || 0, Number(entry.battle?.maxBattleTime) || HARD_CAP_SECONDS) / TICK);
     if (Number.isFinite(budgetTicks) && budgetTicks > 0) {
       entry.skipTicks = cap;
       entry.skipBudget = Math.max(1, Math.floor(budgetTicks));
@@ -467,7 +470,7 @@ export class HeadlessPacer {
           try { b.forceEnd('timeout'); } catch { /* ignore */ }
           break;
         }
-        if (b.time >= HARD_CAP_SECONDS) { try { b.forceEnd('timeout'); } catch { /* ignore */ } }
+        if (b.time >= (Number(b.maxBattleTime) || HARD_CAP_SECONDS)) { try { b.forceEnd('timeout'); } catch { /* ignore */ } }
       }
       if (e.onTick) { try { e.onTick(e); } catch (err) { this.m.reportError('pacer onTick', err); } }
       if (b.finished) this._finish(e);

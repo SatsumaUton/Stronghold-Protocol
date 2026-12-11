@@ -14,6 +14,7 @@ import { morphBattleOpt } from '../../../shared/plugins/rules.js';
 import { echoHitCountEnemy } from './echoWaves.js';
 import { reconcileCommandChests } from '../bandCommands.js';
 import { battleProgress } from '../../sim/spec.js';
+import { MAX_ALIVE_ENEMIES, MAX_BATTLE_TIME } from '../../sim/constants.js';
 
 export class MatchCombat {
   /** Construct a battle; a constructor failure yields a finished stand-in (clean result) and is logged. */
@@ -66,7 +67,15 @@ export class MatchCombat {
       ...([this.bossId, this.hiddenBossId].filter(Boolean).length ? { bossKeys: [this.bossId, this.hiddenBossId].filter(Boolean) } : {}), ...(this.layerCapOff ? { layerCapOff: true } : {}), ...(this.traitStackUnlimited === true ? { traitStackUnlimited: true } : {}), ...(this.disableHitLimit ? { hitLimitOff: true } : {}),
       ...(echoRules ? { echoRules } : {}),
       // 「深渊回响」：限伤上限跟着深度缩放（普通房没有这个键 → sim 走官方 300000）
-      ...(this.echoVariant === 'deepecho' ? { hitLimitMul: this._echoHitLimitMul() } : {}),
+      ...(this.echoVariant === 'deepecho'
+        ? {
+          hitLimitMul: this._echoHitLimitMul(),
+          maxAliveEnemies: this._echoMaxAliveEnemies(),
+          // 深层时限会超过引擎默认的 3600 秒（231 层约 7533 秒）：只给本场战斗放开，
+          // 留 60 秒余量让最后一批怪出完并结算；普通模式/原版仍是 3600。
+          maxBattleTime: Math.max(MAX_BATTLE_TIME, Math.ceil((Number(this.wave?.timeLimit) || 0) + 60)),
+        }
+        : {}),
       // 「深渊回响」：「频次怪」（器物，血量 == 需要被打几下）**一律用原版血量**（见 _echoHitCountHp）
       ...(hpAbs && Object.keys(hpAbs).length ? { enemyHpAbs: hpAbs } : {}),
       // 「深渊回响」：「洞彻」（永久反隐）必须走 **spec flags**，不能只靠 `_echoHookBattle` 的事件钩子。
@@ -101,6 +110,24 @@ export class MatchCombat {
     } catch { /* 数据异常时按普通血量走 */ }
     this._echoHpAbsCache = { gd: this.gd, map };
     return map;
+  }
+
+  /**
+   * 「深渊回响」单场战斗的存活上限：**只对本模式**放开（普通房/原版仍是 `MAX_ALIVE_ENEMIES = 600`）。
+   *
+   * 2026-12-11 服主定：深层只数按 +10/层线性增长（231 层约 2260），旧的 600 存活上限会在
+   * 「计划 2260 / 实际刷到 600 就拒绝」处把怪吞掉。这里把本波计划总数的 2 倍作为本场上限，
+   * 覆盖悬赏/联防漏怪等运行时追加；引擎的全局常量不动，所以普通模式逐字节不变。
+   */
+  _echoMaxAliveEnemies() {
+    let total = 0;
+    const add = (wave) => {
+      if (!wave || !Array.isArray(wave.spawns)) return;
+      for (const s of wave.spawns) total += Math.max(0, Number(s && s.count) || 0);
+    };
+    add(this.wave);
+    for (const g of Array.isArray(this.bossWaves) ? this.bossWaves : []) add(g && g.wave);
+    return Math.max(MAX_ALIVE_ENEMIES, Math.ceil(total * 2));
   }
 
   /** Battle options of a player's normal field (after the onBattleStart handlers). */

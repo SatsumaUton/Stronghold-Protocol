@@ -640,8 +640,13 @@ export class MatchPhases {
       const curseFx = this._echoCurseFx();
       const echoTimeMul = curseFx.timeMul;
       const deepWave = this._echoDepth(r) >= ECHO_DEEP_FROM;
+      // 2026-12-11（服主：怪变多后时间要够出完 + 打得完）：按**原版最后一关**的节奏
+      // 230 秒 / 69 只 = 3.333 秒/只 给时间；旧的 230/112（≈2.05 秒/只）在深层不够。
+      // 「蜂拥」等诅咒会把只数乘大，时限跟着实际只数走，不能只按基础 shape 算。
+      const echoUnitMul = Number(curseFx.budgetMul) > 0 ? Number(curseFx.budgetMul) : 1;
+      const echoUnits = Math.round(echoDeepWaveShape(this._echoDepth(r)).units * echoUnitMul);
       const echoBaseLimit = deepWave
-        ? Math.round(230 * (echoDeepWaveShape(this._echoDepth(r)).units / 112))
+        ? Math.round((230 / 69) * echoUnits)
         : this.gd.combatTimeLimit(this._echoDataRound(r));
       this.wave = this._echoChallengeBoost(buildNormalWave(this.gd, this.rngWaves, this.factions, r, {
         dataRound: this._echoDataRound(r),
@@ -677,8 +682,9 @@ export class MatchPhases {
         // 16 层以后每层的规模按深度设计（echoWaves.echoDeepWaveShape），时限也固定成最后一关的时长，
         // 免得轮回到数据回合 1 时只有 90 秒却要放 110 只（维护者 2026-11-04 §6）。
         // 1–15 层不传：它们仍用原版同回合的时限。
-        // 16 层以后：时限按**原版比例**随出怪量增长（原版 R13 = 230 秒 / 112 只 = 基准），
-        // 而不是固定 230 秒 —— 怪变多了，时间也要跟着多（维护者 2026-11-05）。
+        // 16 层以后：时限按**原版最后一关的比例**随出怪量增长（原版 R13 = 230 秒 / 69 只），
+        // 而不是固定 230 秒 —— 怪变多了，时间也要跟着多（维护者 2026-11-05；2026-12-11 改为 230/69，
+        // 保证 2260 只的 231 层拿到约 7533 秒，其中出怪窗口约 36%，剩下约 2.1 秒/只给玩家打完）。
         ...(deepWave || echoTimeMul !== 1
           ? { echoTimeLimitSec: Math.max(30, Math.round(echoBaseLimit * echoTimeMul)) }
           : {}),

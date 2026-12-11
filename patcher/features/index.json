@@ -154,7 +154,7 @@
       {
         "path": "server/match/fields.js",
         "baseExists": true,
-        "customBytes": 55529
+        "customBytes": 55942
       },
       {
         "path": "server/match/finalAssault.js",
@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 2392
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1272,7 +1272,7 @@
       {
         "path": "server/match/fields.js",
         "baseExists": true,
-        "customBytes": 55529
+        "customBytes": 55942
       },
       {
         "path": "server/match/finalAssault.js",
@@ -1347,7 +1347,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 14993
+        "customBytes": 16393
       },
       {
         "path": "server/match/match/common.js",
@@ -1357,7 +1357,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 23897
+        "customBytes": 25117
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -1417,7 +1417,7 @@
       {
         "path": "server/match/match/echoWaves.js",
         "baseExists": false,
-        "customBytes": 43548
+        "customBytes": 44670
       },
       {
         "path": "server/match/match/echoWords.js",
@@ -1467,7 +1467,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 43120
+        "customBytes": 43762
       },
       {
         "path": "server/match/match/platform.js",
@@ -1487,7 +1487,7 @@
       {
         "path": "server/match/match/reports.js",
         "baseExists": true,
-        "customBytes": 10640
+        "customBytes": 11004
       },
       {
         "path": "server/match/match/settle.js",
@@ -1934,7 +1934,7 @@
       {
         "path": "server/match/fields.js",
         "baseExists": true,
-        "customBytes": 55529
+        "customBytes": 55942
       },
       {
         "path": "server/match/finalAssault.js",
@@ -2009,7 +2009,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 14993
+        "customBytes": 16393
       },
       {
         "path": "server/match/match/common.js",
@@ -2019,7 +2019,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 23897
+        "customBytes": 25117
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -2079,7 +2079,7 @@
       {
         "path": "server/match/match/echoWaves.js",
         "baseExists": false,
-        "customBytes": 43548
+        "customBytes": 44670
       },
       {
         "path": "server/match/match/echoWords.js",
@@ -2129,7 +2129,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 43120
+        "customBytes": 43762
       },
       {
         "path": "server/match/match/platform.js",
@@ -2149,7 +2149,7 @@
       {
         "path": "server/match/match/reports.js",
         "baseExists": true,
-        "customBytes": 10640
+        "customBytes": 11004
       },
       {
         "path": "server/match/match/settle.js",
@@ -2649,7 +2649,7 @@
       {
         "path": "server/sim/battle/lifecycle.js",
         "baseExists": true,
-        "customBytes": 16392
+        "customBytes": 16438
       },
       {
         "path": "server/sim/battle/players.js",
@@ -2664,7 +2664,7 @@
       {
         "path": "server/sim/battle/spawns.js",
         "baseExists": true,
-        "customBytes": 20353
+        "customBytes": 20346
       },
       {
         "path": "server/sim/battle/status.js",
@@ -2689,7 +2689,7 @@
       {
         "path": "server/sim/Battle.js",
         "baseExists": true,
-        "customBytes": 15059
+        "customBytes": 16062
       },
       {
         "path": "server/sim/body.js",
@@ -2769,7 +2769,7 @@
       {
         "path": "server/sim/content/bosses.js",
         "baseExists": true,
-        "customBytes": 90389
+        "customBytes": 90375
       },
       {
         "path": "server/sim/content/choices.js",
@@ -8203,7 +8203,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 14993
+        "customBytes": 16393
       },
       {
         "path": "server/match/match/common.js",
@@ -8213,7 +8213,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 25453
+        "customBytes": 25117
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -8273,7 +8273,7 @@
       {
         "path": "server/match/match/echoWaves.js",
         "baseExists": false,
-        "customBytes": 44141
+        "customBytes": 44670
       },
       {
         "path": "server/match/match/echoWords.js",
@@ -8298,7 +8298,7 @@
       {
         "path": "server/match/match/phases.js",
         "baseExists": true,
-        "customBytes": 43120
+        "customBytes": 43762
       },
       {
         "path": "server/match/match/platform.js",
@@ -8398,7 +8398,7 @@
       {
         "path": "server/sim/Battle.js",
         "baseExists": true,
-        "customBytes": 15059
+        "customBytes": 16062
       },
       {
         "path": "server/sim/ai.js",
@@ -8433,7 +8433,7 @@
       {
         "path": "server/sim/battle/spawns.js",
         "baseExists": true,
-        "customBytes": 20353
+        "customBytes": 20346
       },
       {
         "path": "server/sim/content/bonds/addon/meta.js",

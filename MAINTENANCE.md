@@ -10333,19 +10333,24 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点。
 
-### 9.107 深潜 43 层以后出怪不再卡在 160：按深度继续长到 600（2026-12-11）
+### 9.107 深潜 16 层以后只数按 +10/层线性增长，并只为本模式放开存活/时限上限（2026-12-11）
 
-现场（服主）：「231 回合了显示只有 160 个出怪，这个数量对吗？」。检查结果：**不是算错，是旧的硬顶**。深潜 16 层以后的只数曲线是 `110 × 1.2^轮 × 轮内爬升`，但 2026-11-04 定的 `ECHO_MAX_UNITS = 160` 在 **43 层**就撞顶；从 43 到 231 共 188 层，HUD 的 `总出怪` 一直是 160，只有血量/攻击继续涨。231 层按原曲线本应约 2211 只，硬顶把数量压平了。
+现场（服主）：「231 回合了显示只有 160 个出怪，这个数量对吗？」。检查结果：**不是算错，是旧的硬顶**。深潜 16 层以后的只数曲线是 `110 × 1.2^轮 × 轮内爬升`，但 2026-11-04 定的 `ECHO_MAX_UNITS = 160` 在 **43 层**就撞顶；从 43 到 231 共 188 层，HUD 的 `总出怪` 一直是 160。
 
-修复（只改深渊回响独占文件，按约定只进私有仓库 `Stronghold-Protocol-Deepecho`）：
-- `server/match/match/echo.js`：新增 `echoUnitsCapForDepth(depth)` —— 43 层前仍是 160；43 层以后**每深 1 层 +1**，最高 `ECHO_UNITS_CAP_MAX = 600`（= 引擎 `server/sim/constants.js` 的 `MAX_ALIVE_ENEMIES`，不再抬到存活上限之上）。
-- 同步放宽结构上限：`ECHO_DEEP_MAX_ACTIONS` 28 → 64（= 插件出怪行上限 `PLUGIN_SPAWN_ENTRIES`），`ECHO_DEEP_MAX_COUNT_PER_ACTION` 6 → 10。否则 64 条 × 6 只 = 384 也铺不完 600 只；231 层的 348 只按 64 条 × 5–6 只生成。
-- `server/match/match/echoWaves.js`：深层 `wantUnits` 的上限改用 `echoUnitsCapForDepth(depth)`（「蜂拥」等 `echoUnitMul` 可以把上限一起抬高，但永不超过 600）；`wantActions` 用 64；单条上限用 10。1–15 层、资金系数、精英/召唤物/频次怪规则不变。
-- 曲线结果：43 层 160、100 层 217、200 层 317、**231 层 348**、300 层 417、483 层起 600；之后只靠数值曲线继续加压。
+服主随后定了口径：**（1）不要 600 硬顶；（2）16 层以后按 1–13 回合的“每回合增加量”逻辑，取线性 +10/层；（3）上限只对深渊回响放开，不能影响普通模式；（4）怪变多后时间要够出完 + 打得完，但 231 层 2260 只也不能把出怪摊到 45 分钟里，**2 分钟内出完**，清完即结束。**
+
+修复（只改深渊回响独占文件 / 仅本模式生效，按约定只进私有仓库 `Stronghold-Protocol-Deepecho`）：
+- `server/match/match/echo.js`：`echoUnitsCapForDepth(depth)` 改为 **16 层 110、每深 1 层 +10、安全顶 10000**；231 层 **2260**、999 层 9940。不再是 43 层后 +1 / 600 封顶。
+- `server/match/match/echoWaves.js`：`ECHO_DEEP_MAX_ACTIONS` **200**、`ECHO_DEEP_MAX_COUNT_PER_ACTION` **50**、`ECHO_DEEP_UNITS_PER_ACTION` 25；深层 `wantUnits` 用 `echoUnitsCapForDepth(depth)`（蜂拥等 `echoUnitMul` 可抬高，但不超过 10000）。**出怪窗口硬上限 120 秒**（预留最后一条 `50 × 1.5s` 尾长）：231 层 2260 只也会在 2 分钟内全部出现，不再摊到 45 分钟。
+- `server/match/match/phases.js`：深层时限按**原版最后一关** `230 秒 / 69 只 = 3.333 秒/只` 随实际只数（含蜂拥乘数）增长 —— 231 层约 **7533 秒**，而不是旧 230/112（≈2.05 秒/只）。
+- `server/match/match/combat.js`：深潜 spec 的 `flags.maxAliveEnemies`（本波计划总数 ×2，最高 20000）和 `flags.maxBattleTime`（时限 +60 秒）**只随该场战斗下发**；普通模式仍用 `MAX_ALIVE_ENEMIES=600` / `MAX_BATTLE_TIME=3600`。
+- `server/sim/Battle.js`、`battle/spawns.js`、`content/bosses.js`、`battle/lifecycle.js`：读取每个 battle 自己的 `maxAliveEnemies` / `maxBattleTime`（默认仍是 600 / 3600，否则逐字节不变）。`server/match/fields.js` 的 `FieldRunner` / `HeadlessJob` / `HeadlessPacer` / `skipTo` 与 `reports.js` 的 `gt` 上限也跟随该场的 `maxBattleTime`，不会被 3700 秒提前截断。
 
 验证：
-- 新增/更新 `test/match/echoWaves.test.js`：231 层 `echoDeepWaveShape` = 348 只 / 64 条，`echoRandomWave` 实际生成 **348**（资金再少也不缩水）；200 层 317、999 层 600；单条 ≤10、条数 ≤64。撤掉修复即失败。
-- 全部 `test/match/*echo*.test.js`（67 个文件）**588 通过 / 0 失败**。
+- 新增/更新 `test/match/echoWaves.test.js`：**231 层 2260 只 / 90 条**，实际生成 2260；最后一只 ≤120 秒；999 层 9940；单条 ≤50、条数 ≤200。
+- `test/match/echoDive.integration.test.js`：231 层时限 ≥`230/69 × 只数`，本场 `maxAliveEnemies` ≥只数、`maxBattleTime` >3600 且 ≥时限；16/20/24 层只数仍单调。
+- `test/sim/battle.test.js`：带 flag 的 601 只全部生成、`maxBattleTime` 5000 生效；不带的仍 600 / 3600。
+- 全部 `test/match/*echo*.test.js`（67 个文件）**590 通过 / 0 失败**；`test/sim` 相关 73 条通过。`npm run golden` 的 `coop3-ABYSS-5` / `diy-136` 两处漂移在改动前后一致，属既有问题，与本改动无关。
 
-生效：`server/**` 分发 + 重启空闲节点；对局中的深潜仍按检查点里的 `wave` 重放，下一层起按新曲线。
+生效：`server/**` 分发 + 重启空闲节点；对局中的深潜仍按检查点里的 `wave` 重放，下一层起按新曲线。**长对局不会提前被 3600 秒截断；出怪 2 分钟内出完，清完即结束。**
 
