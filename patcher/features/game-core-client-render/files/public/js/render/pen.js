@@ -8,8 +8,11 @@
 // Official algorithm (client AutoChessEnemyPreviewManager, decoded in research 08 §4.2), with the documented choices:
 //   * entries sorted by spawn time (`t`, _CompareActionByTime; stable);
 //   * thinning: total = Σ count, ratio = min(1, 50 / total); each entry shows max(1, round(count · ratio)) figures,
-//     elites and bosses (handbook level ≠ NORMAL) always their full count; normal figures past MAX_PREVIEW (50) are
-//     dropped from the latest spawns first (elites / bosses are never dropped);
+//     elites and bosses (handbook level ≠ NORMAL) keep their full count **while the cap allows**; normal figures past
+//     MAX_PREVIEW (50) are dropped from the latest spawns first. 2026-12-12: if even the elites would exceed the cap
+//     (deep echo's 231 layer used to ask for ~2260 figures and froze the prep screen), the largest groups are reduced
+//     and, only when every group is already one figure, the latest entries are dropped — the pen is a sample, the HUD
+//     still carries the exact total;
 //   * zones: the pen rect `enemy_place_rect` ((14,7),(18,13)) minus the `previewNotAlloed` row (16) and the two
 //     `tile_start` anchors (15,7) / (18,7); every tile belongs to the Manhattan-nearest anchor → lower zone rows 14–15,
 //     upper zone rows 17–18 (13 tiles each). Upper-gate enemies → upper zone, lower-gate → lower zone;
@@ -140,18 +143,20 @@ export function thinPreview(entries, max = MAX_PREVIEW) {
   const ratio = total > 0 ? Math.min(1, max / total) : 1;
   const plan = entries.map((e) => ({ entry: e, n: e.elite ? e.count : Math.max(1, Math.round(e.count * ratio)) }));
   let shown = plan.reduce((s, p) => s + p.n, 0);
-  // over the cap (rounding, elites): take figures from the biggest normal groups first, so every action keeps a
-  // figure while it can; then drop single normal figures from the latest spawns (elites / bosses always stay)
+  // Over the cap (rounding, elites): take figures from the biggest **normal** groups first, so every action keeps a
+  // figure while it can. If only elites are left and they still exceed the cap (deep echo's thousands), reduce their
+  // groups too; finally drop single figures from the latest spawns. The pen is a sample — the HUD keeps the exact total.
   while (shown > max) {
     let big = null;
     for (const p of plan) if (!p.entry.elite && p.n > 1 && (!big || p.n > big.n)) big = p;
+    if (!big) for (const p of plan) if (p.n > 1 && (!big || p.n > big.n)) big = p;
     if (!big) break;
     big.n--;
     shown--;
   }
   for (let i = plan.length - 1; i >= 0 && shown > max; i--) {
     const p = plan[i];
-    if (p.entry.elite || !p.n) continue;
+    if (!p.n || p.entry.boss) continue;   // keep the leader's single figure
     p.n--;
     shown--;
   }

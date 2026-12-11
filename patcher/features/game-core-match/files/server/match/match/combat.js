@@ -12,6 +12,7 @@ import { DELAYS, applyTempLayers } from './common.js';
 import { previewPlayer } from '../preview.js';
 import { morphBattleOpt } from '../../../shared/plugins/rules.js';
 import { echoHitCountEnemy } from './echoWaves.js';
+import { ECHO_DEEP_LIVE_CAP } from './echo.js';
 import { reconcileCommandChests } from '../bandCommands.js';
 import { battleProgress } from '../../sim/spec.js';
 import { MAX_ALIVE_ENEMIES, MAX_BATTLE_TIME } from '../../sim/constants.js';
@@ -113,11 +114,12 @@ export class MatchCombat {
   }
 
   /**
-   * 「深渊回响」单场战斗的存活上限：**只对本模式**放开（普通房/原版仍是 `MAX_ALIVE_ENEMIES = 600`）。
+   * 「深渊回响」单场战斗的**同场存活**上限：只对本模式限流（普通房/原版仍是 600）。
    *
-   * 2026-12-11 服主定：深层只数按 +10/层线性增长（231 层约 2260），旧的 600 存活上限会在
-   * 「计划 2260 / 实际刷到 600 就拒绝」处把怪吞掉。这里把本波计划总数的 2 倍作为本场上限，
-   * 覆盖悬赏/联防漏怪等运行时追加；引擎的全局常量不动，所以普通模式逐字节不变。
+   * 2026-12-12 服主：「不止准备阶段卡，连出怪阶段也会卡」。深层总只数按 +5.25/层仍然上千，
+   * 但同时活着的敌人固定不超过 `ECHO_DEEP_LIVE_CAP = 240`：`battle/spawns.js` 在达到 240 时
+   * 暂停出兵，等玩家清掉再继续；`total` 仍按计划只数计（HUD 不会缩水）。低层 total <240 时
+   * 上限就是 total，不改变手感；boss 场没有普通波次时仍用 600。引擎全局常量不动。
    */
   _echoMaxAliveEnemies() {
     let total = 0;
@@ -127,7 +129,8 @@ export class MatchCombat {
     };
     add(this.wave);
     for (const g of Array.isArray(this.bossWaves) ? this.bossWaves : []) add(g && g.wave);
-    return Math.max(MAX_ALIVE_ENEMIES, Math.ceil(total * 2));
+    // 同场最多 240 只；多出来的留在 spawns 队列里，等玩家清掉再出。没有普通波次的 boss 场仍用 600。
+    return total > 0 ? Math.min(ECHO_DEEP_LIVE_CAP, Math.max(1, total)) : MAX_ALIVE_ENEMIES;
   }
 
   /** Battle options of a player's normal field (after the onBattleStart handlers). */

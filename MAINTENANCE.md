@@ -10333,23 +10333,26 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点。
 
-### 9.107 深潜 16 层以后只数按 +10/层线性增长，并只为本模式放开存活/时限上限（2026-12-11）
+### 9.107 深潜 16 层以后只数按 +5.25/层线性增长，并只为本模式限流存活/放开时限（2026-12-11，12-12 调）
 
 现场（服主）：「231 回合了显示只有 160 个出怪，这个数量对吗？」。检查结果：**不是算错，是旧的硬顶**。深潜 16 层以后的只数曲线是 `110 × 1.2^轮 × 轮内爬升`，但 2026-11-04 定的 `ECHO_MAX_UNITS = 160` 在 **43 层**就撞顶；从 43 到 231 共 188 层，HUD 的 `总出怪` 一直是 160。
 
-服主随后定了口径：**（1）不要 600 硬顶；（2）16 层以后按 1–13 回合的“每回合增加量”逻辑，取线性 +10/层；（3）上限只对深渊回响放开，不能影响普通模式；（4）怪变多后时间要够出完 + 打得完，但 231 层 2260 只也不能把出怪摊到 45 分钟里，**2 分钟内出完**，清完即结束。**
+服主随后定了口径：**（1）不要 600 硬顶；（2）16 层以后按 1–13 回合的“每回合增加量”逻辑 —— 12 步共 +63，平均 +5.25/层；（3）上限只对深渊回响放开，不能影响普通模式；（4）怪变多后时间要够出完 + 打得完，但 231 层 1239 只也不能把出怪摊到 45 分钟里，**2 分钟内进入队列**，清完即结束；（5）2026-12-12 追加：不止准备阶段，出怪阶段也卡 —— 同场存活限流 240，多出的排队；准备阶段预览笔最多 50 个模型。**
 
 修复（只改深渊回响独占文件 / 仅本模式生效，按约定只进私有仓库 `Stronghold-Protocol-Deepecho`）：
-- `server/match/match/echo.js`：`echoUnitsCapForDepth(depth)` 改为 **16 层 110、每深 1 层 +10、安全顶 10000**；231 层 **2260**、999 层 9940。不再是 43 层后 +1 / 600 封顶。
-- `server/match/match/echoWaves.js`：`ECHO_DEEP_MAX_ACTIONS` **200**、`ECHO_DEEP_MAX_COUNT_PER_ACTION` **50**、`ECHO_DEEP_UNITS_PER_ACTION` 25；深层 `wantUnits` 用 `echoUnitsCapForDepth(depth)`（蜂拥等 `echoUnitMul` 可抬高，但不超过 10000）。**出怪窗口硬上限 120 秒**（预留最后一条 `50 × 1.5s` 尾长）：231 层 2260 只也会在 2 分钟内全部出现，不再摊到 45 分钟。
-- `server/match/match/phases.js`：深层时限按**原版最后一关** `230 秒 / 69 只 = 3.333 秒/只` 随实际只数（含蜂拥乘数）增长 —— 231 层约 **7533 秒**，而不是旧 230/112（≈2.05 秒/只）。
-- `server/match/match/combat.js`：深潜 spec 的 `flags.maxAliveEnemies`（本波计划总数 ×2，最高 20000）和 `flags.maxBattleTime`（时限 +60 秒）**只随该场战斗下发**；普通模式仍用 `MAX_ALIVE_ENEMIES=600` / `MAX_BATTLE_TIME=3600`。
+- `server/match/match/echo.js`：`echoUnitsCapForDepth(depth)` 改为 **16 层 110、每深 1 层 +5.25、安全顶 10000**；231 层 **1239**、999 层 5271。不再是 43 层后 +1 / 600 封顶；新增 `ECHO_DEEP_LIVE_CAP = 240`（同场存活限流）。
+- `server/match/match/echoWaves.js`：`ECHO_DEEP_MAX_ACTIONS` **200**、`ECHO_DEEP_MAX_COUNT_PER_ACTION` **50**、`ECHO_DEEP_UNITS_PER_ACTION` 25；深层 `wantUnits` 用 `echoUnitsCapForDepth(depth)`（蜂拥等 `echoUnitMul` 可抬高，但不超过 10000）。**出怪窗口硬上限 120 秒**（预留最后一条 `50 × 1.5s` 尾长）：231 层 1239 只会在 2 分钟内进入队列；同场 240 只限流，清掉再继续出。
+- `server/match/match/phases.js`：深层时限按**原版最后一关** `230 秒 / 69 只 = 3.333 秒/只` 随实际只数（含蜂拥乘数）增长 —— 231 层约 **4130 秒**，而不是旧 230/112（≈2.05 秒/只）。
+- `server/match/match/combat.js`：深潜 spec 的 `flags.maxAliveEnemies`（**同场最多 240**，低层的 total 小于 240 时按 total）和 `flags.maxBattleTime`（时限 +60 秒）**只随该场战斗下发**；普通模式仍用 `MAX_ALIVE_ENEMIES=600` / `MAX_BATTLE_TIME=3600`。
+- `server/sim/battle/spawns.js`：出怪队列在**同场存活达到 `maxAliveEnemies` 时暂停**，不清空、不拒绝；玩家清掉后下一 tick 继续出，`total` 仍按计划只数计。
+- `public/js/render/pen.js`：准备阶段预览笔的硬上限即使全是精英也收敛到 `MAX_PREVIEW = 50`（以前 90 个精英组 ×25 会生成 2250 个模型，准备阶段直接卡死）；HUD 仍显示准确总数。
 - `server/sim/Battle.js`、`battle/spawns.js`、`content/bosses.js`、`battle/lifecycle.js`：读取每个 battle 自己的 `maxAliveEnemies` / `maxBattleTime`（默认仍是 600 / 3600，否则逐字节不变）。`server/match/fields.js` 的 `FieldRunner` / `HeadlessJob` / `HeadlessPacer` / `skipTo` 与 `reports.js` 的 `gt` 上限也跟随该场的 `maxBattleTime`，不会被 3700 秒提前截断。
 
 验证：
-- 新增/更新 `test/match/echoWaves.test.js`：**231 层 2260 只 / 90 条**，实际生成 2260；最后一只 ≤120 秒；999 层 9940；单条 ≤50、条数 ≤200。
-- `test/match/echoDive.integration.test.js`：231 层时限 ≥`230/69 × 只数`，本场 `maxAliveEnemies` ≥只数、`maxBattleTime` >3600 且 ≥时限；16/20/24 层只数仍单调。
-- `test/sim/battle.test.js`：带 flag 的 601 只全部生成、`maxBattleTime` 5000 生效；不带的仍 600 / 3600。
+- 新增/更新 `test/match/echoWaves.test.js`：**231 层 1239 只 / 50 条**，实际生成 1239；最后一只 ≤120 秒；999 层 5271；单条 ≤50、条数 ≤200。
+- `test/match/echoDive.integration.test.js`：231 层时限 ≥`230/69 × 只数`，本场 `maxAliveEnemies = 240`（< 总只数，队列排队）、`maxBattleTime` >3600 且 ≥时限；16/20/24 层只数仍单调。
+- `test/sim/battle.test.js`：带 flag 的 601 只全部生成、`maxBattleTime` 5000 生效；不带的仍 600 / 3600；同场上限 2 时 4 只只出 2 只、`total` 仍 4，杀掉一只后队列补上。
+- `test/render/pen.test.js`：90 组精英 ×25 的预览仍收敛到 ≤50 个模型（以前 2250 个把准备阶段卡死）。
 - 全部 `test/match/*echo*.test.js`（67 个文件）**590 通过 / 0 失败**；`test/sim` 相关 73 条通过。`npm run golden` 的 `coop3-ABYSS-5` / `diy-136` 两处漂移在改动前后一致，属既有问题，与本改动无关。
 
 生效：`server/**` 分发 + 重启空闲节点；对局中的深潜仍按检查点里的 `wave` 重放，下一层起按新曲线。**长对局不会提前被 3600 秒截断；出怪 2 分钟内出完，清完即结束。**

@@ -618,7 +618,8 @@ test('temporary layer ledgers isolate players with the same bond id', () => {
 test('per-battle caps: a spec may lift its own alive/time caps above the engine defaults', () => {
   const defs = { enemies: { enemy_walker: walker() } };
   // 601 live enemies in one battle: allowed only when the spec carries the echo-only flag.
-  const lifted = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 601 }], flags: { maxAliveEnemies: 601, maxBattleTime: 5000 }, timeLimit: 1, content: 'none' });
+  // Two actions (each ≤ the engine's per-action 600) reach 601: the lifted live cap lets every one stay alive.
+  const lifted = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 300 }, { key: 'enemy_walker', time: 0, count: 301 }], flags: { maxAliveEnemies: 601, maxBattleTime: 5000 }, timeLimit: 1, content: 'none' });
   lifted.step();
   assert.equal(lifted.b.maxAliveEnemies, 601);
   assert.equal(lifted.b.maxBattleTime, 5000);
@@ -630,4 +631,13 @@ test('per-battle caps: a spec may lift its own alive/time caps above the engine 
   assert.equal(normal.b.maxAliveEnemies, 600, 'without the flag the engine default is unchanged');
   assert.equal(normal.b.maxBattleTime, 3600, 'the default battle time cap is unchanged');
   assert.equal(normal.enemies().length, 600, 'the 601st living enemy is still refused');
+
+  // A lifted live cap throttles the queue instead of dropping spawns: kill one, the next one leaves the queue.
+  const queued = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 4 }], flags: { maxAliveEnemies: 2 }, timeLimit: 10, content: 'none' });
+  queued.step();
+  assert.equal(queued.b.total, 4, 'the HUD total still counts all four');
+  assert.equal(queued.b.aliveEnemies().length, 2, 'only two are alive');
+  queued.b.dealDamage(null, queued.b.aliveEnemies()[0], { amount: 1e9, type: 'true' });
+  queued.step();
+  assert.equal(queued.b.aliveEnemies().length, 2, 'the queued enemy takes the freed slot');
 });

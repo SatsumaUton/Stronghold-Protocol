@@ -4,7 +4,7 @@
 // and the list compaction.
 // Installed on Battle.prototype by server/sim/Battle.js (a method container: never instantiated; `this` is the battle).
 
-import { FIELD_EDGE_INSET } from '../constants.js';
+import { MAX_ALIVE_ENEMIES, FIELD_EDGE_INSET } from '../constants.js';
 import { Unit } from '../units.js';
 import { compileRoute } from '../ai.js';
 import { unitInfo } from '../snapshot.js';
@@ -23,7 +23,10 @@ export class BattleSpawns {
   _queueSpawn(s, precount) {
     if (Number(s.time) === Infinity) return; // "never" — not scheduled, not counted
     // capped: a bogus count (Infinity, 1e9) would otherwise hang the constructor / exhaust memory
-    const count = Math.min(this.maxAliveEnemies, Math.max(1, Math.floor(fin(s.count ?? 1, 1)) || 1));
+    // Per-action count is bounded by the engine's 600, not by the live cap: a deep-echo action of 50 still queues
+    // in full when the field currently holds fewer; `_processSpawns` throttles the **living** count at
+    // `maxAliveEnemies` and leaves the rest in the queue.
+    const count = Math.min(MAX_ALIVE_ENEMIES, Math.max(1, Math.floor(fin(s.count ?? 1, 1)) || 1));
     const interval = Math.max(0, fin(s.interval, 0));
     // 数据表里没有这个 key 时（深潜的跨版本敌人 `<version>:enemy_…`）用出怪自带的记录，
     // 否则会拿到 FALLBACK_ENEMY（「未知敌人」，客户端贴图是红水滴）（维护者 2026-11-05）。
@@ -56,6 +59,9 @@ export class BattleSpawns {
   _processSpawns() {
     const now = this.time + 1e-9;
     while (this._pending.length && this._pending[0].time <= now) { // loop-cap: pending spawn queue
+      // Deep echo's total can be thousands; keep at most `maxAliveEnemies` alive and let the rest wait in the
+      // queue. The loop stops before shifting, so the queued spawns keep their order and are never lost.
+      if (this.aliveEnemies().length >= this.maxAliveEnemies) break;
       const p = this._pending.shift();
       this._safe(() => this.spawnEnemy(p.enemyKey, { ...p, _precounted: p.precounted, _scheduled: true }), 'spawnEnemy');
     }
