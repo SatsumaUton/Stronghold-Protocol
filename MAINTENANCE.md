@@ -10288,6 +10288,7 @@ layers = Math.min(BOND_LAYER_CAP, base)
 - `server/lobby.js` `onHello` 在**对局中也更新座位名**（以前只在没开局时更新）；新增 `syncSessionAccountName(session)`，旧 token 按 `accountId` 向 matchmaker 再查一次当前昵称/编号，更新 session/座位/观战席并广播。
 - `server/match/Match.js` 新增 `renamePlayer(playerId, name)`：更新 `ps.name` / 观战者名字，`markPublic` + 立即 flush；`server/match/host/proxy.js` 同步转发给 worker。
 - 房间列表（节点控制台/管理后台）继续由 matchmaker `roomInfo` 按 accountId 取当前昵称+编号，和游戏内一致。
+- `matchmaker/server.js` 的房间目录（`content/rooms.json`）改为每 5 秒重写一次（房间不为空时）：玩家改名不会改变房间本身，不重写的话后台/控制台会一直读旧文件。
 
 验证：
 - 普通玩家 token 解码：`nickname: "流萤"`、`tag: 4523`；`/api/account/names` 同时返回 `nickname`。

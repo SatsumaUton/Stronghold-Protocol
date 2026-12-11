@@ -433,6 +433,12 @@ async function writeRoomDir() {
 }
 // 后台管理（owner）通过 /api/admin2/rooms 读取同一份内存目录
 account.setRoomDirProvider?.(() => [...roomDirModule].map(([n, v]) => ({ n, codes: v.codes, echoCodes: v.echoCodes || [], at: v.at })));
+// 房间目录定期重写（2026-12-11）：玩家改名/编号变化不会改变房间本身，不重写的话
+// 节点控制台 / 管理后台的房间列表会一直显示旧名字。5 秒一次，房间为空时跳过。
+const roomDirRefresh = setInterval(() => {
+  if (roomDirModule.size && !roomDirWriting) writeRoomDir();
+}, 5_000);
+roomDirRefresh.unref?.();
 
 /** 所有节点的在线情况（5 秒缓存，玩家端每 15 秒取一次）。 */
 async function nodeStatus() {
