@@ -10460,3 +10460,22 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点（运行中的对局要等该节点空闲重启后，下一场战斗才会带新 flag）；客户端刷新页面加载新的 sim。
 
+### 9.113 深渊回响：迷雾 / 遮蔽也隐藏「侵蚀词条」（2026-12-12）
+
+现场（玩家）：迷雾诅咒下敌方情报已经不显示威胁值，但「本回合侵蚀词条」还看得到——词条也是敌方情报，应该一起藏。
+
+修正：
+- `server/match/match/echoPhase.js` 的 `_echoPublic()`：迷雾 / 遮蔽生效时（`_echoCurseFx().intel || .blackout`）下发
+  `wordsHidden: true` 且 `words: []`。词条仍参与战斗（`_echoBattleRules()` 直接读 `_echoWords()`，不受影响）。
+- `public/js/ui/enemyDrawer.js`（本局信息 → 深渊回响）：`wordsHidden` 时整段「本回合侵蚀词条」连标题一起不渲染。
+- `public/js/ui/detailPanel.js`（敌方详情）：`wordsHidden` 与召唤物同样走空词条分支，不列词条。
+- HUD 圆片（`echoBuffs.js` / `echoStatus.js`）本来就只读 `echo.words`，词条清空后自然消失。
+- `server/match/match/echoCurse.js`：迷雾 / 遮蔽的说明补上「侵蚀词条」。
+
+验证：
+- `test/match/echoDive.integration.test.js` 新增：fog / blackout 下 `wordsHidden=true`、`words=[]`；无诅咒时词条正常。
+- `test/ui/echo-fog-words.test.js` 新增：标题 / 详情页 / HUD 都按 `wordsHidden` 收起来。
+- `echoDive.integration` / `echo-effectiveness` / `echoCurses` / `echo-fog-words` **109 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点；`public/js` 刷新页面。
+

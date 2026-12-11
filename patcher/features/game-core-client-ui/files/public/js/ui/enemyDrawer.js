@@ -261,10 +261,10 @@ function BlessTab({ pub }) {
         ? html`<em class="echo-rar is-projection" title=${t('盟约投影不占祝福名额，同一时间只有一条')}>${t('盟约投影')}</em>`
         : null}${b.rarityLabel ? html`<em class=${`echo-rar is-${b.rarity || 'common'}`}>${b.rarityLabel}</em>` : null}${b.oneShot ? html`<em class="echo-rar is-oneshot" title=${t('一次性：拿到时立刻结算，不挂在干员身上')}>${t('一次性')}</em>` : null}<span>${b.desc || ''}</span></li>`)}</ul>`
       : html`<p class="t-dim">${t('还没有获得祝福（深度 1、5、10、15… 各有一次三选一）')}</p>`}
-    <h4 class="ihead">${t('本回合侵蚀词条')} <small class="num">${words.length}</small></h4>
+    ${echo?.wordsHidden === true ? null : html`<h4 class="ihead">${t('本回合侵蚀词条')} <small class="num">${words.length}</small></h4>
     ${words.length ? html`<ul class="echo-list echo-list--enemy">${words.map((w) => html`<li key=${w.id}>
       <b>${w.name}</b><span>${w.desc || ''}</span></li>`)}</ul>`
-      : html`<p class="t-dim">${t('本回合没有词条')}</p>`}
+      : html`<p class="t-dim">${t('本回合没有词条')}</p>`}`}
     ${Array.isArray(echo?.rules) && echo.rules.length ? html`
       <h4 class="ihead">${t("\u56fa\u5b9a\u89c4\u5219")} <small class="num">${echo.rules.length}</small></h4>
       <ul class="echo-list echo-list--rule" data-testid="echo-fixed-rules">${echo.rules.map((c) => html`<li key=${c.id}>

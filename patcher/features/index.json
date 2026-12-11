@@ -1402,12 +1402,12 @@
       {
         "path": "server/match/match/echoCurse.js",
         "baseExists": false,
-        "customBytes": 22730
+        "customBytes": 22760
       },
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 259617
+        "customBytes": 260219
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -2064,12 +2064,12 @@
       {
         "path": "server/match/match/echoCurse.js",
         "baseExists": false,
-        "customBytes": 22730
+        "customBytes": 22760
       },
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 259617
+        "customBytes": 260219
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -5501,7 +5501,7 @@
       {
         "path": "public/js/ui/detailPanel.js",
         "baseExists": true,
-        "customBytes": 83527
+        "customBytes": 83676
       },
       {
         "path": "public/js/ui/device.js",
@@ -5581,7 +5581,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20739
+        "customBytes": 20784
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -7983,7 +7983,7 @@
       {
         "path": "public/js/ui/detailPanel.js",
         "baseExists": true,
-        "customBytes": 83527
+        "customBytes": 83676
       },
       {
         "path": "public/js/ui/diveWords.js",
@@ -8038,7 +8038,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20739
+        "customBytes": 20784
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -8258,12 +8258,12 @@
       {
         "path": "server/match/match/echoCurse.js",
         "baseExists": false,
-        "customBytes": 22730
+        "customBytes": 22760
       },
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 259617
+        "customBytes": 260219
       },
       {
         "path": "server/match/match/echoProjection.js",

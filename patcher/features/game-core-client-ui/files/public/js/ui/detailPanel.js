@@ -656,9 +656,10 @@ function EnemyDetail({ enemy, snapHp, count, live = null }) {
   const echo = useStore((s) => s.match.public?.echo);
   // 召唤物不吃侵蚀词条（维护者 2026-11-06）：`echo.words` 是「本回合全体」的列表，
   // 不挡的话详情面板会给人「召唤物身上也挂了 4 条」的错觉；名单由服务端下发（`echo.summonKeys`）。
+  // 2026-12-12：迷雾 / 遮蔽时服务端把 `echo.words` 清空并标 `wordsHidden`，详情页同样不显示。
   const summonKeys = Array.isArray(echo?.summonKeys) ? echo.summonKeys : [];
   const isSummon = !!(enemy && summonKeys.includes(enemy.key));
-  const words = isSummon ? [] : (Array.isArray(echo?.words) ? echo.words : []);
+  const words = isSummon || echo?.wordsHidden === true ? [] : (Array.isArray(echo?.words) ? echo.words : []);
   const m = data.get('assets');
   const s = enemy.stats || {};
   const types = Array.isArray(enemy.acTypes) ? enemy.acTypes : enemy.acType ? [enemy.acType] : [];
