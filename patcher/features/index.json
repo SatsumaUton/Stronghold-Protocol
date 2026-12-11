@@ -1357,7 +1357,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 25689
+        "customBytes": 28890
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -1407,7 +1407,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 261753
+        "customBytes": 261915
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -1417,7 +1417,7 @@
       {
         "path": "server/match/match/echoWaves.js",
         "baseExists": false,
-        "customBytes": 44869
+        "customBytes": 44875
       },
       {
         "path": "server/match/match/echoWords.js",
@@ -2019,7 +2019,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 25689
+        "customBytes": 28890
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -2069,7 +2069,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 261753
+        "customBytes": 261915
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -2079,7 +2079,7 @@
       {
         "path": "server/match/match/echoWaves.js",
         "baseExists": false,
-        "customBytes": 44869
+        "customBytes": 44875
       },
       {
         "path": "server/match/match/echoWords.js",
@@ -7719,7 +7719,7 @@
       {
         "path": "content/announcements.json",
         "baseExists": false,
-        "customBytes": 35354
+        "customBytes": 36205
       }
     ]
   },
@@ -7748,7 +7748,7 @@
       {
         "path": "content/announcements.json",
         "baseExists": false,
-        "customBytes": 35354
+        "customBytes": 36205
       },
       {
         "path": "dashboard/public/app.js",
@@ -8213,7 +8213,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 25689
+        "customBytes": 28890
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -8263,7 +8263,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 261753
+        "customBytes": 261915
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -8273,7 +8273,7 @@
       {
         "path": "server/match/match/echoWaves.js",
         "baseExists": false,
-        "customBytes": 44869
+        "customBytes": 44875
       },
       {
         "path": "server/match/match/echoWords.js",

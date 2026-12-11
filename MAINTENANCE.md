@@ -10485,11 +10485,11 @@ R15 `hp=11.192754`）。
 
 修正（`server/match/match/echoPhase.js` 的 `_echoHitLimitMul()`）：
 - 未到安全阀：继续按「本回合血量 / R15 血量」放大（与之前一致）。
-- 过了安全阀：按层数**线性**继续增长，到 999 层正好到**单人 boss 血池上限** `675000 × ECHO_HP_CAP = 6750亿`。
+- 过了安全阀：按层数**线性**继续增长，到 999 层正好到**单人 boss 血池上限**；2026-12-12 软顶后该上限为 `675000 × ECHO_HP_CAP × ECHO_SOFT_CAP_MULT = 13.5万亿`（见 §9.119）。
   公式：`mul = capped + (maxMul - capped) × (round - capDepth) / (maxDepth - capDepth)`，
-  其中 `maxMul = 675000 × 1e6 / 300000 = 2.25e6`，`capDepth` 由房间曲线解出（本服当前版本约 92 层）。
+  其中 `maxMul = 675000 × 1e6 × 20 / 300000 = 4.5e7`，`capDepth` 由房间曲线解出（本服当前版本约 92 层）。
 - 诅咒仍不参与；`maxDepth = min(999, 房间 depthCap)`。这样 999 层的限伤再高也不会超过 boss 总血量，保留「防一击必杀」的意义。
-- 当前版本实测：**92 层 268亿 / 400 层 2570亿 / 900 层 6059亿 / 999 层 6750亿**（不再出现 400 = 900）。
+- 当前版本实测（软顶后）：**92 层 268亿 / 400 层 49960亿 / 900 层 122168亿 / 999 层 135000亿**（不再出现 400 = 900）。
 
 验证：
 - `test/match/echoDive.integration.test.js` 更新为「随深度单调增长」：400/900 不再相等，999 层等于 `675000 × 1e6`（6750亿）；诅咒仍不改变同层数值。
@@ -10560,4 +10560,27 @@ R15 `hp=11.192754`）。
 
 验证：`test/ui/damage-limit-info.test.js` 新增「只在 boss 关显示」断言；3 通过 / 0 失败。
 生效：`public/js/ui/enemyDrawer.js` 分发到 30 节点，刷新页面即可（无服务端规则变化）。
+
+### 9.119 深渊回响：999 层以后血量 / 攻击 / 限伤 / 出怪数量继续增长（2026-12-12）
+
+维护者确认：玩家可能打到 999 层以后，不能所有限制在 999 层就平顶；同时数值过大不能把程序卡死/崩溃。
+
+实现：
+- `server/match/match/echo.js`：
+  * `echoSoftMul`：硬顶后从 `capDepth` 到 999 层线性到 `ECHO_HP_CAP × ECHO_SOFT_CAP_MULT = 2e7`（攻击同理 `2e5`）；
+    **999 层之后按同一斜率继续增长**，极端深度由 `ECHO_STAT_SAFETY_MAX = 1e10` 兜底（不会变 Infinity）。
+  * `echoUnitsCapForDepth`：`ECHO_UNITS_CAP_MAX = 10000` 改为**软顶阈值**；超过后按原斜率（+5.25/层）的 25%
+    继续增长，安全阀 `ECHO_UNITS_SAFETY_MAX = 50000`。999 层仍 5271；1500 / 10000 层继续增加。
+  * `ECHO_DEEP_MAX_ACTIONS = 2000`（50 只/条 × 2000 = 10 万，足够 5 万只的队列；同场仍 `ECHO_DEEP_LIVE_CAP = 240`）。
+- `server/match/match/echoPhase.js` 的 `_echoHitLimitMul`：999 层之后 `t` 不再截断，继续线性增长；
+  极端深度由 `ECHO_HIT_LIMIT_MUL_MAX = 1e10` 兜底（限伤约 3e15，仍在安全整数范围）。
+- 公告板同步说明「999 层后继续增长 + 安全阀」。
+
+验证：
+- `test/match/echo.test.js` 新增：999 层 = 硬顶 ×20；1500 > 999；`echoScale(1e6)` / `echoBossScale(1e6)` 不超过安全阀；
+  出怪 1500 / 10000 > 999，`echoUnitsCapForDepth(1e6) = 50000`。
+- `test/match/echoDive.integration.test.js`：999 层限伤 13.5 万亿；1500 > 999；1e6 不超过 `ECHO_HIT_LIMIT_MUL_MAX`。
+- `echo.test` / `echoWaves` / `echoDive` / `announcements-board` **126 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点；公告板 root `content/announcements.json` 每分钟读取，无需重启。
 

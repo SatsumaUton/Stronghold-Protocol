@@ -27,10 +27,10 @@ test('公告板：深渊回响修复公告在最新一条，且结构合法', ()
 
 test('公告板：本次修复的关键点都写到了', () => {
   const text = list[0].paragraphs.join('\n');
-  for (const key of ['限伤', '祭坛 · 生命', '出怪节奏', '迷雾 / 遮蔽', '返场首领', '播报']) {
+  for (const key of ['限伤', '敌人血量 / 攻击', '出怪数量', '祭坛 · 生命', '出怪节奏', '迷雾 / 遮蔽', '返场首领', '播报']) {
     assert.ok(text.includes(key), `公告缺少「${key}」`);
   }
-  assert.match(text, /400 层约 2570 亿/);
-  assert.match(text, /900 层约 6059 亿/);
-  assert.match(text, /999 层 6750 亿/);
+  assert.match(text, /400 层约 5\.0 万亿/);
+  assert.match(text, /900 层约 12\.2 万亿/);
+  assert.match(text, /999 层 13\.5 万亿/);
 });
