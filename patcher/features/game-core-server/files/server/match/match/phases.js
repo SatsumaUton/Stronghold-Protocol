@@ -724,6 +724,12 @@ export class MatchPhases {
     for (const ps of alive) ps.recompute();
     this.setDeadline(DELAYS.ROUND_START / 1000, () => this.afterRoundStart(), { silent: this.soloUntimed });
     this.markPublic();
+    // 断点续玩：上一回合的结算（完美连胜 / 完美对战 / 伤害与金币等 stats）在这之前已经写进每个玩家，
+    // 这里是第一个安全点（ROUND_START，canSnapshot 认这个阶段），立刻存一份：
+    //   * 崩溃 / 重启发生在结算之后、下一个 10 秒定时存档之前时，读档回到「下一回合开始」，
+    //     而不是回到这回合开战前、再重打一遍 —— 玩家刚拿到的「连续完美对战」标记不会在读档后少一截；
+    //   * 战斗途中崩溃仍是「备战结束」的那份（更早、且带 replay），不受影响。
+    this._checkpoint('round-start');
     // eliminated humans and spectator seats scout the board of the player they follow through the round's prep, not
     // their own empty board (community report of 2026-10-06, item 56; MatchWatch._followScout)
     for (const ps of this._viewers()) this._followScout(ps);

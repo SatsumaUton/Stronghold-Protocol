@@ -11,7 +11,9 @@
 // last one of a round is taken as its prep ends (Match._checkpoint('prep-end'), before the prep's end mutates
 // anything): a match interrupted in COMBAT / UNITE / SETTLE / FINAL_ASSAULT / HIDDEN_CORE resumes from it — the same
 // round, operators, items, economy, LP, pools and RNG positions, the round's battle fought again under a fresh battleId
-// (RESTORE_SEQ_GAP).
+// (RESTORE_SEQ_GAP). The round's start is taken after the previous settlement put every player's new stats in place
+// (Match._checkpoint('round-start')): a match interrupted after that settlement comes back to the next round's start
+// with those stats (the streak badge included) instead of to the older, pre-battle checkpoint.
 //
 // ON RESTORE (restoreMatch, into a fresh Match built from the same seats and seed — the constructor redraws the same
 // setup) the saved fields replace the constructor's, the pools are rebuilt from the saved bans and given their saved

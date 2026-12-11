@@ -7,8 +7,10 @@
 //     since its last write is written, then the lobby document — only its records that changed (a session's settings
 //     are compared by reference: the lobby replaces those frozen values, never mutates them), then its head; checkpoints
 //     of matches that are gone are deleted after the document stopped naming them;
-//   * at a safe point the match announces (Match._checkpoint: a draft starts, a prep ends) its checkpoint is taken at
-//     once — the prep's end is the one a match interrupted during its battle comes back to;
+//   * at a safe point the match announces (Match._checkpoint: a draft starts, a round starts, a prep ends) its checkpoint
+//     is taken at once — the prep's end is the one a match interrupted during its battle comes back to; a round's start
+//     is the one a match interrupted after that round settled comes back to (the settled stats, 完美连胜 included, are
+//     already in it);
 //   * on a graceful shutdown: one last round of everything, then the lobby closes its rooms quietly (no room.closed: the
 //     players are coming back);
 //   * at startup (restore): sessions and rooms first (synchronously, before the server listens), then each local match

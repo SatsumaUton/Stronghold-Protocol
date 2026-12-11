@@ -10315,3 +10315,21 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：重启 matchmaker。
 
+### 9.106 断点续玩要带上刚结算的「连续完美对战」标记（2026-12-11）
+
+现场（服主）：「连续完美对战的标记好像没有被断点续玩记录」。检查结果分两层：
+
+1. **字段本身没有漏**：连胜就是 `ps.stats.perfectStreak`（`settle.js` 每回合结算 +1 / 清零，`views.js._avatarView` 发布成 `m.public.players[].winStreak/winStreakLevel`），而 `stats` 整份在 `snapshot.js` 的 `PLAYER_FIELDS.saved` 里。实测线上检查点（含一个 63 层深潜）`p.f.stats.perfectStreak` 都在，恢复到新 `Match` 后 `m.public` 也立即带 `winStreak`。
+2. **取档点太早**：一回合原来只在「备战结束」（`prep-end`）存一次，而那时这回合的战斗还没打。崩溃 / 重启如果发生在**本回合已经结算之后、下一个 10 秒定时存档之前**，能用的最新档仍是开战前那份：玩家刚拿到 / 加长的连胜，读档后要等这回合重打完才回来，看起来就是「标记没被记录」。
+
+修复：
+- `server/match/match/phases.js` 的 `_startRoundAfterOffers`（`ROUND_START`，上一回合已结算、下一回合备战之前）新增 `this._checkpoint('round-start')`。结算后的 `stats`（`perfectStreak` / `perfectRounds` / 伤害 / 金币等）从此刻起就在最新检查点里；崩溃在结算之后就直接回到下一回合开始，不再重打上一回合。
+- 战斗途中崩溃仍用 `prep-end` 那份（更早、带 `replayRound`），语义不变：`restoreLocal` 只把 `CHECKPOINT_PREP_END` 当作要重打的回合。
+- 深潜有祝福 / 选秀等面板开着时 `canSnapshot` 仍会拒绝（面板状态不可重入），下一次安全点 / 10 秒定时存档照旧补上。
+
+验证：
+- 新增 `test/match/checkpoint-round-start.test.js`：连续 3 次无漏怪结算后，`round-start` 检查点里的 `perfectStreak` 已是 3（不是开战前的 2），直接恢复后 `m.public` 的 `winStreak: 3 / winStreakLevel: 1` 立即出现。撤掉修复即失败。
+- `node --test test/match/checkpoint-round-start.test.js test/match/avatar-badges.test.js test/match/snapshot-field-coverage.test.js test/match/snapshot-command-state.test.js`、`test/persist`（157 条）全绿。
+
+生效：`server/**` 分发 + 重启空闲节点。
+
