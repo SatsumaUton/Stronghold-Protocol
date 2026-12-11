@@ -10262,3 +10262,18 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`dashboard/public/app.js`、`admin.html` 浏览器刷新；`matchmaker/server.js` 重启 matchmaker；`server/**` 分发 + 重启空闲节点。
 
+### 9.102 审计筛选动态化 + 普通玩家设备/IP 登录记录（2026-12-11）
+
+现场：管理后台审计筛选只列了旧动作（新增的自助改名 / 游戏设备登录等选不到）；普通玩家登录不写 `admin_devices`，后台看不到设备/IP。
+
+口径：
+- 审计动作筛选由 `/api/admin2/audit` 返回全部动作（带次数），前端动态生成；新增动作不用再改 HTML。搜索同时支持目标账号 ID。
+- **所有账号**（含普通玩家）登录都写 `admin_devices`（设备、UA、首次/最近 IP、时间）；新设备 / IP 变动写 `game-new-device` / `game-ip-changed` 审计。管理员/owner 仍额外给 owner 发邮件；普通玩家只记录、不发邮件。
+- 管理后台账号详情显示「登录设备」列表（时间、IP、UA）。
+- 旧的普通玩家登录没有设备记录；从本次之后的新登录开始记录，历史 UA/IP 无法回填。
+
+验证：
+- 普通玩家 gmail 登录实测写入 1 台设备 + `game-new-device` 审计。
+- 审计接口 `actions` 含 23 个动作，`action=game-new-device` 可筛；账号详情 `devices` 返回设备。
+- `node --test test/ui/admin-audit-devices.test.js`。
+

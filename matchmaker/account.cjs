@@ -1177,38 +1177,39 @@ async function handle(req, res, pathname) {
     //   常用设备换了网络 → 发（异地）；
     //   新设备（同网络也算）→ 发（新设备）。
     // device = sha256(ua + '|' + accept-language)，和后台登录用的是同一种指纹。
-    if (u.role === 'owner' || u.role === 'admin') {
-      try {
-        const ua = String(req.headers['user-agent'] || '').slice(0, 255);
-        const lang = String(req.headers['accept-language'] || '');
-        const dev = crypto.createHash('sha256').update(ua + '|' + lang).digest('hex');
-        const [known] = await db().query('SELECT last_ip FROM admin_devices WHERE account_id = ? AND device = ?', [u.id, dev]);
-        const prevIp = known[0] ? (known[0].last_ip || null) : null;
-        const isNewDevice = !known[0];
-        const ipChanged = !isNewDevice && prevIp != null && prevIp !== ip;
-        if (isNewDevice || ipChanged) {
+    // 设备登录信息：所有账号都记录（不只管理员/owner）。
+    // 同一台设备 + 同一 IP 的重复登录只刷新 last_seen；新设备 / IP 变更写一条审计。
+    // 管理员账号的异常登录仍会给 owner 发邮件；普通玩家只记录，不发邮件。
+    try {
+      const ua = String(req.headers['user-agent'] || '').slice(0, 255);
+      const lang = String(req.headers['accept-language'] || '');
+      const dev = crypto.createHash('sha256').update(ua + '|' + lang).digest('hex');
+      const [known] = await db().query('SELECT last_ip FROM admin_devices WHERE account_id = ? AND device = ?', [u.id, dev]);
+      const prevIp = known[0] ? (known[0].last_ip || null) : null;
+      const isNewDevice = !known[0];
+      const ipChanged = !isNewDevice && prevIp != null && prevIp !== ip;
+      await db().query(
+        'INSERT INTO admin_devices (account_id, device, ua, ip, last_ip, last_seen) VALUES (?,?,?,?,?,NOW()) '
+        + 'ON DUPLICATE KEY UPDATE last_ip = VALUES(last_ip), last_seen = NOW(), ua = VALUES(ua)',
+        [u.id, dev, ua, ip, ip],
+      );
+      if (isNewDevice || ipChanged) {
+        const isAdmin = u.role === 'owner' || u.role === 'admin';
+        if (isAdmin) {
+          const what = isNewDevice ? '新设备登录' : '异地登录（IP 变更）';
+          const subject = '同盟协议终端：管理员账号' + what;
+          const text = '管理员账号 ' + (u.email || '') + '（' + (u.nickname || '') + '#' + (u.tag || '') + '）' + what + '：\n'
+            + 'IP: ' + ip + (ipChanged ? '（上次 ' + prevIp + '）' : '') + '\nUA: ' + ua + '\n\n'
+            + '如非本人操作，请到后台管理中心回收权限。\n\n—— 同盟协议终端 · 联合模拟';
           const [owners] = await db().query("SELECT email FROM accounts WHERE role = 'owner' AND email IS NOT NULL AND deleted_at IS NULL");
-          const what = isNewDevice ? '在新设备登录' : '在异地登录（IP 变了）';
-          const subject = '【萝卜喵公益服】管理员账号' + what;
-          const text = '管理员账号 ' + (u.email || '') + '（' + (u.nickname || '') + '#' + (u.tag || '') + '）' + what + '。\n'
-            + 'IP: ' + ip + (ipChanged ? '（上次 ' + prevIp + '）' : '') + '\n'
-            + 'UA: ' + ua + '\n'
-            + (u.role === 'owner' ? '' : '')
-            + '如非本人操作，请立即到后台重置密码或收回权限。\n\n—— 萝卜喵公益服 · 卫戍协议：盟约';
           for (const o of owners) {
             if (!o.email) continue;
-            try { await mail().sendMail({ from: `"萝卜喵公益服" <${MAIL.user}>`, to: o.email, subject, text }); } catch { /* 忽略 */ }
+            try { await mail().sendMail({ from: '"同盟协议终端" <' + MAIL.user + '>', to: o.email, subject, text }); } catch { /* 邮件失败不影响登录 */ }
           }
-          await audit({ id: u.id, email: u.email }, isNewDevice ? 'game-new-device' : 'game-ip-changed', u.id, ip, ip);
         }
-        // 每次登录都刷新该设备的最后 IP / 时间（新设备也顺手插一条）
-        await db().query(
-          'INSERT INTO admin_devices (account_id, device, ua, ip, last_ip, last_seen) VALUES (?,?,?,?,?,NOW()) '
-          + 'ON DUPLICATE KEY UPDATE last_ip = VALUES(last_ip), last_seen = NOW(), ua = VALUES(ua)',
-          [u.id, dev, ua, ip, ip],
-        );
-      } catch { /* 设备识别 / 发信失败都不影响登录 */ }
-    }
+        await audit({ id: u.id, email: u.email }, isNewDevice ? 'game-new-device' : 'game-ip-changed', u.id, 'IP ' + ip + (ipChanged ? ' (was ' + prevIp + ')' : ''), ip);
+      }
+    } catch { /* 设备识别 / 记录失败都不影响登录 */ }
     const sid = await createSession(u.id, req, res);
     const display = displayOf(u);
     // ★ 2026-10-31：登录**不再下发 adminToken**，理由同 /api/auth/me（见那处注释）。
@@ -1769,7 +1770,9 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const [pf] = await db().query('SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(payload)),0) AS bytes FROM user_prefs WHERE user_id = ?', [id]);
       const [ss] = await db().query('SELECT COUNT(*) AS n FROM user_sessions WHERE user_id = ? AND expires_at > NOW()', [id]);
       const [au] = await db().query('SELECT actor_email, action, target_id, detail, ip, at FROM admin_audit WHERE target_id = ? OR actor_id = ? ORDER BY id DESC LIMIT 10', [id, id]);
-      return sendJson(res, 200, { ok: true, account: a, prefs: { domains: Number(pf[0].n), bytes: Number(pf[0].bytes) }, sessions: Number(ss[0].n), audit: au });
+      // 设备登录记录：现在所有账号登录都会写 admin_devices；老账号只有之后的新登录。
+      const [dev] = await db().query('SELECT device, ua, ip, first_seen, last_ip, last_seen FROM admin_devices WHERE account_id = ? ORDER BY COALESCE(last_seen, first_seen) DESC LIMIT 20', [id]);
+      return sendJson(res, 200, { ok: true, account: a, prefs: { domains: Number(pf[0].n), bytes: Number(pf[0].bytes) }, sessions: Number(ss[0].n), audit: au, devices: dev });
     }
     if (method === 'GET' && pathname === '/api/admin2/accounts') {
       if (!adminCan(me2, 'accounts.view')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
@@ -1894,7 +1897,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       if (wantCsv && !adminCan(me3, 'audit.export')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
       const where = [];
       const args = [];
-      if (q) { where.push('(actor_email LIKE ? OR detail LIKE ? OR ip LIKE ?)'); args.push('%' + q + '%', '%' + q + '%', '%' + q + '%'); }
+      if (q) { where.push('(actor_email LIKE ? OR detail LIKE ? OR ip LIKE ? OR CAST(target_id AS CHAR) LIKE ?)'); args.push('%' + q + '%', '%' + q + '%', '%' + q + '%', '%' + q + '%'); }
       if (action) { where.push('action = ?'); args.push(action); }
       const sql = 'SELECT id, actor_email, action, target_id, detail, ip, at FROM admin_audit'
         + (where.length ? ' WHERE ' + where.join(' AND ') : '')
@@ -1907,7 +1910,9 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': 'attachment; filename="admin-audit.csv"', 'cache-control': 'no-store' });
         return res.end('\uFEFF' + head + '\r\n' + body);
       }
-      return sendJson(res, 200, { ok: true, logs: rows });
+      // 筛选下拉直接从审计表里取全部动作，新增动作（自助改名、游戏设备登录等）不用再改前端。
+      const [acts] = await db().query('SELECT action, COUNT(*) AS n FROM admin_audit GROUP BY action ORDER BY action');
+      return sendJson(res, 200, { ok: true, logs: rows, actions: acts.map((r) => ({ action: r.action, count: Number(r.n) })) });
     }
     if (method === 'GET' && pathname === '/api/admin2/nodes') {
       if (!adminCan(me3, 'nodes.view')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
