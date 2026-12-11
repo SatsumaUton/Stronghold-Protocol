@@ -10333,3 +10333,19 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点。
 
+### 9.107 深潜 43 层以后出怪不再卡在 160：按深度继续长到 600（2026-12-11）
+
+现场（服主）：「231 回合了显示只有 160 个出怪，这个数量对吗？」。检查结果：**不是算错，是旧的硬顶**。深潜 16 层以后的只数曲线是 `110 × 1.2^轮 × 轮内爬升`，但 2026-11-04 定的 `ECHO_MAX_UNITS = 160` 在 **43 层**就撞顶；从 43 到 231 共 188 层，HUD 的 `总出怪` 一直是 160，只有血量/攻击继续涨。231 层按原曲线本应约 2211 只，硬顶把数量压平了。
+
+修复（只改深渊回响独占文件，按约定只进私有仓库 `Stronghold-Protocol-Deepecho`）：
+- `server/match/match/echo.js`：新增 `echoUnitsCapForDepth(depth)` —— 43 层前仍是 160；43 层以后**每深 1 层 +1**，最高 `ECHO_UNITS_CAP_MAX = 600`（= 引擎 `server/sim/constants.js` 的 `MAX_ALIVE_ENEMIES`，不再抬到存活上限之上）。
+- 同步放宽结构上限：`ECHO_DEEP_MAX_ACTIONS` 28 → 64（= 插件出怪行上限 `PLUGIN_SPAWN_ENTRIES`），`ECHO_DEEP_MAX_COUNT_PER_ACTION` 6 → 10。否则 64 条 × 6 只 = 384 也铺不完 600 只；231 层的 348 只按 64 条 × 5–6 只生成。
+- `server/match/match/echoWaves.js`：深层 `wantUnits` 的上限改用 `echoUnitsCapForDepth(depth)`（「蜂拥」等 `echoUnitMul` 可以把上限一起抬高，但永不超过 600）；`wantActions` 用 64；单条上限用 10。1–15 层、资金系数、精英/召唤物/频次怪规则不变。
+- 曲线结果：43 层 160、100 层 217、200 层 317、**231 层 348**、300 层 417、483 层起 600；之后只靠数值曲线继续加压。
+
+验证：
+- 新增/更新 `test/match/echoWaves.test.js`：231 层 `echoDeepWaveShape` = 348 只 / 64 条，`echoRandomWave` 实际生成 **348**（资金再少也不缩水）；200 层 317、999 层 600；单条 ≤10、条数 ≤64。撤掉修复即失败。
+- 全部 `test/match/*echo*.test.js`（67 个文件）**588 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点；对局中的深潜仍按检查点里的 `wave` 重放，下一层起按新曲线。
+
