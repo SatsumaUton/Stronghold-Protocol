@@ -10204,7 +10204,8 @@ layers = Math.min(BOND_LAYER_CAP, base)
 - `server/match/match/echoBoard.js`：`echoBoardEntry` 保留 `accountId` / `tag`；新增 `echoBoardDisplayName` 与 `resolveEchoBoardNames`（读榜后换名）。
 - `server/http/routes.js` `/api/dive/board`：`readEchoBoard` 之后调用 `resolveEchoBoardNames`。
 - `matchmaker/account.cjs`：新增内部接口 `POST /api/account/names`（只接受本机 socket），按 id 批量返回当前 `昵称#编号`；matchmaker 是唯一持有账号库的进程。
-- 旧成绩没有 `accountId`，保持原名字（无法可靠反查账号）；新成绩起带编号并跟随改名。
+- 旧成绩没有 `accountId`：能可靠对应的都回填了（座位 accountId 优先；其次按名字映射到唯一/已知账号），共 2686/2970 个玩家名有编号。剩下 284 个是**没有账号的游客、改名后无法反查的旧名、或同名多账号无法唯一确定**的记录；没有真实编号可取，保持原名（不用猜测的编号）。
+- 另清理了 1 条通过管理员测试指令刷出的无效成绩（房间 ECZT，maxLayers 325000，没有可绑定的账号），它不属于正常上榜记录。
 
 验证：
 - `node --test test/match/echoBoard.test.js`（含新增：账号字段入榜、显示名、改名替换与 matchmaker 离线兜底）。
@@ -10220,15 +10221,15 @@ layers = Math.min(BOND_LAYER_CAP, base)
 口径（维护者 2026-12-11）：
 - **注册**仍然只收 QQ 号邮箱（`^[1-9][0-9]{4,11}@qq\.com$`），保持不变。
 - **登录**不再限制邮箱格式，只要求非空；账号是否存在由这次登录请求回答，未注册返回 `account_not_found`（界面「该邮箱尚未注册，请先注册」），密码错误仍是 `bad_credentials`。
-- **找回密码**同样接受非 QQ 邮箱（服务端只做宽松的 `x@y` 校验）。
+- **找回密码**不校验邮箱格式，只查账号是否存在；不存在返回 `account_not_found`，不发送验证码、也不进入填验证码/改密码那一步（维护者 2026-12-11：不允许不存在的账号走找回密码）。
 
 避免「输入一次读一次服务器」：
-- 不在输入框的 `onInput` / `onBlur` 上做存在性探测；登录 POST 本身就会查 `accounts`，用同一个查询返回 `account_not_found`，零额外请求。
+- 不在输入框的 `onInput` / `onBlur` 上做存在性探测；登录 POST 与「发送重置验证码」按钮本身就是一次请求，各自查一次 `accounts` 并返回 `account_not_found`，零额外请求。
 - 登录接口已有 `10 次/分钟/IP+邮箱` 限流（`limited('login:...')`），可抑制枚举与刷查询；如果以后要做「输入时提示」，应使用 500ms 防抖 + 客户端短缓存，而不是每次按键都请求。
 
 实现：
 - `public/js/screens/authGate.js`：登录/重置去掉 QQ 正则；注册与注册验证码保留；邮箱占位与提示按模式区分；错误表新增 `account_not_found`。
-- `matchmaker/account.cjs`：登录未找到账号返回 404 `account_not_found`；`/api/auth/reset/send`、`/api/auth/reset` 改用宽松 `ANY_EMAIL`；注册与 `/api/auth/send-code` 仍用 `QQ_EMAIL`。
+- `matchmaker/account.cjs`：登录未找到账号返回 404 `account_not_found`；`/api/auth/reset/send`、`/api/auth/reset` 去掉所有格式校验，先查 `accounts`，查不到就 404 `account_not_found`；注册与 `/api/auth/send-code` 仍用 `QQ_EMAIL`。
 - `matchmaker/public/account-title.js`：旧账号页同步放宽登录与找回密码。
 - i18n：新增 `邮箱`、`请输入邮箱`、`该邮箱尚未注册，请先注册`、`使用注册时的邮箱`，en/ja/ko/zh-TW 四个语言包齐全。
 
