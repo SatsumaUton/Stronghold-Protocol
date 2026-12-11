@@ -10211,3 +10211,29 @@ layers = Math.min(BOND_LAYER_CAP, base)
 - `node patcher/check-coverage.mjs`、`node patcher/check-deepecho.mjs`、`node patcher/check-repo-split.mjs`。
 
 生效：`server/**` → 分发 + 重启空闲节点；`matchmaker/account.cjs` → 重启 matchmaker；纯前端无改动。
+
+
+### 9.100 登录不再限制邮箱格式：未注册账号单独提示；找回密码同步放宽（2026-12-11）
+
+现场：用 Gmail 注册/手工加的账号登录时，登录页在提交前就用「请输入正确的 QQ 邮箱」拦下（`authGate.js` / 旧 `account-title.js`）；找回密码也限制 QQ 邮箱，老账号无法自助重置。
+
+口径（维护者 2026-12-11）：
+- **注册**仍然只收 QQ 号邮箱（`^[1-9][0-9]{4,11}@qq\.com$`），保持不变。
+- **登录**不再限制邮箱格式，只要求非空；账号是否存在由这次登录请求回答，未注册返回 `account_not_found`（界面「该邮箱尚未注册，请先注册」），密码错误仍是 `bad_credentials`。
+- **找回密码**同样接受非 QQ 邮箱（服务端只做宽松的 `x@y` 校验）。
+
+避免「输入一次读一次服务器」：
+- 不在输入框的 `onInput` / `onBlur` 上做存在性探测；登录 POST 本身就会查 `accounts`，用同一个查询返回 `account_not_found`，零额外请求。
+- 登录接口已有 `10 次/分钟/IP+邮箱` 限流（`limited('login:...')`），可抑制枚举与刷查询；如果以后要做「输入时提示」，应使用 500ms 防抖 + 客户端短缓存，而不是每次按键都请求。
+
+实现：
+- `public/js/screens/authGate.js`：登录/重置去掉 QQ 正则；注册与注册验证码保留；邮箱占位与提示按模式区分；错误表新增 `account_not_found`。
+- `matchmaker/account.cjs`：登录未找到账号返回 404 `account_not_found`；`/api/auth/reset/send`、`/api/auth/reset` 改用宽松 `ANY_EMAIL`；注册与 `/api/auth/send-code` 仍用 `QQ_EMAIL`。
+- `matchmaker/public/account-title.js`：旧账号页同步放宽登录与找回密码。
+- i18n：新增 `邮箱`、`请输入邮箱`、`该邮箱尚未注册，请先注册`、`使用注册时的邮箱`，en/ja/ko/zh-TW 四个语言包齐全。
+
+验证：
+- `node --test test/ui/auth-login-email.test.js test/ui/auth-forgot-password.test.js`
+- `node tools/i18n.mjs check --all --strict`；`node patcher/check-coverage.mjs`、`check-deepecho`、`check-repo-split`。
+
+生效：`public/js` 刷新生效；`matchmaker/**` 必须重启 matchmaker（不影响对局）。

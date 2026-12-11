@@ -31,6 +31,8 @@ const COOLDOWN = 60;
 function errorText(code) {
   const MAP = {
     bad_credentials: N_('邮箱或密码错误'),
+    // 维护者 2026-12-11：登录不再限制邮箱格式（老账号/非 QQ 邮箱也能登），账号是否存在由登录请求自己回答。
+    account_not_found: N_('该邮箱尚未注册，请先注册'),
     email_taken: N_('该邮箱已注册'),
     invalid_email: N_('邮箱格式不正确'),
     invalid_password: N_('密码需 8 位以上'),
@@ -128,7 +130,8 @@ export function AuthGate({ onDone, checkError = false }) {
 
   function doLogin() {
     const mail = email.trim().toLowerCase();
-    if (!QQ_EMAIL.test(mail)) return say(t(N_('请输入正确的 QQ 邮箱')));
+    // 登录不再限制邮箱格式（QQ 邮箱只约束注册）；是否注册由这次登录请求一并判断，输入时不发任何探测请求。
+    if (!mail) return say(t(N_('请输入邮箱')));
     if (!pass) return say(t(N_('请输入密码')));
     if (!captchaText.trim()) return say(t(N_('请输入图形验证码')));
     return submit(AUTH_LOGIN_URL, { email: mail, password: pass, captcha: captchaText.trim(), captchaId: captchaId.current }, 'login');
@@ -136,7 +139,12 @@ export function AuthGate({ onDone, checkError = false }) {
 
   async function sendCode() {
     const mail = email.trim().toLowerCase();
-    if (!QQ_EMAIL.test(mail)) return say(t(N_('请输入正确的 QQ 邮箱')));
+    // 注册仍只收 QQ 邮箱；找回密码的账号可能是 Gmail 等老账号，只要求非空（服务端再判格式）。
+    if (mode === 'reset') {
+      if (!mail) return say(t(N_('请输入邮箱')));
+    } else if (!QQ_EMAIL.test(mail)) {
+      return say(t(N_('请输入正确的 QQ 邮箱')));
+    }
     if (cooldown > 0) return undefined;
     try {
       // ★ 2026-11-22：重置模式发的是「重置密码验证码」（/api/auth/reset/send），不是注册验证码
@@ -169,7 +177,8 @@ export function AuthGate({ onDone, checkError = false }) {
    */
   async function doReset() {
     const mail = email.trim().toLowerCase();
-    if (!QQ_EMAIL.test(mail)) return say(t(N_('请输入正确的 QQ 邮箱')));
+    // 老账号可能是非 QQ 邮箱，找回密码不限制格式（服务端只做最宽松的 x@y 校验）。
+    if (!mail) return say(t(N_('请输入邮箱')));
     if (!/^[0-9]{6}$/.test(code.trim())) return say(t(N_('请输入 6 位邮箱验证码')));
     if (pass.length < PASS_MIN) return say(t(N_('密码至少 8 位')));
     if (busy) return undefined;
@@ -259,9 +268,12 @@ export function AuthGate({ onDone, checkError = false }) {
           <div class="sp-lg-fields" onKeyDown=${onKeyDown}>
             <${Field} tag="MAIL">
               <input class="sp-lg-field__input" ref=${emailRef} value=${email} autocomplete="username" data-testid="auth-email"
-                placeholder=${t(N_('QQ 邮箱（如 10001@qq.com）'))} onInput=${(e) => setEmail(e.currentTarget.value)} />
+                placeholder=${mode === 'register' ? t(N_('QQ 邮箱（如 10001@qq.com）')) : t(N_('邮箱'))}
+                onInput=${(e) => setEmail(e.currentTarget.value)} />
             <//>
-            <p class="sp-lg-hint">${t(N_('仅支持 QQ 号邮箱，QQ 号必须是纯数字；不支持自定义邮箱名'))}</p>
+            <p class="sp-lg-hint">${mode === 'register'
+              ? t(N_('仅支持 QQ 号邮箱，QQ 号必须是纯数字；不支持自定义邮箱名'))
+              : t(N_('使用注册时的邮箱'))}</p>
 
             ${mode !== 'login' ? html`<${Field} tag=${html`MAIL<br />CODE`}>
               <input class="sp-lg-field__input" value=${code} inputmode="numeric" data-testid="auth-code"

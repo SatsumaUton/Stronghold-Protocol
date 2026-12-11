@@ -599,6 +599,8 @@ function limited(key, max, windowMs) {
 }
 
 const QQ_EMAIL = /^[1-9][0-9]{4,11}@qq\.com$/;
+// 登录 / 找回密码不限邮箱格式：注册后才有的账号可能是 Gmail 等；这里只做最宽松的 x@y。
+const ANY_EMAIL = /^[^\s@]+@[^\s@]+$/;
 
 // ---- 图形验证码（内存，单进程 matchmaker）----
 const captchaStore = new Map();
@@ -1101,7 +1103,11 @@ async function handle(req, res, pathname) {
     // 称号（2026-11-07）：登录发的令牌也要带上，否则刚登录的这一局看不到称号，要等下次刷新页面
     const [rows] = await db().query('SELECT id, email, nickname, tag, name, role, title, pass_hash, disabled FROM accounts WHERE email = ? AND deleted_at IS NULL', [email]);
     const u = rows[0];
-    if (!u || u.disabled || !verifyPassword(String(body.password || ''), u.pass_hash)) {
+    // 登录不限制邮箱格式（注册才只收 QQ 邮箱）；这里直接告诉玩家「这个邮箱还没注册」，
+    // 与密码错误分开。账号是否存在由这一次登录查询回答，输入过程中不再发探测请求。
+    // 枚举防护：login 限流 10 次/分钟/IP+邮箱，且只对未注册的邮箱给出这一句。
+    if (!u) return sendJson(res, 404, { ok: false, error: 'account_not_found' });
+    if (u.disabled || !verifyPassword(String(body.password || ''), u.pass_hash)) {
       return sendJson(res, 401, { ok: false, error: 'bad_credentials' });
     }
     await db().query('UPDATE accounts SET last_login_at = NOW() WHERE id = ?', [u.id]);
@@ -1306,7 +1312,7 @@ async function handle(req, res, pathname) {
   if (method === 'POST' && pathname === '/api/auth/reset/send') {
     const body = await readBody(req, 8 * 1024);
     const email = String(body.email || '').trim().toLowerCase();
-    if (!QQ_EMAIL.test(email)) return sendJson(res, 400, { ok: false, error: 'invalid_email' });
+    if (!ANY_EMAIL.test(email)) return sendJson(res, 400, { ok: false, error: 'invalid_email' });
     if (limited('rsend:' + email, 1, 55_000)) return sendJson(res, 429, { ok: false, error: 'too_soon', retryAfter: 55 });
     if (limited('rsend-day:' + email, 5, 24 * 3600_000)) return sendJson(res, 429, { ok: false, error: 'too_many_codes' });
     if (limited('rsend-ip:' + (ipOf(req) || '?'), 10, 3600_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });
@@ -1324,7 +1330,7 @@ async function handle(req, res, pathname) {
     const email = String(body.email || '').trim().toLowerCase();
     const code = String(body.code || '').trim();
     const pw = String(body.password || '');
-    if (!QQ_EMAIL.test(email)) return sendJson(res, 400, { ok: false, error: 'invalid_email' });
+    if (!ANY_EMAIL.test(email)) return sendJson(res, 400, { ok: false, error: 'invalid_email' });
     if (!/^[0-9]{6}$/.test(code)) return sendJson(res, 400, { ok: false, error: 'invalid_code' });
     if (pw.length < 8) return sendJson(res, 400, { ok: false, error: 'invalid_password' });
     if (limited('reset:' + email, 10, 3600_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });

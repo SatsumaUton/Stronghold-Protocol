@@ -350,7 +350,7 @@
       + '</div>';
 
     if (state.mode === 'login') {
-      fields.innerHTML = '<input id="mm-acc-email" placeholder="QQ 邮箱" autocomplete="username" />'
+      fields.innerHTML = '<input id="mm-acc-email" placeholder="邮箱" autocomplete="username" />'
         + '<input id="mm-acc-pass" type="password" placeholder="密码" autocomplete="current-password" />'
         + captchaRow
         + '<div style="display:flex;gap:8px;align-items:center"><button id="mm-acc-login" style="' + btnStyle + '">登录</button>'
@@ -425,8 +425,8 @@
   async function startReset() {
     const msg = document.getElementById('mm-acc-msg');
     const emailInput = document.getElementById('mm-acc-email');
-    const email = (prompt('请输入绑定账号的 QQ 邮箱', emailInput ? emailInput.value : '') || '').trim().toLowerCase();
-    if (!/^[1-9][0-9]{4,11}@qq\.com$/.test(email)) { alert('请输入正确的 QQ 邮箱'); return; }
+    const email = (prompt('请输入绑定账号的邮箱', emailInput ? emailInput.value : '') || '').trim().toLowerCase();
+    if (!email) { alert('请输入账号的邮箱'); return; }
     const s = await api('/api/auth/reset/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) });
     if (!s.body || !s.body.ok) {
       const map = { too_soon: '发送过于频繁，请稍后再试', too_many_codes: '今日次数过多', too_many_requests: '请求过多' };
@@ -455,7 +455,8 @@
     const email = (document.getElementById('mm-acc-email').value || '').trim();
     const pass = document.getElementById('mm-acc-pass').value || '';
     const msg = document.getElementById('mm-acc-msg');
-    if (!/^[1-9][0-9]{4,11}@qq\.com$/.test(email)) { msg.textContent = '请输入正确的 QQ 邮箱'; return; }
+    // 登录不限制邮箱格式（QQ 邮箱只约束注册）；账号是否存在由这次登录请求一并回答。
+    if (!email) { msg.textContent = '请输入邮箱'; return; }
     if (!pass) { msg.textContent = '请输入密码'; return; }
     if (!captchaInput()) { msg.textContent = '请输入图形验证码'; return; }
     await doAuth('/api/auth/login', { email, password: pass, captcha: captchaInput(), captchaId: state.captchaId }, msg);
@@ -481,7 +482,7 @@
       const r = await api(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       if (!r.body || !r.body.ok) {
         const map = {
-          bad_credentials: '邮箱或密码错误', email_taken: '该邮箱已注册', invalid_email: '邮箱格式不正确',
+          bad_credentials: '邮箱或密码错误', account_not_found: '该邮箱尚未注册，请先注册', email_taken: '该邮箱已注册', invalid_email: '邮箱格式不正确',
           invalid_password: '密码需 8 位以上', invalid_nickname: NICK_RULE, invalid_code: '验证码格式不正确',
           code_required: '请先获取验证码', code_expired: '验证码已过期，请重新获取', code_wrong: '邮箱验证码错误',
           code_attempts: '验证码错误次数过多，请重新获取', too_many_requests: '操作过于频繁，请稍后再试',
