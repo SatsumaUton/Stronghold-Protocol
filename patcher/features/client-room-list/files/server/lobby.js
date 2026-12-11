@@ -838,6 +838,37 @@ export class Room {
 }
 
 /** Room registry + lobby message handlers. Pass an instance as the `handler` of net.js Network. */
+// 账号当前昵称/编号（按 accountId，向本机 matchmaker 查；3 秒缓存）。
+const accountNameCache = new Map();
+async function accountNameOf(id) {
+  const key = String(id || '');
+  if (!key) return null;
+  const now = Date.now();
+  const hit = accountNameCache.get(key);
+  if (hit && now - hit.at < 3000) return hit;
+  if (typeof fetch !== 'function') return null;
+  const base = String(process.env.SP_MM_URL || 'http://127.0.0.1:3090').replace(/\/+$/, '');
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 800);
+  try {
+    const res = await fetch(`${base}/api/account/names`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: [key] }), signal: ac.signal,
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const info = j && j.names && j.names[key];
+    if (!info) return null;
+    const full = String(info.name || '');
+    const nickname = String(info.nickname || (full.includes('#') ? full.slice(0, full.lastIndexOf('#')) : full)).trim().slice(0, 32);
+    if (!nickname) return null;
+    const tag = typeof info.tag === 'string' && /^[0-9]{4}$/.test(info.tag) ? info.tag : null;
+    const out = { nickname, tag, at: now };
+    accountNameCache.set(key, out);
+    return out;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+
 export class Lobby {
 
   /**
@@ -1306,6 +1337,37 @@ export class Lobby {
   // ---------------------------------------------------------------------------------------------------
 
   /**
+   * 改名后同步会话/座位/对局里的名字：旧 token 可能带着旧昵称，这里按 accountId 再查一次。
+   * 房间列表由 matchmaker 直接查账号库，不走这条；这里管的是游戏内 room.state / m.public。
+   * @param {any} session
+   * @returns {Promise<boolean>}
+   */
+  async syncSessionAccountName(session) {
+    const id = session && session.accountId;
+    if (!id) return false;
+    const info = await accountNameOf(id);
+    if (!info) return false;
+    const room = this.roomOf(session);
+    let changed = false;
+    if (info.nickname && session.name !== info.nickname) { session.name = info.nickname; changed = true; }
+    if (info.tag && session.tag !== info.tag) { session.tag = info.tag; changed = true; }
+    if (room) {
+      const seat = room.seatOf(session.playerId) || room.watcherOf(session.playerId);
+      if (seat) {
+        if (info.nickname && seat.name !== info.nickname) { seat.name = info.nickname; changed = true; }
+        if (info.tag && seat.tag !== info.tag) { seat.tag = info.tag; changed = true; }
+      }
+      if (changed) {
+        if (room.match && info.nickname) {
+          try { room.match.renamePlayer?.(session.playerId, info.nickname); } catch { /* 对局里改名失败不挡恢复 */ }
+        }
+        this.broadcastState(room);
+      }
+    }
+    return changed;
+  }
+
+  /**
    * After `welcome`: resend room state / match state for resumed (or repeated) hellos.
    * @param {import('./net.js').Session} session
    * @param {{ resumed: boolean, repeat: boolean }} info
@@ -1385,12 +1447,20 @@ export class Lobby {
     if (room.lastHumanLeftAt) room.lastHumanLeftAt = 0;
     // 管理员房主回来了：恢复「永久保留」，管理员房重新不计时
     if (room.adminLeftAt && room.hostId === session.playerId) room.adminLeftAt = 0;
-    if (!room.match && seat.name !== session.name) { seat.name = session.name; changed = true; }
+    if (seat.name !== session.name) {
+      seat.name = session.name;
+      changed = true;
+      if (room.match) {
+        try { room.match.renamePlayer?.(session.playerId, session.name); } catch { /* 对局里名称同步失败不挡恢复 */ }
+      }
+    }
     if (!room.hostId) { this.migrateHost(room); changed = true; }
     // 有人回来了：还在打的对局里，其余掉线的人重新进入「AI 代打、等他们回来」的状态
     if (changed && room.match && room.seatOf(session.playerId)) this.refreshMatchWindows(room);
     if (changed) this.broadcastState(room);
     else this.sendState(room, session);
+    // 旧 token 里没有当前昵称时，按 accountId 向 matchmaker 再查一次；改名后恢复对局也能换成新名字。
+    this.syncSessionAccountName(session).catch(() => {});
     this.resync(session, !resumed);
   }
 

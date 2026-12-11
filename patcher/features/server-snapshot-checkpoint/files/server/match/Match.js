@@ -1081,6 +1081,22 @@ export class Match {
     return { ok: true };
   }
 
+  /**
+   * 账号改名后同步对局里的显示名（m.public.players[].name）；下一步 public 刷新就带新名字。
+   * @param {string} playerId @param {string} name
+   */
+  renamePlayer(playerId, name) {
+    const ps = this.players instanceof Map ? this.players.get(playerId) : null;
+    const who = ps || (this.spectators instanceof Map ? this.spectators.get(playerId) : null);
+    if (!who) return OK;
+    const next = String(name || '').trim().slice(0, 32);
+    if (!next || who.name === next) return OK;
+    who.name = next;
+    this.markPublic();
+    this.flush?.(true);
+    return { ok: true };
+  }
+
   /** The chess stock a seat draws from (its pool group; the shared pool in an ordinary match). */
   poolFor(player) {
     const id = typeof player === 'string' ? player : player?.playerId;

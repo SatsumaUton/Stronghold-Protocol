@@ -488,24 +488,32 @@ function parseRedisBulk(s) {
   if (!m || Number(m[1]) < 0) return null;
   return s.slice(m[0].length, m[0].length + Number(m[1]));
 }
-// 账号编号缓存：节点房间文档里不一定带 tag（旧存档/旧进程），后台显示时按 accountId 从账号库补一次。
-const roomTagCache = new Map();
+// 账号缓存：房间文档里的名字是进房时的会话名（改名后不会自己变），按 accountId 取当前昵称 + 编号。
+const roomAccountCache = new Map();
 async function fillAccountTags(list) {
   const ids = [...new Set((Array.isArray(list) ? list : []).map((p) => p && p.accountId).filter(Boolean))];
   if (!ids.length) return;
   const now = Date.now();
-  const missing = ids.filter((id) => { const c = roomTagCache.get(String(id)); return !c || now - c.at > 60_000; });
+  const missing = ids.filter((id) => { const c = roomAccountCache.get(String(id)); return !c || now - c.at > 5_000; });
   if (missing.length) {
     try {
-      const [rows] = await account.db().query('SELECT id, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [missing]);
-      for (const r of rows) roomTagCache.set(String(r.id), { tag: /^\d{4}$/.test(String(r.tag || '')) ? r.tag : null, at: now });
-      for (const id of missing) if (!roomTagCache.has(String(id))) roomTagCache.set(String(id), { tag: null, at: now });
-    } catch { /* 数据库不可用时保留房间文档里的 tag */ }
+      const [rows] = await account.db().query('SELECT id, nickname, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [missing]);
+      for (const r of rows) {
+        roomAccountCache.set(String(r.id), {
+          nickname: String(r.nickname || '').trim().slice(0, 32),
+          tag: /^\d{4}$/.test(String(r.tag || '')) ? r.tag : null,
+          at: now,
+        });
+      }
+      for (const id of missing) if (!roomAccountCache.has(String(id))) roomAccountCache.set(String(id), { nickname: '', tag: null, at: now });
+    } catch { /* 数据库不可用时保留房间文档里的名字/编号 */ }
   }
   for (const p of Array.isArray(list) ? list : []) {
-    if (!p || p.tag || !p.accountId) continue;
-    const c = roomTagCache.get(String(p.accountId));
-    if (c && c.tag) p.tag = c.tag;
+    if (!p || !p.accountId) continue;
+    const c = roomAccountCache.get(String(p.accountId));
+    if (!c) continue;
+    if (c.tag) p.tag = c.tag;
+    if (c.nickname) p.name = c.nickname;
   }
 }
 

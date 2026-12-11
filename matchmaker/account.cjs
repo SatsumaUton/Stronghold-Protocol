@@ -115,6 +115,9 @@ function userTokenFor(u, perms) {
     uid: u.id,
     role: u.role || 'player',
     tag: u.tag || null,
+    // 当前昵称随 token 下发：改名后新页面/恢复对局拿到的新 token 直接带着新名字，
+    // 节点不用再等 hello 里的旧 name（旧 token 仍由节点按 accountId 兜底查询）。
+    nickname: u.nickname || null,
     // 称号（维护者 2026-11-07）：后台可自定义，所以把显示信息一起带上（节点不需要查库）
     title: (() => { const r = titleRowSync(u.title); return r ? { id: r.id, name: r.name, tone: r.tone || 'echo', desc: r.descr || '' } : null; })(),
     gameTool,
@@ -495,8 +498,32 @@ function cookieHeader(sid, maxAgeSec) {
 function newSid() { return crypto.randomBytes(32).toString('base64url'); }
 function displayOf(u) { return u && (u.nickname || null); }
 
-// A tag is only a four-digit display discriminator, never an identity key. Duplicate tags are allowed.
+// A tag is a four-digit display discriminator. Within one nickname it must be unique:
+// `nickname#tag` identifies a player, so two accounts sharing a nickname may not share a tag.
+// Different nicknames may use the same four digits (the name already makes the pair distinct).
 function freshTag() { return String(crypto.randomInt(1000, 10000)); }
+
+/**
+ * A new tag for `nickname` that no other account with the same nickname uses, and (when given) differs from
+ * `avoidTag` — renaming always changes the number.
+ * @param {string} nickname
+ * @param {number} [excludeId]
+ * @param {string|null} [avoidTag]
+ * @returns {Promise<string>}
+ */
+async function freshTagFor(nickname, excludeId = 0, avoidTag = null) {
+  const n = String(nickname || '').trim();
+  if (!n) return freshTag();
+  const [rows] = await db().query('SELECT tag FROM accounts WHERE nickname = ? AND id <> ? AND tag IS NOT NULL', [n, excludeId || 0]);
+  const used = new Set(rows.map((r) => String(r.tag)));
+  if (avoidTag) used.add(String(avoidTag));
+  for (let i = 0; i < 100; i++) {
+    const tag = freshTag();
+    if (!used.has(tag)) return tag;
+  }
+  for (let t = 1000; t < 10000; t++) if (!used.has(String(t))) return String(t);
+  return freshTag();
+}
 
 // ---- 博士代号（昵称）规则：按**显示宽度**计算，最多相当于 8 个汉字 ----
 // 一个汉字（全角/宽字符）记 2，一个英文/数字记 1，因此：
@@ -714,6 +741,8 @@ async function ensureSchema() {
     // 老库遗留：name 必填 + 唯一键，会阻止「注册后再设代号」的流程
     try { await c.query('ALTER TABLE accounts MODIFY COLUMN name VARCHAR(40) NULL DEFAULT NULL'); } catch { /* 已可空 */ }
     try { await c.query('ALTER TABLE accounts DROP INDEX uk_name'); } catch { /* 无该索引 */ }
+    // 同一昵称下编号唯一：昵称#编号才是可区分的玩家标识（不同昵称可以同号）。
+    try { await c.query('ALTER TABLE accounts ADD UNIQUE KEY uk_nick_tag (nickname, tag)'); } catch { /* 已存在或仍有历史重复 */ }
 
     await c.query(`CREATE TABLE IF NOT EXISTS admin_users (
       id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -958,7 +987,11 @@ async function handle(req, res, pathname) {
         for (const r of rows) {
           const nickname = String(r.nickname || '').trim().slice(0, 32);
           const tag = typeof r.tag === 'string' && /^[0-9]{4}$/.test(r.tag) ? r.tag : null;
-          names[String(r.id)] = { name: nickname ? (tag ? `${nickname}#${tag}` : nickname) : '', tag };
+          names[String(r.id)] = {
+            name: nickname ? (tag ? `${nickname}#${tag}` : nickname) : '',
+            nickname,
+            tag,
+          };
         }
       }
       /** @type {Record<string, { id: string, name: string, tag: string | null }>} */
@@ -1128,7 +1161,7 @@ async function handle(req, res, pathname) {
     const nickname = String(body.nickname || '').trim();
     const bad = checkNickname(nickname);
     if (bad) return sendJson(res, 400, { ok: false, ...bad });
-    const tag = freshTag();
+    const tag = await freshTagFor(nickname, u.id, u.tag);
     const oldNick = u.nickname || null;
     const oldTag = u.tag || null;
     const oldName = oldNick ? (oldTag ? `${oldNick}#${oldTag}` : oldNick) : null;
@@ -1803,7 +1836,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         const nick = String(body.nickname || '').trim();
         const bad = checkNickname(nick);
         if (bad) return sendJson(res, 400, { ok: false, ...bad });
-        const tag = freshTag();
+        const tag = await freshTagFor(nick, id, target.tag);
         // 与自助改名保持同一口径：name 存「昵称#代码」（后台改名前这里漏了 #代码）
         // 改名历史：旧名字 -> 新名字，排行榜的旧成绩凭旧名字找回账号。
         const oldNick = target.nickname || null;

@@ -7768,7 +7768,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 148277
+        "customBytes": 149983
       },
       {
         "path": "matchmaker/diveBoard.cjs",
@@ -7798,7 +7798,7 @@
       {
         "path": "matchmaker/server.js",
         "baseExists": false,
-        "customBytes": 68701
+        "customBytes": 68917
       },
       {
         "path": "mm/client.js",
@@ -8148,12 +8148,12 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 385971
+        "customBytes": 389053
       },
       {
         "path": "server/match/Match.js",
         "baseExists": true,
-        "customBytes": 81293
+        "customBytes": 81912
       },
       {
         "path": "server/match/PlayerState.js",
@@ -8188,7 +8188,7 @@
       {
         "path": "server/match/host/proxy.js",
         "baseExists": true,
-        "customBytes": 17596
+        "customBytes": 17779
       },
       {
         "path": "server/match/invariants.js",
@@ -8378,7 +8378,7 @@
       {
         "path": "server/net.js",
         "baseExists": true,
-        "customBytes": 60695
+        "customBytes": 60970
       },
       {
         "path": "server/persist/index.js",

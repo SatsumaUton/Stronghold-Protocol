@@ -192,6 +192,8 @@ export class MatchProxy {
    * @param {string} playerId @param {boolean} admin @param {boolean} [adminId]
    */
   setAdmin(playerId, admin, adminId) { this._notify('setAdmin', [playerId, admin === true, adminId === true]); }
+  /** 账号改名：worker 里的 Match.renamePlayer 更新 m.public 的名字。 */
+  renamePlayer(playerId, name) { this._notify('renamePlayer', [playerId, String(name || '')]); }
   addSpectator(playerId) { this._notify('addSpectator', [playerId]); }
   removeSpectator(playerId) { this._notify('removeSpectator', [playerId]); }
   /** The match's diagnostics in the worker (tests). @returns {Promise<any>} */

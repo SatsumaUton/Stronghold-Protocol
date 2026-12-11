@@ -948,7 +948,9 @@ export class Network {
     session.accountRole = account ? account.role : null;
     session.hadAdminToken = typeof msg.adminToken === 'string' && msg.adminToken.length > 0;
     session.hadAccountToken = typeof msg.accountToken === 'string' && msg.accountToken.length > 0;
-    session.name = name;
+    // 账号改名后，新 token 带着当前昵称；恢复对局/刷新页面时以账号昵称为准，不被 hello 的旧 name 覆盖。
+    const accountName = account && typeof account.nickname === 'string' ? account.nickname.trim().slice(0, 32) : '';
+    session.name = accountName || name;
     session.lastSeen = now;
     session.addr = conn.ip;
     session.limitKey = conn.key;

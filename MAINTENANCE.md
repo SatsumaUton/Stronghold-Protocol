@@ -10278,3 +10278,22 @@ layers = Math.min(BOND_LAYER_CAP, base)
 - 审计接口 `actions` 含 23 个动作，`action=game-new-device` 可筛；账号详情 `devices` 返回设备。
 - `node --test test/ui/admin-audit-devices.test.js`。
 
+### 9.104 房间/对局显示跟随账号当前昵称，恢复对局不再用旧名字（2026-12-11）
+
+现场：账号 1358 改名 `小艾#9192` 后，节点控制台/管理后台房间列表按 accountId 已经能显示当前昵称；但**游戏内房间座位和对局 m.public** 还是进房时的旧会话名（`武桐_Uton#9192`）。恢复对局/刷新页面后名字也不变。
+
+修复：
+- `matchmaker/account.cjs` 的 `userTokenFor` 把当前 `nickname` 写进账号 token；新页面/恢复对局拿到的新 token 直接带新名字。
+- `server/net.js` hello 用 token 里的 `nickname` 覆盖 hello 的旧 `name`。
+- `server/lobby.js` `onHello` 在**对局中也更新座位名**（以前只在没开局时更新）；新增 `syncSessionAccountName(session)`，旧 token 按 `accountId` 向 matchmaker 再查一次当前昵称/编号，更新 session/座位/观战席并广播。
+- `server/match/Match.js` 新增 `renamePlayer(playerId, name)`：更新 `ps.name` / 观战者名字，`markPublic` + 立即 flush；`server/match/host/proxy.js` 同步转发给 worker。
+- 房间列表（节点控制台/管理后台）继续由 matchmaker `roomInfo` 按 accountId 取当前昵称+编号，和游戏内一致。
+
+验证：
+- 普通玩家 token 解码：`nickname: "流萤"`、`tag: 4523`；`/api/account/names` 同时返回 `nickname`。
+- 临时给房间里的账号 2768 改名，`/api/find-room` 返回新昵称+新编号（随后已还原）。
+- `node --test test/match/rename-player.test.js`、`test/ui/room-name-tag.test.js`、`test/ui/admin-audit-devices.test.js` 通过。
+- 编号规则：同一昵称下编号唯一（唯一索引 + `freshTagFor`），改名换新号且避开同名已用号；不同昵称可同号。
+
+生效：`matchmaker/**` 重启；`server/**` 分发 + 重启空闲节点；对局中的节点空闲后滚动重启。旧 token 由 syncSessionAccountName 兜底，最多 3 秒缓存。
+
