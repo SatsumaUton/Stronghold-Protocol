@@ -8028,7 +8028,7 @@
       {
         "path": "public/js/ui/echoStatus.js",
         "baseExists": false,
-        "customBytes": 25305
+        "customBytes": 26439
       },
       {
         "path": "public/js/ui/echoSupply.js",
@@ -8263,7 +8263,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 258125
+        "customBytes": 258822
       },
       {
         "path": "server/match/match/echoProjection.js",

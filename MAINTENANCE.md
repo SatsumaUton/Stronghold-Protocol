@@ -10390,3 +10390,30 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点；`public/js` / i18n 刷新页面。
 
+### 9.110 深渊回响：祭坛「献祭 · 生命」到 99 必须禁用（2026-12-12）
+
+现场（玩家）：祭坛的「购买血量」到 99 依然可以点；点下去只看到本回合结算的 -10 目标生命（漏怪上限），
+以为买到了「减血」。要求：处于 99 时按钮直接不可点。
+
+原因：祭坛的 `m.public.echo.altar` 是**多人共用一份**，`goods[]` 里没有按玩家区分的满血状态；
+客户端以前只从 `pub.players[]` 里找自己那一行算 `myLp`。那一行在观战 / 刚重连 / public 还没刷新时
+可能缺失或晚一拍，于是 `myLp < 99` → 「献祭 · 生命」仍可点。服务端本身会拦截（不扣钱、不加血），
+所以玩家看到的 -10 是**本回合漏怪结算**，不是购买效果。
+
+实现：
+- `server/match/match/echoPhase.js` 的 `_echoPublic().altar` 新增按 playerId 的 `lifeFull`（`lp >= ECHO_LP_CAP`）
+  和 `lpCap`：祭坛是共用 public，不能把一个人的状态写进 `goods`，所以按玩家下发。
+- `public/js/ui/echoStatus.js` 的 `EchoAltar`：
+  * 读自己最新的 `m.private.lp`（与 HUD 生命同源），和 `pub.players[]` 那一行取较大值；
+  * 再叠加服务端 `altar.lifeFull[自己]`；
+  * 任一已到 99 就把「献祭 · 生命」置为 `lp-full`，按钮 `disabled` 并写「生命已满（99）」。
+- 无新增界面文案（沿用「生命已满（{n}）」）。
+
+验证：
+- `test/match/echo-lp-cap.test.js` 新增：第 30 层 `m.public.echo.altar.lifeFull` 99 为 true、98 为 false；
+  满血玩家 `_echoAltarBlockedFor(ps, 'life') === 'lp-full'`。
+- `test/ui/echo-altar-visible.test.js` 新增：客户端读 `lifeFull` + `m.private.lp`，99 时按钮禁用。
+- `echo-altar-*` / `echo-lp-cap` / `echo-altar-visible` / `damage-limit-info` **66 通过 / 0 失败**。
+
+生效：`server/**` 分发 + 重启空闲节点；`public/js/ui/echoStatus.js` 刷新页面。
+
