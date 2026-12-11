@@ -10354,3 +10354,20 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点；对局中的深潜仍按检查点里的 `wave` 重放，下一层起按新曲线。**长对局不会提前被 3600 秒截断；出怪 2 分钟内出完，清完即结束。**
 
+### 9.108 观战管理员「跳到回合」在准备阶段被误判 WRONG_PHASE（2026-12-12）
+
+现场（服主）：「跳到回合 300 — 当前阶段不允许这条操作（例如战斗中不能改经济或棋子）。检查并修正，当前明明是准备阶段。」
+
+根因：**不是阶段判断错，是目标座位错**。观战管理员下 `g.test` 时，`ps` 是观战替身（`this.spectators` 里的 `{ spectator:true }`，不在 `players` 里，**没有 `bandId`**）。`round` 是全局指令，客户端不会给观战管理员补 `targetId`，服务端于是拿观战替身去跑 `_testRound`；`_testRound` 的 `!ps.bandId` 分支直接回 `WRONG_PHASE`，客户端就显示成「当前阶段不允许」。
+
+修复：
+- `server/match/match/testCommands.js`：观战管理员 + **非玩家指令**（`round` / `phase` / `timers`）未指定 `targetId` 时，目标落回**房主 / 第一个存活真人 / 第一个真人座位**，不再拿观战替身；玩家指令（经济 / 干员 / 商店 / 盟约 / 悬赏…）仍要求观战管理员显式选择目标。
+- `shop` 归入玩家指令：服务端 `PLAYER_SCOPED` 与 `public/js/ui/adminTools.js` 的 `PLAYER_SCOPED` 同步加入 `shop`。观战管理员改商店必须选目标，不会再落到别人的替身。
+- 座位上的管理员（`ps.admin`）本来就能直接跳，不受影响。
+
+验证：
+- 新增 `test/match/admin-limit-scope.test.js`「观战管理员跳回合：准备阶段也能跳到 300」：观战席 `spec_0` 在 PREP 下 `g.test round 300` 返回 `{ ok:true }`，`m.round === 300`；修复前是 `WRONG_PHASE`。
+- 同套 `admin-limit-scope` 6/6、相关 `host-admin-sync` / `cheat-hostid` / `admin-bond-decrease` / `admin-bounty-count` 21/21 通过。
+
+生效：`server/**` 分发 + 重启空闲节点；`adminTools.js` 刷新页面即可。
+

@@ -134,7 +134,7 @@ export class MatchTestCommands {
       return fail(parsed.error === 'BAD_TARGET' ? ERR.BAD_TARGET : ERR.BAD_MSG);
     }
     const targetId = typeof parsed.args.targetId === 'string' ? parsed.args.targetId : '';
-    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection']);
+    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection','shop']);
     let target = ps;
     if (targetId) {
       if (!ps.admin) {
@@ -152,10 +152,21 @@ export class MatchTestCommands {
         return fail(ERR.BAD_TARGET, 'target_self');
       }
       target = tp;
-    } else if (ps.spectator && PLAYER_SCOPED.has(cmd)) {
-      // 观战位管理员没有可操作的“自己”座位；必须显式选择房间内其他玩家。
-      this._testAudit(ps, cmd, { rejected: true }, ERR.BAD_TARGET, 'target_required');
-      return fail(ERR.BAD_TARGET, 'target_required');
+    } else if (ps.spectator) {
+      if (PLAYER_SCOPED.has(cmd)) {
+        // 观战位管理员没有可操作的“自己”座位；必须显式选择房间内其他玩家。
+        this._testAudit(ps, cmd, { rejected: true }, ERR.BAD_TARGET, 'target_required');
+        return fail(ERR.BAD_TARGET, 'target_required');
+      }
+      // 全局指令（跳回合 / 阶段 / 计时）没有“自己的座位”：观战管理员也必须落到一个真实座位。
+      // 2026-12-12（服主：跳回合 300 明明在准备阶段，却回「当前阶段不允许」）：以前 target 还是
+      // 观战替身，`_testRound` 看到 `ps.bandId` 为空就回 WRONG_PHASE。用房主 / 第一个存活真人兜底。
+      const seats = this.players instanceof Map ? [...this.players.values()] : [];
+      const fallback = seats.find((p) => p.playerId === this.hostId && !p.spectator)
+        || seats.find((p) => !p.spectator && p.alive)
+        || seats.find((p) => !p.spectator)
+        || null;
+      if (fallback) target = fallback;
     }
     const execArgs = { ...parsed.args };
     delete execArgs.targetId;

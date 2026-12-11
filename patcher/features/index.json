@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2392
+        "customBytes": 2440
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1512,7 +1512,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 30446
+        "customBytes": 31189
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -2174,7 +2174,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 30446
+        "customBytes": 31189
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -5351,7 +5351,7 @@
       {
         "path": "public/js/ui/adminTools.js",
         "baseExists": false,
-        "customBytes": 48905
+        "customBytes": 48912
       },
       {
         "path": "public/js/ui/aiTakeover.js",
@@ -7958,7 +7958,7 @@
       {
         "path": "public/js/ui/adminTools.js",
         "baseExists": false,
-        "customBytes": 48905
+        "customBytes": 48912
       },
       {
         "path": "public/js/ui/assetUrls.js",
@@ -8328,7 +8328,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 30446
+        "customBytes": 31189
       },
       {
         "path": "server/match/match/unitePhase.js",

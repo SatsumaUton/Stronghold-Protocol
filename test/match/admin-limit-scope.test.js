@@ -98,3 +98,16 @@ test('跳回合运行时：深潜 16 层可跳，普通房 16 层仍被 Match �
   assert.equal(r.error, 'BAD_TARGET', '普通房 16 层仍要拒绝');
   assert.match(r.detail || '', /"hi":15|"hi":14/, '拒绝要带普通房的真实上限');
 });
+
+test('观战管理员跳回合：准备阶段也能跳到 300（目标落回真实座位，不用观战替身）', (t) => {
+  const dive = makeMatch({ mode: 'coop', humans: 1, bots: 0, seed: 7, fake: true, variant: 'deepecho' });
+  t.after(() => dive.m.dispose());
+  dive.start(); dive.toPrep();
+  dive.m.addSpectator('spec_0');
+  const spec = dive.m.spectators.get('spec_0');
+  assert.ok(spec, '观战席已创建');
+  spec.admin = true;
+  const r = dive.m.applyTestCommand(spec, { cmd: 'round', args: { round: 300 } });
+  assert.equal(r.ok, true, `观战管理员在准备阶段要能跳回合：${JSON.stringify(r)}`);
+  assert.equal(dive.m.round, 300);
+});

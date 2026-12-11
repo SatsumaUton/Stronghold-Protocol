@@ -262,7 +262,7 @@ export function AdminTools({ open, onClose, anchor = null }) {
       return;
     }
     const finalArgs = { ...(args || {}) };
-    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection']);
+    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection','shop']);
     if (effectiveTarget && effectiveTarget !== myId && PLAYER_SCOPED.has(cmd)) finalArgs.targetId = effectiveTarget;
     if (isSpectatorAdmin && PLAYER_SCOPED.has(cmd) && !finalArgs.targetId) {
       const why = '请先选择要修改的房间玩家（观战管理员不能修改自己）';
