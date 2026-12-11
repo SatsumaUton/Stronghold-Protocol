@@ -7768,7 +7768,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 141108
+        "customBytes": 142979
       },
       {
         "path": "matchmaker/diveBoard.cjs",
@@ -8143,12 +8143,12 @@
       {
         "path": "server/http/routes.js",
         "baseExists": true,
-        "customBytes": 25844
+        "customBytes": 26035
       },
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 384284
+        "customBytes": 385851
       },
       {
         "path": "server/match/Match.js",
@@ -8228,7 +8228,7 @@
       {
         "path": "server/match/match/echoBoard.js",
         "baseExists": false,
-        "customBytes": 12283
+        "customBytes": 15486
       },
       {
         "path": "server/match/match/echoBounty.js",

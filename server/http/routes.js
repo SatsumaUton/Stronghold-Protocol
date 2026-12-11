@@ -23,7 +23,7 @@ import { PROTOCOL_VERSION, APP_VERSION } from '../../shared/constants.js';
 import { buildTag } from './buildTag.js';
 import { setSecurityHeaders, sendError, sendJson, splitUrl } from './common.js';
 import { clientAddress, isLocalIp } from '../net.js';
-import { readEchoBoard, ECHO_BOARD_DIFFICULTIES } from '../match/match/echoBoard.js';
+import { readEchoBoard, resolveEchoBoardNames, ECHO_BOARD_DIFFICULTIES } from '../match/match/echoBoard.js';
 import { buildEchoCodex } from '../match/match/echoCodex.js';
 import { readFileSync } from 'node:fs';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -385,7 +385,8 @@ export function createRequestHandler({ serveStatic, health, log, trustProxy = 'a
         if (vq) version = vq;
       } catch { /* 参数坏了就用默认值 */ }
       const store = health && health.lobby ? health.lobby.persistence?.store ?? null : null;
-      const rows = await readEchoBoard(store, { limit, difficulty, version });
+      // 明细里的名字是上榜那一刻的；读的时候按账号 id 换成当前昵称（改名即时生效，名字带 #编号）
+      const rows = await resolveEchoBoardNames(await readEchoBoard(store, { limit, difficulty, version }));
       sendJson(req, res, 200, { ok: true, limit, difficulty, version, rows });
       return;
     }

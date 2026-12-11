@@ -912,6 +912,38 @@ async function handle(req, res, pathname) {
     });
     return res.end();
   }
+
+  // 内部接口（只给本机节点用）：按账号 id 取**当前**昵称 + 编号。
+  //
+  // 深渊回响的排行榜明细记的是上榜那一刻的名字；玩家改名后旧名字会在 90 天 TTL 里一直留着。
+  // 节点读榜时把明细里记下的 accountId 发过来，这里回当前昵称（`昵称#编号`），榜上的名字随之更新。
+  //
+  // 只接受本机 socket（节点 → 127.0.0.1:3090）；公网请求经过 nginx 后 remoteAddress 不是回环，
+  // 即使伪造 X-Real-IP 也进不来（这里刻意不看代理头）。
+  if (method === 'POST' && pathname === '/api/account/names') {
+    const ip = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+    if (!(ip === '127.0.0.1' || ip === '::1')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
+    const body = await readBody(req, 64 * 1024);
+    const ids = [...new Set((Array.isArray(body && body.ids) ? body.ids : [])
+      .map((v) => String(v))
+      .filter((v) => /^[1-9][0-9]{0,19}$/.test(v)))].slice(0, 500);
+    if (!ids.length) return sendJson(res, 200, { ok: true, names: {} });
+    try {
+      const [rows] = await db().query(
+        'SELECT id, nickname, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [ids],
+      );
+      /** @type {Record<string, { name: string, tag: string | null }>} */
+      const names = {};
+      for (const r of rows) {
+        const nickname = String(r.nickname || '').trim().slice(0, 32);
+        const tag = typeof r.tag === 'string' && /^[0-9]{4}$/.test(r.tag) ? r.tag : null;
+        names[String(r.id)] = { name: nickname ? (tag ? `${nickname}#${tag}` : nickname) : '', tag };
+      }
+      return sendJson(res, 200, { ok: true, names });
+    } catch {
+      return sendJson(res, 500, { ok: false, error: 'server_error' });
+    }
+  }
   if (method === 'POST' && pathname === '/api/auth/send-code') {
     const ip = ipOf(req) || '?';
     if (limited('code-ip:' + ip, 20, 60 * 60 * 1000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests', retryAfter: 60 });

@@ -10176,3 +10176,38 @@ layers = Math.min(BOND_LAYER_CAP, base)
 **空闲**节点（有对局 / 连接的节点不动，见 §9.9）；`check-coverage` 必须仍是「未进补丁: 0」。
 
 
+
+
+### 9.98 官方主题顶栏右上角按钮被「准备就绪」叠层挡住（2026-12-11）
+
+现场：可露希尔（`ac_s_closur`）主题下，右上角的暂停 / 2 倍速按钮被覆盖，2 倍速点不到；同类官方 prefab 顶栏的包（如 `ac_n_iron`）共用这一套布局，同样有风险。
+
+根因：`.readywrap--pf` 是绝对定位在倒计时上的「准备就绪」层（`z-index:3`），容器本身会拦截点击；右侧按钮没有压过它。
+
+修复（`public/css/screens/game-reghud.css`，通用，不只 Closure）：
+- `.gtop__band--pf` 加 `pointer-events:none`；
+- `.readywrap--pf` 容器不拦截点击，`.readybtn / .readywrap__why / .readywrap__count` 恢复可点；
+- `.gtop__clock--pf .pausebtn`、`.gtop__right .speedvote/.otwarn/.pausevote` 提到 `z-index:4`，确保在角落准备层之上可见可点。
+
+验证：`node patcher/check-coverage.mjs`（未进补丁 0）；未做浏览器实机视觉回归，建议在 `ac_n_iron` / `ac_s_closur` 的准备阶段实测暂停、2 倍速、准备与倒计时。
+
+### 9.99 深渊回响排行榜显示「昵称#编号」并按账号当前昵称即时刷新（2026-12-11）
+
+现场：深渊回响的排行榜只显示玩家进房时用的名字，没有账号的 `#四位编号`；玩家改昵称后，旧成绩上的名字仍是旧名（Redis 明细在 90 天 TTL 内不会自己变）。
+
+口径：
+- 榜上玩家名 = 账号当前昵称 + `#` + 账号当前编号（`accounts.nickname` / `accounts.tag`）；没有账号的座位退回记录时的名字 + 记录时的编号。
+- 改名即时生效：读榜时按账号 id 取当前昵称，而不是使用上榜那一刻的快照。
+
+实现：
+- `server/lobby.js` `_recordEchoBoard`：把座位的 `accountId` / `tag` 随 `squads[]` 一起写进明细；`players` 也按「名字#编号」落档（MySQL `dive_board` 历史一致）。
+- `server/match/match/echoBoard.js`：`echoBoardEntry` 保留 `accountId` / `tag`；新增 `echoBoardDisplayName` 与 `resolveEchoBoardNames`（读榜后换名）。
+- `server/http/routes.js` `/api/dive/board`：`readEchoBoard` 之后调用 `resolveEchoBoardNames`。
+- `matchmaker/account.cjs`：新增内部接口 `POST /api/account/names`（只接受本机 socket），按 id 批量返回当前 `昵称#编号`；matchmaker 是唯一持有账号库的进程。
+- 旧成绩没有 `accountId`，保持原名字（无法可靠反查账号）；新成绩起带编号并跟随改名。
+
+验证：
+- `node --test test/match/echoBoard.test.js`（含新增：账号字段入榜、显示名、改名替换与 matchmaker 离线兜底）。
+- `node patcher/check-coverage.mjs`、`node patcher/check-deepecho.mjs`、`node patcher/check-repo-split.mjs`。
+
+生效：`server/**` → 分发 + 重启空闲节点；`matchmaker/account.cjs` → 重启 matchmaker；纯前端无改动。

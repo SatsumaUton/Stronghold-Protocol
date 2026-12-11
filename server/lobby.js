@@ -277,7 +277,7 @@ import { pickDiyFor, storeDiyFor, DIY_CLEARED } from '../shared/diy.js';
 import { encode, isErrCode, sendRaw, sendSession } from './net.js';
 import { getData as defaultGetData, lookup } from './data.js';
 import { Match as DefaultMatch } from './match/Match.js';
-import { echoBoardEntry, recordEchoBoard } from './match/match/echoBoard.js';
+import { echoBoardEntry, echoBoardDisplayName, recordEchoBoard } from './match/match/echoBoard.js';
 import { normalizeEchoConfig } from './match/match/echoConfig.js';
 import { KITTED_CHARS } from './sim/content/kits/index.js';
 import { PeerRelay } from './peerRelay.js';
@@ -4572,6 +4572,30 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
 
   _recordEchoBoard(room, summary) {    const store = this.persistStore;
     if (!store || !room) return;
+    // 榜上的玩家要带「#+编号」，而且改名后要能立刻换成新名字：
+    //   · 记录时把座位的 accountId / tag 一起写进明细；
+    //   · 读榜时凭 accountId 向 matchmaker 取当前昵称（echoBoard.js resolveEchoBoardNames）。
+    // 座位按 playerId → seat → name 逐级匹配（summary 的旧行可能只有其中一个）。
+    const seatRows = Array.isArray(room.seats) ? room.seats.filter(Boolean) : [];
+    const seatOfRow = (row) => {
+      if (!row || typeof row !== 'object') return null;
+      if (row.playerId) {
+        const byId = seatRows.find((s) => s && s.playerId === row.playerId);
+        if (byId) return byId;
+      }
+      if (Number.isInteger(row.seat)) {
+        const bySeat = seatRows.find((s) => s && s.seat === row.seat);
+        if (bySeat) return bySeat;
+      }
+      return row.name ? seatRows.find((s) => s && s.name === row.name) || null : null;
+    };
+    const accountOfRow = (row) => {
+      const st = seatOfRow(row);
+      const id = st && st.accountId != null && /^\d{1,20}$/.test(String(st.accountId)) ? String(st.accountId) : null;
+      const rawTag = st && (st.accountTag || st.tag);
+      const tag = typeof rawTag === 'string' && /^[0-9]{4}$/.test(rawTag) ? rawTag : null;
+      return { ...(id ? { accountId: id } : {}), ...(tag ? { tag } : {}) };
+    };
     const m = room.match;                       // 本进程 Match，或 MatchProxy（宿主内）
     const fromSummary = !!summary && summary.variant === 'deepecho';
     const local = !!m && m.echoVariant === 'deepecho';
@@ -4641,7 +4665,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       const peakMax = Math.max(0, Math.floor(Number(peak && peak.maxLayers) || 0));
       const maxLayers = Math.max(peakMax, bondMax, liveMax);
       const peakBonds = Math.max(0, Math.floor(Number(peak && peak.bonds) || 0));
-      return { name: row && row.name, cores: topId ? [coreName(topId)] : [], bonds: Math.max(live.length, peakBonds), maxLayers };
+      return { name: row && row.name, ...accountOfRow(row), cores: topId ? [coreName(topId)] : [], bonds: Math.max(live.length, peakBonds), maxLayers };
     };
     // ★ 2026-11-25：异常结束（宿主卡死 / 崩溃）单独走一条路 —— 用房间记得的最后回合当深度，
     //   玩家名单取房间座位（真人），盟约明细拿不到就留空。至少「打到第几层」留得下来。
@@ -4666,7 +4690,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
         round: lastRound,
         victory: false,
         // 名字优先用缓存的（真人、且与 squads 一一对应），没有才退回座位
-        players: squads.length ? squads.map((s) => s.name) : seats.map((s) => s.name),
+        players: squads.length ? squads.map((s) => echoBoardDisplayName(s.name, s.tag)) : seats.map((s) => echoBoardDisplayName(s.name, s.accountTag || s.tag)),
         squads,
         clearMs: 0,
         at: this.now(),
@@ -4716,7 +4740,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       const nowMax = Math.max(0, ...live.map(([id]) => Math.max(0, Math.floor(Number(ps.layers && ps.layers[id]) || 0))));
       const maxLayers = Math.max(nowMax, Math.max(0, Math.floor(Number(peak && peak.maxLayers) || 0)));
       const bonds = Math.max(live.length, Math.max(0, Math.floor(Number(peak && peak.bonds) || 0)));
-      return { name: ps.name, cores: topId ? [coreName(topId)] : [], bonds, maxLayers };
+      return { name: ps.name, ...accountOfRow(ps), cores: topId ? [coreName(topId)] : [], bonds, maxLayers };
     };
     // ★ 2026-11-23（玩家：规程榜带了 AI）：第二期下半的榜**只有真人**（本进程分支一直是
     //   `ps.isBot !== true`）。走 summary 的分支以前只查了 name，于是 AI 队友也上了榜。
@@ -4729,7 +4753,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       depth,
       round,
       victory: !!(summary && summary.victory === true),
-      players: names,
+      players: squads.length ? squads.map((s) => echoBoardDisplayName(s.name, s.tag)) : names,
       squads,
       clearMs: Math.max(0, Math.floor(Number(this.now()) - Number(local ? m.startedAt : summary && summary.durationMs != null
         ? this.now() - Math.max(0, Number(summary.durationMs)) : this.now()))),
