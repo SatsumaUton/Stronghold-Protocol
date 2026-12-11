@@ -599,8 +599,7 @@ function limited(key, max, windowMs) {
 }
 
 const QQ_EMAIL = /^[1-9][0-9]{4,11}@qq\.com$/;
-// 登录 / 找回密码不限邮箱格式：注册后才有的账号可能是 Gmail 等；这里只做最宽松的 x@y。
-const ANY_EMAIL = /^[^\s@]+@[^\s@]+$/;
+// 登录 / 找回密码不限制邮箱格式：注册后才有的账号可能是 Gmail 等；是否存在由数据库查询回答。
 
 // ---- 图形验证码（内存，单进程 matchmaker）----
 const captchaStore = new Map();
@@ -1312,17 +1311,14 @@ async function handle(req, res, pathname) {
   if (method === 'POST' && pathname === '/api/auth/reset/send') {
     const body = await readBody(req, 8 * 1024);
     const email = String(body.email || '').trim().toLowerCase();
-    if (!ANY_EMAIL.test(email)) return sendJson(res, 400, { ok: false, error: 'invalid_email' });
     if (limited('rsend:' + email, 1, 55_000)) return sendJson(res, 429, { ok: false, error: 'too_soon', retryAfter: 55 });
     if (limited('rsend-day:' + email, 5, 24 * 3600_000)) return sendJson(res, 429, { ok: false, error: 'too_many_codes' });
     if (limited('rsend-ip:' + (ipOf(req) || '?'), 10, 3600_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });
     const [rows] = await db().query('SELECT id FROM accounts WHERE email = ? AND deleted_at IS NULL', [email]);
-    // 无论是否存在都返回成功，避免探测邮箱是否注册
-    if (rows[0]) {
-      const code = String(crypto.randomInt(100000, 1000000));
-      await db().query('INSERT INTO reset_codes (email, code_hash, expires_at, attempts, last_sent_at) VALUES (?,?,?,0,?) ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at), attempts = 0, last_sent_at = VALUES(last_sent_at)', [email, hashCode(email, code), new Date(Date.now() + 10 * 60_000), new Date()]);
-      await sendMailLogged('reset', { from: `"萝卜喵公益服" <${MAIL.user}>`, to: email, subject: '【萝卜喵公益服】重置密码验证码', text: `你的重置密码验证码是 ${code}，10 分钟内有效。如非本人操作请忽略。\n\n—— 萝卜喵公益服 · 卫戍协议：盟约`, html: codeMailHtml(code) });
-    }
+    if (!rows[0]) return sendJson(res, 404, { ok: false, error: 'account_not_found' });
+    const code = String(crypto.randomInt(100000, 1000000));
+    await db().query('INSERT INTO reset_codes (email, code_hash, expires_at, attempts, last_sent_at) VALUES (?,?,?,0,?) ON DUPLICATE KEY UPDATE code_hash = VALUES(code_hash), expires_at = VALUES(expires_at), attempts = 0, last_sent_at = VALUES(last_sent_at)', [email, hashCode(email, code), new Date(Date.now() + 10 * 60_000), new Date()]);
+    await sendMailLogged('reset', { from: `"萝卜喵公益服" <${MAIL.user}>`, to: email, subject: '【萝卜喵公益服】重置密码验证码', text: `你的重置密码验证码是 ${code}，10 分钟内有效。如非本人操作请忽略。\n\n—— 萝卜喵公益服 · 卫戍协议：盟约`, html: codeMailHtml(code) });
     return sendJson(res, 200, { ok: true, cooldown: 60 });
   }
   if (method === 'POST' && pathname === '/api/auth/reset') {
@@ -1330,13 +1326,12 @@ async function handle(req, res, pathname) {
     const email = String(body.email || '').trim().toLowerCase();
     const code = String(body.code || '').trim();
     const pw = String(body.password || '');
-    if (!ANY_EMAIL.test(email)) return sendJson(res, 400, { ok: false, error: 'invalid_email' });
     if (!/^[0-9]{6}$/.test(code)) return sendJson(res, 400, { ok: false, error: 'invalid_code' });
     if (pw.length < 8) return sendJson(res, 400, { ok: false, error: 'invalid_password' });
     if (limited('reset:' + email, 10, 3600_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });
     const [rows] = await db().query('SELECT id, email FROM accounts WHERE email = ? AND deleted_at IS NULL', [email]);
     const a = rows[0];
-    if (!a) return sendJson(res, 400, { ok: false, error: 'code_wrong' });
+    if (!a) return sendJson(res, 404, { ok: false, error: 'account_not_found' });
     const [cr] = await db().query('SELECT code_hash, expires_at, attempts FROM reset_codes WHERE email = ?', [email]);
     const rec = cr[0];
     if (!rec) return sendJson(res, 400, { ok: false, error: 'code_required' });

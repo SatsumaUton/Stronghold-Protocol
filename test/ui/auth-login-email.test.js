@@ -31,12 +31,21 @@ test('登录请求自己回答账号是否存在（区分未注册与密码错�
   assert.ok(!/fetch\(|api\(|await /.test(input), '输入邮箱时不能探测服务器');
 });
 
-test('找回密码同样接受非 QQ 邮箱（老账号可能是 Gmail）', () => {
-  assert.match(account, /const ANY_EMAIL = /);
-  assert.equal((account.match(/ANY_EMAIL\.test\(email\)/g) || []).length, 2, '重置发送与重置提交都放宽');
+test('找回密码不做格式检测，但必须命中真实账号（找不到就 account_not_found）', () => {
+  // 发送验证码：先查账号，不存在直接 404，不写 reset_codes、不发邮件、不进入下一步。
+  const send = account.slice(account.indexOf("pathname === '/api/auth/reset/send'"), account.indexOf("pathname === '/api/auth/reset'"));
+  assert.ok(!send.includes('QQ_EMAIL') && !send.includes('ANY_EMAIL') && !send.includes('invalid_email'), '发送验证码不校验邮箱格式');
+  assert.match(send, /if \(!rows\[0\]\) return sendJson\(res, 404, \{ ok: false, error: 'account_not_found' \}\);/);
+  // 提交重置：同样先查账号，不存在返回 account_not_found，而不是 code_wrong。
+  const submit = account.slice(account.indexOf("pathname === '/api/auth/reset'"), account.indexOf("pathname === '/api/admin2/whoami'"));
+  assert.ok(!submit.includes('QQ_EMAIL') && !submit.includes('ANY_EMAIL') && !submit.includes('invalid_email'), '提交重置不校验邮箱格式');
+  assert.match(submit, /if \(!a\) return sendJson\(res, 404, \{ ok: false, error: 'account_not_found' \}\);/);
+  // 前端重置：只检查非空；账号不存在由服务端回答。
   const reset = gate.slice(gate.indexOf('async function doReset()'), gate.indexOf('const submitNow', gate.indexOf('async function doReset()')));
   assert.ok(!reset.includes('QQ_EMAIL'), '重置不能用 QQ 邮箱正则');
   assert.ok(reset.includes("t(N_('请输入邮箱'))"), '重置只检查非空');
+  // 旧账号页：发送失败与重置失败都能显示「未注册」。
+  assert.ok((legacy.match(/account_not_found: '该邮箱尚未注册，请先注册'/g) || []).length >= 2, '旧页两处都提示未注册');
 });
 
 test('旧账号页（matchmaker/public/account-title.js）也按同一规则放宽登录与找回密码', () => {

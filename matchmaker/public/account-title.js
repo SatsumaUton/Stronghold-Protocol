@@ -429,7 +429,7 @@
     if (!email) { alert('请输入账号的邮箱'); return; }
     const s = await api('/api/auth/reset/send', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) });
     if (!s.body || !s.body.ok) {
-      const map = { too_soon: '发送过于频繁，请稍后再试', too_many_codes: '今日次数过多', too_many_requests: '请求过多' };
+      const map = { account_not_found: '该邮箱尚未注册，请先注册', too_soon: '发送过于频繁，请稍后再试', too_many_codes: '今日次数过多', too_many_requests: '请求过多' };
       alert('发送失败：' + (map[(s.body && s.body.error) || ''] || '请稍后再试'));
       return;
     }
@@ -442,7 +442,7 @@
     if (pw1 !== pw2) { alert('两次密码不一致，请重新操作'); return; }
     const r = await api('/api/auth/reset', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, code, password: pw1 }) });
     if (!r.body || !r.body.ok) {
-      const map2 = { code_wrong: '验证码错误', code_expired: '验证码已过期', code_required: '请先获取验证码', code_attempts: '错误次数过多，请重新获取', invalid_password: '新密码至少 8 位' };
+      const map2 = { account_not_found: '该邮箱尚未注册，请先注册', code_wrong: '验证码错误', code_expired: '验证码已过期', code_required: '请先获取验证码', code_attempts: '错误次数过多，请重新获取', invalid_password: '新密码至少 8 位' };
       alert('重置失败：' + (map2[(r.body && r.body.error) || ''] || '请稍后重试'));
       return;
     }
