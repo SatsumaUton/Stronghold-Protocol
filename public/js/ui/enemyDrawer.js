@@ -163,7 +163,7 @@ function InfoTab({ pub, priv, onChess, onBond, bandId = null, bandOwner = null, 
         <${RichText} text=${command ? effectDesc(command) : band.descRaw || band.desc} class="iband__desc" /><${StrategyProgress} effect=${bandEffect} /></div>
     </div>` : null}
     ${stage ? html`<p class="istage"><${Icon} name="rook" />${t('战场：')}<b>${stage.name || stage.id}</b></p>` : null}
-    ${pub?.echo && Number.isFinite(Number(pub.echo.hitLimit)) ? html`<p class="istage echo-hitlimit" data-testid="echo-hit-limit"
+    ${pub?.echo && pub.echo.bossRound === true && Number.isFinite(Number(pub.echo.hitLimit)) ? html`<p class="istage echo-hitlimit" data-testid="echo-hit-limit"
       title=${Number(pub.echo.hitLimit) > 0 ? t('单次对领袖的伤害达到该值会被取消（不是只扣到该值）。') : ''}>
       <${Icon} name="shield" />${Number(pub.echo.hitLimit) > 0
         ? t('本回合限伤：{n}', { n: fmtNum(pub.echo.hitLimit) })

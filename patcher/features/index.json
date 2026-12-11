@@ -5581,7 +5581,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20784
+        "customBytes": 20815
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -8038,7 +8038,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20784
+        "customBytes": 20815
       },
       {
         "path": "public/js/ui/enemyRecords.js",

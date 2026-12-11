@@ -10548,3 +10548,16 @@ R15 `hp=11.192754`）。
 
 验证：新增 `test/ui/announcements-board.test.js`（最新一条/结构/日期顺序/tag 长度/关键修复点齐全）通过。
 
+### 9.118 限伤只对领袖生效；本局信息只在 boss 关显示（2026-12-12）
+
+玩家问：限伤是只对 boss 有效，还是小怪也有效？
+
+- 只对**最终攻势 / 隐秘核心的领袖**（`isBoss`：`data/bosses.json` 的 enemyKey 及其镜像；**部件 / 护卫 / 无人机 / 其它小怪都不算**），
+  且战斗 `kind` 必须是 `boss` / `hidden`（`server/sim/attack/health.js` `leaderHitCancelled`）。
+- **普通回合（包括深渊回响的普通层）完全不检查限伤**；普通小怪、召唤物也不检查。
+- 因为普通回合显示这个数值会让人误以为小怪也受限，`public/js/ui/enemyDrawer.js` 的「本回合限伤」行改为
+  只在 `m.public.echo.bossRound === true` 的 boss 关渲染；悬停说明仍是「单次对领袖的伤害达到该值会被取消」。
+
+验证：`test/ui/damage-limit-info.test.js` 新增「只在 boss 关显示」断言；3 通过 / 0 失败。
+生效：`public/js/ui/enemyDrawer.js` 分发到 30 节点，刷新页面即可（无服务端规则变化）。
+
