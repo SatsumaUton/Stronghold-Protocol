@@ -41,7 +41,10 @@ export function diveStarted(room) {
   if (!room || room.disposed) return false;
   if (room.runStarted === true) return true;
   if (Number(room.liveRound) > 0) return true;
-  if (Number(room.lastSummary && room.lastSummary.roundsPassed) > 0) return true;
+  // ★ 2026-12-12：重启（fallback）后 `lastSummary` 不在了，回合只留在房间文档的 `soloHold.round`，
+  //   恢复时放进 `room.savedRound`；这里也要认它，否则保存房会被当成「没开过局」而失去 24 小时窗口。
+  if (Number(room.savedRound) > 0) return true;
+  if (Number(room.lastSummary && (room.lastSummary.echoRound ?? room.lastSummary.roundsPassed)) > 0) return true;
   if (Number(room.savedCheckpoint && room.savedCheckpoint.round) > 0) return true;
   return false;
 }
@@ -74,6 +77,8 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
   // 深潜房在协议里是 `mode:'coop'` + `variant:'deepecho'`（见 lobbyState.roomDoc 的 variant 注释）——
   // 两个条件都要，别让一个只带 variant 的怪文档在控制台上标出「保存中」。
   if (!room || room.disposed || room.mode !== 'coop' || room.variant !== 'deepecho' || !room.match) return null;
+  // ★ 2026-12-12：玩家主动放弃的局不算保存（放弃 = 这一局不要了，不是「关页面」）。
+  if (room.runAbandoned === true) return null;
   // ★ 2026-12-10：备战阶段（还没开第一回合）不是「保存中的深潜」，见 diveStarted。
   if (!diveStarted(room)) return null;
   const active = typeof room.activeHumans === 'function' ? room.activeHumans() : [];
@@ -138,6 +143,8 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
 export function savedRunHoldOf(room, fallbackSec = SOLO_HOLD_FALLBACK_SEC, now = Date.now()) {
   if (!room || room.disposed) return null;
   if (room.mode !== 'coop' || room.variant !== 'deepecho') return null;
+  // ★ 2026-12-12：玩家主动放弃的局不是存档 —— 即使之后关页面/掉线，也不再进 24 小时保存。
+  if (room.runAbandoned === true) return null;
   // ★ 2026-12-10：没开过局的深潜房（确认本局信息 / 策略 / 自选编 / 敌情）不产生 24 小时保存，
   //   否则在备战界面点「保存并退出」就会留下一个挡住建房的假存档。见 diveStarted。
   if (!diveStarted(room)) return null;

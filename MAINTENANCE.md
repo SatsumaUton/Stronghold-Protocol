@@ -10602,3 +10602,34 @@ R15 `hp=11.192754`）。
 
 如果以后确实要支持更深（总只数超过 50000），优先调高 `ECHO_UNITS_SAFETY_MAX` 与 `ECHO_DEEP_MAX_ACTIONS`（保持 25 只/条），并重新跑这段压测；不要直接去掉安全阀。
 
+
+### 9.121 深渊回响：保存房的回合数跨重启丢失 + 主动放弃不再算存档（2026-12-12）
+
+维护者：「MACS / GJEW / CYYU / BURZ 应该都是有保存回合数的」+「玩家主动放弃的房间不应该会被保存，只有玩家主动保存或者在对局中直接关闭网页或者退出安卓 app 的才会被保存」。
+
+**现场**：四间 `variant:deepecho` 保存房在文档里只剩 `soloHold` 的窗口字段，`round` 为 0；日志里都是 `match #N ended` → 之后每次重启 `room ... restored by fallback`。Redis 里没有 `cp:*`，因为那几局已经正常结束（其中 CYYU 是「全队放弃了本局深潜」，`reason='abandoned'`），本来就没有检查点可恢复。所以不是「存档被删」，而是**回合数在第一次重启时被写成了 0**。
+
+**根因**（两条都在持久化边界上）：
+
+1. `soloHoldDoc()` 读 `room.lastSummary.roundsPassed` 取上一局回合；`lastSummary` 只存在内存里。`fallbackRoom` 重建房间后它是 `null`，下一次 flush 就把文档里原本正确的 `soloHold.round` 覆盖成 0（`roomDoc` 的 `liveRound` 同样在恢复时被归零）。
+2. 玩家在深潜里投「放弃深潜」/ 全队放弃结束时，`reason='abandoned'`；房间之后只要断线仍会进入 24 小时保存 —— 放弃的局因此被当成存档房，挡住下一局。
+
+**修法**：
+
+- `server/persist/lobbyState.js`
+  - `soloHoldDoc()` 在 `liveRound` / `lastSummary` 都没有时回退 `room.savedRound`，不再用 0 覆盖；
+  - `restoreLobby()` 从房间文档的 `soloHold.round` / `liveRound` 回填 `room.savedRound`；
+  - `roomDoc()` 持久化 `runStarted`（已有）、新增 `runAbandoned`（仅深潜且确实放弃时写，普通房逐字节不变）；
+  - `roomFrom` / `fallbackRoom` 恢复这两个标记；`soloLikeRoomDoc` / `isSavedSoloDeepechoRoomDoc` / 墓碑恢复都拒绝 `runAbandoned`。
+- `server/soloHold.js`：`diveStarted()` 认 `savedRound`；`soloHoldOf()` / `savedRunHoldOf()` 对 `runAbandoned` 直接返回 `null`。
+- `server/lobby.js`：`onMatchEnd` 给 `reason='abandoned'` 的深潜局置 `runAbandoned=true`；新开一局（非检查点恢复）时清掉；保留检查点的局先不记排行榜，避免中断/恢复各记一次。
+
+**规则边界**：
+
+- 主动保存（「保存并退出」= 主动断开 socket）和对局中关页面 / 退出 App（断线）→ 仍然 24 小时保存；
+- 投「放弃深潜」/ 全队放弃（`abandoned`）→ 不保存，断线后也不进保存窗口；
+- 自然结算（团灭 / 通关）与崩溃 / 卡死 / 宿主停止维持原有口径。
+
+**测试**：`test/persist/echo-round-survives-restart.test.js`（8 条：回合跨 1/5 次重启、`liveRound` 回填、放弃标记跨重启、放弃后新局可保存）；`test/persist/*.test.js` 165 通过 / 0 失败；`node patcher/check-coverage.mjs` = 未进补丁 0。
+
+生效：`server/**` 字符 + 30 节点分发；只重启空闲节点（`matches=0 && sockets=0 && rooms=0`）。

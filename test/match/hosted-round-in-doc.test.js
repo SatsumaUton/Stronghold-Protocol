@@ -63,5 +63,6 @@ test('lobby.onMatchEnd 会对局结束时清掉 liveRound（避免显示上一�
 test('matchmaker 的回合数不再按 matchLive 分支', () => {
   const src = read('matchmaker/server.js');
   assert.ok(!src.includes('doc.matchLive ? (liveRound || snapshotRound || 0) : snapshotRound'), '旧分支要去掉');
-  assert.match(src, /const round = liveRound \|\| snapshotRound \|\| 0;/, '两者谁有值用谁');
+  assert.match(src, /const round = liveRound \|\| snapshotRound \|\| \(soloHold && Number\(soloHold\.round\)\) \|\| 0;/,
+    '两者谁有值用谁；都没有时退到房间文档的 soloHold.round（重启后的保存房）');
 });

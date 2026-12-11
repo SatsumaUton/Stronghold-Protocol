@@ -8148,7 +8148,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 389053
+        "customBytes": 390042
       },
       {
         "path": "server/match/Match.js",
@@ -8388,7 +8388,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 46418
+        "customBytes": 48403
       },
       {
         "path": "server/persist/persister.js",
@@ -8468,7 +8468,7 @@
       {
         "path": "server/soloHold.js",
         "baseExists": false,
-        "customBytes": 13829
+        "customBytes": 14512
       },
       {
         "path": "server/workers/simulation.js",
