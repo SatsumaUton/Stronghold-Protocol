@@ -10584,3 +10584,21 @@ R15 `hp=11.192754`）。
 
 生效：`server/**` 分发 + 重启空闲节点；公告板 root `content/announcements.json` 每分钟读取，无需重启。
 
+### 9.120 深渊回响：深层数值 / 出怪安全阀的压力测试（2026-12-12）
+
+维护者要求先测出程序的安全上限，再据此定安全阀。用独立 Node 进程（`--expose-gc --max-old-space-size=4096`）压测：
+
+| 项目 | 结果 |
+|---|---|
+| 出怪队列 1k / 5k / 10k / 50k | 构建 2.7–17ms；50k ≈ 7ms、heap 63MB、10 tick 1.1ms |
+| 出怪队列 100k / 500k | 11ms / 39ms；heap 77MB / 181MB |
+| 出怪队列 2M / 5M | 201ms / 439ms；heap 587MB / 1.3GB；4GB 堆下**未崩溃** |
+| 深层波形（2000 条 / 50000 只） | `echoRandomWave` 3.8ms；`echoDeepWaveShape` actions 2000 |
+| 敌人 HP 1e9–1e15 | `maxHp` 有限，战斗正常结算，无 NaN/崩溃 |
+| 极深层 `echoScale` 1e6 / 1e9 | HP/攻击有限并在 1e10 安全阀内；不会 Infinity |
+| `fmtNum` 1e12–9e15 | 输出最长约 12 字符，无卡死 |
+
+结论：**不需要降低现有安全阀**；`ECHO_UNITS_SAFETY_MAX = 50000` 相比 5M 仍有 >100× 余量，`ECHO_STAT_SAFETY_MAX = 1e10`、`ECHO_HIT_LIMIT_MUL_MAX = 1e10` 远高于 999 层（2e7 / 4.5e7）。同场存活仍 `ECHO_DEEP_LIVE_CAP = 240`，手机渲染不随总只数增长；总只数只影响队列，队列按 2 只/tick 释放，不会一次性倒出。
+
+如果以后确实要支持更深（总只数超过 50000），优先调高 `ECHO_UNITS_SAFETY_MAX` 与 `ECHO_DEEP_MAX_ACTIONS`（保持 25 只/条），并重新跑这段压测；不要直接去掉安全阀。
+
