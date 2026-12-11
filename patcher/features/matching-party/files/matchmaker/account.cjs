@@ -727,6 +727,21 @@ async function ensureSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     await c.query(`CREATE TABLE IF NOT EXISTS reset_codes (email VARCHAR(120) NOT NULL PRIMARY KEY, code_hash CHAR(64) NOT NULL, expires_at DATETIME NOT NULL, attempts INT NOT NULL DEFAULT 0, last_sent_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     await c.query(`CREATE TABLE IF NOT EXISTS admin_codes (email VARCHAR(120) NOT NULL PRIMARY KEY, code_hash CHAR(64) NOT NULL, expires_at DATETIME NOT NULL, attempts INT NOT NULL DEFAULT 0, last_sent_at DATETIME NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+    // 改名历史（维护者 2026-12-11）：排行榜的旧成绩只记着当时的名字；玩家改名后要能把旧名字
+    // 重新对到账号并显示当前「昵称#编号」。只记必要字段，旧名字/新名字都存，按时间倒序取最新一条。
+    await c.query(`CREATE TABLE IF NOT EXISTS account_name_history (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      account_id BIGINT UNSIGNED NOT NULL,
+      old_nickname VARCHAR(32) NULL,
+      old_tag CHAR(4) NULL,
+      old_name VARCHAR(40) NULL,
+      new_nickname VARCHAR(32) NULL,
+      new_tag CHAR(4) NULL,
+      new_name VARCHAR(40) NULL,
+      at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY idx_old_nickname (old_nickname),
+      KEY idx_account (account_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     await c.query(`CREATE TABLE IF NOT EXISTS admin_sessions (
       token CHAR(43) NOT NULL PRIMARY KEY,
       admin_id BIGINT UNSIGNED NOT NULL,
@@ -928,19 +943,51 @@ async function handle(req, res, pathname) {
     const ids = [...new Set((Array.isArray(body && body.ids) ? body.ids : [])
       .map((v) => String(v))
       .filter((v) => /^[1-9][0-9]{0,19}$/.test(v)))].slice(0, 500);
-    if (!ids.length) return sendJson(res, 200, { ok: true, names: {} });
+    // 旧成绩没有 accountId 时，按「改名历史里的旧昵称」找回账号；名字不限制格式，只做字符串匹配。
+    const wantedNames = [...new Set((Array.isArray(body && body.names) ? body.names : [])
+      .map((v) => String(v).trim().slice(0, 40))
+      .filter(Boolean))].slice(0, 500);
+    if (!ids.length && !wantedNames.length) return sendJson(res, 200, { ok: true, names: {}, byOldName: {} });
     try {
-      const [rows] = await db().query(
-        'SELECT id, nickname, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [ids],
-      );
       /** @type {Record<string, { name: string, tag: string | null }>} */
       const names = {};
-      for (const r of rows) {
-        const nickname = String(r.nickname || '').trim().slice(0, 32);
-        const tag = typeof r.tag === 'string' && /^[0-9]{4}$/.test(r.tag) ? r.tag : null;
-        names[String(r.id)] = { name: nickname ? (tag ? `${nickname}#${tag}` : nickname) : '', tag };
+      if (ids.length) {
+        const [rows] = await db().query(
+          'SELECT id, nickname, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [ids],
+        );
+        for (const r of rows) {
+          const nickname = String(r.nickname || '').trim().slice(0, 32);
+          const tag = typeof r.tag === 'string' && /^[0-9]{4}$/.test(r.tag) ? r.tag : null;
+          names[String(r.id)] = { name: nickname ? (tag ? `${nickname}#${tag}` : nickname) : '', tag };
+        }
       }
-      return sendJson(res, 200, { ok: true, names });
+      /** @type {Record<string, { id: string, name: string, tag: string | null }>} */
+      const byOldName = {};
+      if (wantedNames.length) {
+        // 同一个旧昵称可能被改过多次：取最新一条改名记录（MAX(id)）。
+        const [hist] = await db().query(
+          `SELECT h.old_nickname, h.account_id
+             FROM account_name_history h
+             JOIN (SELECT old_nickname, MAX(id) AS id FROM account_name_history WHERE old_nickname IN (?) GROUP BY old_nickname) x
+               ON x.id = h.id`,
+          [wantedNames],
+        );
+        const acctIds = [...new Set(hist.map((r) => String(r.account_id)))].slice(0, 500);
+        if (acctIds.length) {
+          const [arows] = await db().query('SELECT id, nickname, tag FROM accounts WHERE id IN (?) AND deleted_at IS NULL', [acctIds]);
+          const current = new Map();
+          for (const a of arows) {
+            const nickname = String(a.nickname || '').trim().slice(0, 32);
+            const tag = typeof a.tag === 'string' && /^[0-9]{4}$/.test(a.tag) ? a.tag : null;
+            current.set(String(a.id), { name: nickname ? (tag ? `${nickname}#${tag}` : nickname) : '', tag });
+          }
+          for (const h of hist) {
+            const cur = current.get(String(h.account_id));
+            if (cur && cur.name) byOldName[String(h.old_nickname)] = { id: String(h.account_id), name: cur.name, tag: cur.tag };
+          }
+        }
+      }
+      return sendJson(res, 200, { ok: true, names, byOldName });
     } catch {
       return sendJson(res, 500, { ok: false, error: 'server_error' });
     }
@@ -1082,8 +1129,18 @@ async function handle(req, res, pathname) {
     const bad = checkNickname(nickname);
     if (bad) return sendJson(res, 400, { ok: false, ...bad });
     const tag = freshTag();
-    await db().query('UPDATE accounts SET nickname = ?, name = ?, tag = ? WHERE id = ?', [nickname, nickname + '#' + tag, tag, u.id]);
+    const oldNick = u.nickname || null;
+    const oldTag = u.tag || null;
+    const oldName = oldNick ? (oldTag ? `${oldNick}#${oldTag}` : oldNick) : null;
     const display = nickname + '#' + tag;
+    await db().query('UPDATE accounts SET nickname = ?, name = ?, tag = ? WHERE id = ?', [nickname, display, tag, u.id]);
+    try {
+      await db().query(
+        'INSERT INTO account_name_history (account_id, old_nickname, old_tag, old_name, new_nickname, new_tag, new_name) VALUES (?,?,?,?,?,?,?)',
+        [u.id, oldNick, oldTag, oldName, nickname, tag, display],
+      );
+    } catch { /* 历史写不进去不挡改名；排行榜会退回按名字/编号显示 */ }
+    await audit({ id: u.id, email: u.email }, 'self-set-nickname', u.id, `${oldName || '(none)'} -> ${display}`, ipOf(req));
     const next = { ...u, nickname, tag, name: display, displayName: display, titleName: display };
     // ★ 2026-10-31：改名也不再补发 adminToken（原样保留手头那枚 4 小时的兑换令牌即可）。
     //   但 userToken 要重签（tag 变了），权限也要一并带上。
@@ -1732,7 +1789,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const body = await readBody(req, 8 * 1024);
       const RANK = { player: 0, moderator: 2, admin: 2, owner: 3 };
       const myRank = RANK[me2.role] || 0;
-      const [tgt] = await db().query('SELECT id, role FROM accounts WHERE id = ?', [id]);
+      const [tgt] = await db().query('SELECT id, role, nickname, tag, name FROM accounts WHERE id = ?', [id]);
       const target = tgt[0];
       if (!target) return sendJson(res, 404, { ok: false, error: 'not_found' });
       const tgtRank = RANK[target.role] || 0;
@@ -1745,8 +1802,19 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         if (bad) return sendJson(res, 400, { ok: false, ...bad });
         const tag = freshTag();
         // 与自助改名保持同一口径：name 存「昵称#代码」（后台改名前这里漏了 #代码）
-        await db().query('UPDATE accounts SET nickname = ?, name = ?, tag = ? WHERE id = ?', [nick, nick + '#' + tag, tag, id]);
-        await audit({ id: me2.admin_id, email: me2.email }, 'set-nickname', id, nick, ipOf(req));
+        // 改名历史：旧名字 -> 新名字，排行榜的旧成绩凭旧名字找回账号。
+        const oldNick = target.nickname || null;
+        const oldTag = target.tag || null;
+        const oldName = oldNick ? (oldTag ? `${oldNick}#${oldTag}` : oldNick) : null;
+        const display = nick + '#' + tag;
+        await db().query('UPDATE accounts SET nickname = ?, name = ?, tag = ? WHERE id = ?', [nick, display, tag, id]);
+        try {
+          await db().query(
+            'INSERT INTO account_name_history (account_id, old_nickname, old_tag, old_name, new_nickname, new_tag, new_name) VALUES (?,?,?,?,?,?,?)',
+            [id, oldNick, oldTag, oldName, nick, tag, display],
+          );
+        } catch { /* 历史写不进去不挡改名 */ }
+        await audit({ id: me2.admin_id, email: me2.email }, 'set-nickname', id, `${oldName || '(none)'} -> ${display}`, ipOf(req));
         return sendJson(res, 200, { ok: true, id, nickname: nick, tag });
       }
       if (mr[2] === 'title') {
