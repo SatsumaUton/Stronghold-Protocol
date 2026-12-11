@@ -10374,3 +10374,19 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`server/**` 分发 + 重启空闲节点；`adminTools.js` 刷新页面即可。
 
+### 9.109 深渊回响：本局信息显示本回合「限伤」数值（2026-12-12）
+
+现场（服主）：「深渊回响模式中在本局信息里面增加每回合的限伤的数值显示，让玩家可以看到。」
+
+实现：
+- `server/match/match/echoPhase.js` 的 `_echoPublic()` 新增 `hitLimit`：`Math.round(BOSS_HIT_LIMIT(300000) × _echoHitLimitMul())`，即当前回合血量缩放对应的**单次对领袖伤害取消阈值**；房间关闭限伤（`disableHitLimit`）时为 `0`。每回合 `markPublic` 会自然刷新。
+- `public/js/ui/enemyDrawer.js` 的 `InfoTab`（本局信息）在战场下面加一行 `data-testid="echo-hit-limit"`：有值时用 `fmtNum` 显示「本回合限伤：{n}」，0 时显示「本回合限伤：关闭」，并带说明「单次对领袖的伤害达到该值会被取消（不是只扣到该值）」。
+- `public/i18n/{en,ja,ko,zh-TW}.json` 补齐 3 条新文案。
+
+验证：
+- 新增 `test/ui/damage-limit-info.test.js`：本局信息渲染该行、0 显示关闭、四套语言包齐全。
+- `test/match/echoDive.integration.test.js` 新增：231 层 `m.public.echo.hitLimit` = `300000 × _echoHitLimitMul()`，高于 300000；`disableHitLimit` 时为 0。
+- `test/match/echoDive.integration.test.js test/ui/damage-limit-info.test.js` **81 通过 / 0 失败**；`node tools/i18n.mjs check --all --strict` 四套 **3615/3615（100%）**。
+
+生效：`server/**` 分发 + 重启空闲节点；`public/js` / i18n 刷新页面。
+

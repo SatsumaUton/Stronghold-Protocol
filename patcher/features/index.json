@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2347
+        "customBytes": 2647
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1407,7 +1407,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 257766
+        "customBytes": 258125
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -2069,7 +2069,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 257766
+        "customBytes": 258125
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -5132,22 +5132,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332583
+        "customBytes": 332887
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385395
+        "customBytes": 385758
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371558
+        "customBytes": 371915
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318095
+        "customBytes": 318371
       },
       {
         "path": "public/manifest.json",
@@ -5581,7 +5581,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20276
+        "customBytes": 20739
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -7843,22 +7843,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332583
+        "customBytes": 332887
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385395
+        "customBytes": 385758
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371558
+        "customBytes": 371915
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318095
+        "customBytes": 318371
       },
       {
         "path": "public/js/assets.js",
@@ -8038,7 +8038,7 @@
       {
         "path": "public/js/ui/enemyDrawer.js",
         "baseExists": true,
-        "customBytes": 20276
+        "customBytes": 20739
       },
       {
         "path": "public/js/ui/enemyRecords.js",
@@ -8263,7 +8263,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 257766
+        "customBytes": 258125
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -8540,22 +8540,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332583
+        "customBytes": 332887
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385395
+        "customBytes": 385758
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371558
+        "customBytes": 371915
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318095
+        "customBytes": 318371
       }
     ]
   },
@@ -8824,22 +8824,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332583
+        "customBytes": 332887
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385395
+        "customBytes": 385758
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 371558
+        "customBytes": 371915
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318095
+        "customBytes": 318371
       },
       {
         "path": "public/download/stronghold-android.apk",

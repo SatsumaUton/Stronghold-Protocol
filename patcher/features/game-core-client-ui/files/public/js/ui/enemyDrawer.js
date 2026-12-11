@@ -9,7 +9,7 @@
 
 import { html, Icon, Tabs } from './components.js';
 import { Img, UnitThumb, BondGlyph, BandIcon, RichText, GIcon } from './gameComponents.js';
-import { groupEnemies, factionTypes, briefingBondTip } from './gameLogic.js';
+import { groupEnemies, factionTypes, briefingBondTip, fmtNum } from './gameLogic.js';
 import { enemyRecord } from './enemyRecords.js';
 import { matchInfoModel, DiyBannedLine } from './matchInfo.js';
 import { factionIconUrl } from './assetUrls.js';
@@ -163,6 +163,11 @@ function InfoTab({ pub, priv, onChess, onBond, bandId = null, bandOwner = null, 
         <${RichText} text=${command ? effectDesc(command) : band.descRaw || band.desc} class="iband__desc" /><${StrategyProgress} effect=${bandEffect} /></div>
     </div>` : null}
     ${stage ? html`<p class="istage"><${Icon} name="rook" />${t('战场：')}<b>${stage.name || stage.id}</b></p>` : null}
+    ${pub?.echo && Number.isFinite(Number(pub.echo.hitLimit)) ? html`<p class="istage echo-hitlimit" data-testid="echo-hit-limit"
+      title=${Number(pub.echo.hitLimit) > 0 ? t('单次对领袖的伤害达到该值会被取消（不是只扣到该值）。') : ''}>
+      <${Icon} name="shield" />${Number(pub.echo.hitLimit) > 0
+        ? t('本回合限伤：{n}', { n: fmtNum(pub.echo.hitLimit) })
+        : t('本回合限伤：关闭')}</p>` : null}
     <h4 class="ihead"><span class="sw-sec__name"><i>[</i> ${t('本局禁用干员情况')} <i>]</i></span> <small class="num">${banned.length}</small></h4>
     <div class=${cx('ibonds', model.regulation && 'ibonds--disc')}>
       ${withBans.length ? withBans.map((b) => {
