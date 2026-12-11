@@ -33,3 +33,10 @@ test('恢复对局用账号当前昵称：token + 旧 token 兜底同步', () =>
   assert.match(lobby, /if \(seat\.name !== session\.name\)/, '对局中也更新座位名');
   assert.match(lobby, /room\.match\.renamePlayer/, '同步对局 m.public');
 });
+
+test('登录 IP 忽略回环：本地/测试登录不再记录 127.0.0.1', () => {
+  assert.match(account, /function ipOf\(req\)/);
+  assert.match(account, /v === '127\.0\.0\.1' \|\| v\.startsWith\('127\.'\)/, '回环判定');
+  assert.match(account, /return '';/, '没有可用公网 IP 时返回空');
+  assert.match(account, /if \(ip\) \{/, '空 IP 不写设备/审计');
+});

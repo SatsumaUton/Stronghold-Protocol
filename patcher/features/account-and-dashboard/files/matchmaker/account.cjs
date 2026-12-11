@@ -460,12 +460,25 @@ function codeMailHtml(code) {
 }
 
 // 反代后 req.socket 是 127.0.0.1，真实 IP 在 X-Forwarded-For / X-Real-IP
+/**
+ * 客户端 IP：优先代理头里的公网地址，忽略回环（内部/测试登录不再记成 127.0.0.1）。
+ * nginx 会覆盖 X-Real-IP / X-Forwarded-For；直连 matchmaker 只可能来自本机。
+ */
 function ipOf(req) {
-  const xf = String(req.headers['x-forwarded-for'] || '');
-  const first = xf.split(',')[0].trim();
+  const loop = (v) => !v || v === '::1' || v === '0.0.0.0' || v === '127.0.0.1' || v.startsWith('127.');
+  const list = [];
   const real = String(req.headers['x-real-ip'] || '').trim();
-  const ip = real || first || String(req.socket.remoteAddress || '');
-  return ip.replace(/^::ffff:/, '').slice(0, 45);
+  if (real) list.push(real);
+  for (const part of String(req.headers['x-forwarded-for'] || '').split(',')) {
+    const v = part.trim();
+    if (v) list.push(v);
+  }
+  list.push(String((req.socket && req.socket.remoteAddress) || ''));
+  for (const raw of list) {
+    const ip = raw.replace(/^::ffff:/, '').replace(/^\[|\]$/g, '').slice(0, 45);
+    if (!loop(ip)) return ip;
+  }
+  return '';
 }
 
 function hashPassword(pw) {
@@ -1213,6 +1226,7 @@ async function handle(req, res, pathname) {
     // 设备登录信息：所有账号都记录（不只管理员/owner）。
     // 同一台设备 + 同一 IP 的重复登录只刷新 last_seen；新设备 / IP 变更写一条审计。
     // 管理员账号的异常登录仍会给 owner 发邮件；普通玩家只记录，不发邮件。
+    if (ip) {
     try {
       const ua = String(req.headers['user-agent'] || '').slice(0, 255);
       const lang = String(req.headers['accept-language'] || '');
@@ -1243,6 +1257,7 @@ async function handle(req, res, pathname) {
         await audit({ id: u.id, email: u.email }, isNewDevice ? 'game-new-device' : 'game-ip-changed', u.id, 'IP ' + ip + (ipChanged ? ' (was ' + prevIp + ')' : ''), ip);
       }
     } catch { /* 设备识别 / 记录失败都不影响登录 */ }
+    }
     const sid = await createSession(u.id, req, res);
     const display = displayOf(u);
     // ★ 2026-10-31：登录**不再下发 adminToken**，理由同 /api/auth/me（见那处注释）。

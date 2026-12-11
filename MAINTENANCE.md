@@ -10298,3 +10298,20 @@ layers = Math.min(BOND_LAYER_CAP, base)
 
 生效：`matchmaker/**` 重启；`server/**` 分发 + 重启空闲节点；对局中的节点空闲后滚动重启。旧 token 由 syncSessionAccountName 兜底，最多 3 秒缓存。
 
+### 9.105 登录 IP 回环清理：127.0.0.1 不再记作玩家 IP（2026-12-11）
+
+现场：设备登录/审计里出现 `127.0.0.1`。核对：真实玩家的设备行都是公网 IP；127 全部来自本机测试登录（直接访问 3090、curl、历史测试账号），不是玩家。
+
+修复：
+- `matchmaker/account.cjs` 的 `ipOf()`：按 `X-Real-IP` → `X-Forwarded-For` → socket 取第一个非回环地址；全部是回环时返回空字符串。
+- 登录设备块在 `ip` 为空时跳过：不写 `admin_devices`，也不写 `game-new-device` / `game-ip-changed` 审计。
+- 历史清理：删除 6 行 127 设备记录；删除 2 条账号 2833 的测试新设备审计；其余 56 条审计 IP、6 条 detail 里的 `127.0.0.1` 改为「本地」；清理前备份到 `backups/admin-ip-127-backup-20261211.json`。
+- 真实玩家已有的公网 IP 设备记录保留；之后正常登录继续记录。
+
+验证：
+- 本机直接登录：不再产生设备/审计行，127 设备行数为 0。
+- 带 `X-Real-IP: 203.0.113.9` 的测试登录：记录该公网 IP 并写 `game-new-device`（测试行随后已删除）。
+- `node --test test/ui/room-name-tag.test.js` 通过。
+
+生效：重启 matchmaker。
+
