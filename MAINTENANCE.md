@@ -10806,10 +10806,12 @@ R15 `hp=11.192754`）。
 **根因**：`_echoGrantBlessing` 对「同类祝福已持有」和「祝福名额已满」都返回 `null`，`_testEchoBlessing` 以前一律回 `BAD_TARGET + 'blessing-full'`；`public/js/ui/testAudit.js` 没有 `blessing-full` 的翻译，控制台就落回 `BAD_TARGET` 的通用文案「无效的目标」。不是目标玩家无效，也不是限伤/阶段问题。
 
 **修复**：
-- `_testEchoBlessing` 在调用 `_echoGrantBlessing` 前先区分两种拒绝：已持有（非免费、非一次性，`copies >= maxCopies`）回 `blessing-owned|{name}`；名额满回 `blessing-full|{name,held,max}`。成功路径不变。
-- `explainTestDetail` 新增两条：`blessing-owned` →「已经拥有这个祝福「{name}」（同类祝福不能重复；先清除再发）」；`blessing-full` →「祝福名额已满（{held}/{max}）：先清除一个祝福再发」。
-- 四个语言包补齐这两条 msgid；祝福仍是全队效果，目标玩家选择只用于玩家级指令。
+- `_testEchoBlessing` 在调用 `_echoGrantBlessing` 前先区分：已持有（非免费、非一次性，`copies >= maxCopies`）回 `blessing-owned|{name}`；名额满时**不再直接拒绝**，而是把这条挂进 `echoAdminPendingPick`，并走与三选一替换相同的全队「舍弃一个」面板（30 秒投票，投完先弃后发）。若此时还有别的选择面板开着，就排进 `echoDiscardPending`，等它结算后自动补开。
+- `_echoMaybeOpenBlessingDiscard('replace')` 的判定改为「名额 **≥** 上限」即需要弃选（`curse` 仍是「> 上限」）；`_echoSettleDiscard` / `_echoCloseDiscardPanel` 都会先弃旧祝福再发放管理员这条，且**不扣**三选一的抽取次数。管理员这条与玩家自己的替换撞在同一条面板时，管理员那条会在下一次弃选里接着发。
+- `_testEchoBlessing` 双保险：确认还有可弃的祝福才开面板；连可弃的都没有时仍回 `blessing-full|{name,held,max}`。
+- `explainTestDetail` 新增：`blessing-owned` →「已经拥有这个祝福「{name}」（同类祝福不能重复；先清除再发）」；`blessing-full` →「祝福名额已满（{held}/{max}）：先清除一个祝福再发」。四个语言包已补齐。
+- 祝福仍是全队效果，目标玩家选择只用于玩家级指令。
 
-**测试**：`test/match/echo-admin-blessing-details.test.js`（已持有 / 名额满两条 detail + 客户端文案），连同 `admin-test-commands-extended`、`echo-blessings-effective` 共 5 通过。
+**测试**：`test/match/echo-admin-blessing-details.test.js`（已持有 detail、名额满 → 排队 → 面板 → 投票弃旧发新、无可弃时的 detail）3 通过；连同 `echo-discard-curse`、`echo-altar-blessing-paths`、`echo-all-panels-freeze-clock`、`echo-client-parity` 共 22 通过；`admin-test-commands-extended`、`echo-blessings-effective`、`echo-public-list` 等亦通过。
 
-生效：`server/match/match/testCommands.js` + `public/js` 分发 30 节点并滚动重启。
+生效：`server/match/match/testCommands.js` + `server/match/match/echoPhase.js` 已分发 30 节点；**等待维护者批准后再重启节点**（本次改动属 `server/**`，刷新页面不生效）。

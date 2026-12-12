@@ -569,11 +569,24 @@ export class MatchTestCommands {
         return x ? !echoBlessingOneShot(x) : true;
       }).length;
       const max = this._echoBlessingCap();
-      if (held >= max) return fail(ERR.BAD_TARGET, `blessing-full|${JSON.stringify({ name: b.name || b.id, held, max })}`);
+      if (held >= max) {
+        // 已经超上限（诅咒「静默」压低名额）：先让玩家把名额弃回上限，别在超限时再塞一条。
+        if (held > max || this._echoDiscardCandidates().length <= 0) {
+          return fail(ERR.BAD_TARGET, `blessing-full|${JSON.stringify({ name: b.name || b.id, held, max })}`);
+        }
+        // 管理员发的祝福也要能塞进已满的队列：先挂成待发，再由全队投票丢弃一个旧祝福。
+        // 与三选一替换同一条路径（`_echoSettleDiscard` 先弃后发）；只是不扣抽取次数，
+        // 也不占用 `echoBlessingPendingPick`（那是三选一自己的待发槽）。
+        this.echoAdminPendingPick = b.id;
+        if (this._echoOtherChoiceOpen()) this.echoDiscardPending = 'replace';
+        else this._echoOpenDiscardPanel('replace');
+        this.markPublic();
+        return OK;
+      }
     }
     const got = this._echoGrantBlessing(b);
-    // null = 名额满 / 同类已持有（这一条没生效），要明说，否则管理员以为加上了
-    if (got === null) return fail(ERR.BAD_TARGET, 'blessing-full');
+    // null = 同类已持有（这一条没生效），要明说，否则管理员以为加上了
+    if (got === null) return fail(ERR.BAD_TARGET, `blessing-owned|${JSON.stringify({ name: b.name || b.id })}`);
     this.markPublic();
     return OK;
   }
