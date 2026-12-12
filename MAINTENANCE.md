@@ -10663,3 +10663,13 @@ R15 `hp=11.192754`）。
 
 **「不出怪」与多房间复发（2026-12-12 追查）**：日志里 `spawnEnemy failed ... refused` 的键都是 `spawnChildren` 产生的**运行时召唤物/分裂子体**。`_processSpawns` 的 `maxAliveEnemies` 检查数的是 `aliveEnemies()`（包含召唤物），召唤师把位置塞满后，**排程序的整波怪就再也出不来**；同时客户端/服务端在召唤物边界上会差一只，结算被判 `counts`，又触发复算。现在深潜的排程序预算只数 `inTotal` 的怪（`_scheduledAlive()`），运行时召唤单独给 120 的硬余量并且**不再打错误日志**；普通模式仍走原来的 600 总上限。
 日志里 `rejected client result (temp layers)` 也不只 KUXB：GLMK、DJEM、XGYZ、QMLV、LLHL 等房间都有；`layerCapOff` 的 10000 上限对所有深潜房生效，不只是 KUXB。
+
+### 9.123 深渊图鉴 / 管理员：整局诅咒被标成「本回合」（2026-12-12）
+
+维护者：「检查诅咒，在管理员工具中只有 2 个诅咒是整局，其他的都显示的本回合」。
+
+根因：`server/match/match/echoCodex.js` 用 `c.scope === 'run' ? '整局' : '本回合'` 给诅咒打时长标签；而 `ECHO_CURSES`（整局诅咒表）里只有 `weak_melee` / `weak_ranged` 两条显式写了 `scope:'run'`，其余整局诅咒没有这个字段，于是全被默认标成「本回合」。真正的本回合诅咒在另一张表 `ECHO_ROUND_CURSES`，都带 `scope:'round'`。
+
+修正：`ECHO_CURSES` 里 `scope === 'round'` 才标本回合，其余一律整局；`ECHO_ROUND_CURSES` 仍标本回合。回归：`test/match/echo-codex.test.js` 新增「整局诅咒全部标整局，本回合诅咒全部标本回合」。
+
+生效：服务端 `echoCodex.js` + 客户端刷新（图鉴接口 `/api/deepecho/codex`）。
