@@ -18,6 +18,7 @@
 
 import { PHASE, ERR } from '../../../shared/constants.js';
 import { OK, fail } from './common.js';
+import { msg } from '../../../shared/i18n.js';
 
 /** How long a kick vote stays open (ms, × timerScale). */
 export const KICK_VOTE_MS = 30_000;
@@ -40,7 +41,7 @@ export class MatchKickVote {
     if (this.kickVote) return fail(ERR.WRONG_PHASE, 'kick vote in progress');
     const target = this.players.get(targetId);
     // 管理员不能被投票移出：给出可翻译的 detail，客户端显示「管理员不能被移出房间」。
-    if (target && this._isPunishImmune(target)) return fail(ERR.BAD_TARGET, 'admin-immune');
+    if (target && this._isPunishImmune(target)) return fail(ERR.BAD_TARGET, msg('管理员不能被移出房间'));
     if (target === ps || !this.kickTargetEligible(target)) return fail(ERR.BAD_TARGET, 'not an offline seat under AI takeover');
     if (this._kickFailed.get(targetId) === this.round) return fail(ERR.ALREADY, 'kick-failed-this-round');
     const now = this.sched.now();

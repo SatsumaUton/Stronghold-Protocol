@@ -10783,3 +10783,18 @@ R15 `hp=11.192754`）。
 **修复**：`render()` 里 `this.aura.visible = !this.prep`；只有战斗视图才更新它的呼吸 alpha / 缩放。准备阶段只保留棋子本体、等级 chip 和金色标记。
 
 **测试**：`test/render/prep-golden-aura.test.js`（静态钉住 `!this.prep`）。改的是纯前端渲染，玩家刷新页面即可；不需要重启节点。
+
+### 9.131 踢出管理员显示「无效的目标」（2026-12-12）
+
+维护者：`玩家哪里踢出管理显示无效的目标，提示语不对，检查并修复`。
+
+**根因**：
+1. 服务端之前只回 `BAD_TARGET + detail: 'admin-immune'`。新客户端有专门映射，但**页面还跑着旧版 toasts.js**（或旧服务器）时，`admin-immune` 不认，就退回 `ERR_TEXT.BAD_TARGET` 的「无效的目标」。
+2. `room.kick` 的顺序是「先比对 playerId，再查管理员」：管理员重连换了 playerId（房主端还是旧页面），先命中 `seat changed hands`，同样只显示通用的「无效的目标」。
+
+**修复**：
+- `room.kick` / `room.removeSpectator` / `g.kickVote` 全部改成 `fail(ERR.BAD_TARGET, msg('管理员不能被移出房间'))`。net 层会同时下发 `detail`（中文）和 `detailMsg`（msgid），新老客户端都能拿到正确提示；`toasts.js` 里对旧 `admin-immune` 的映射保留作兼容。
+- `room.kick` 先按**当前座位**判管理员，再比对请求里的 `playerId`；旧页面拿着过期 id 也不会再显示「无效的目标」。
+- 测试：`test/match/admin-kick-immune.test.js` 增加「过期 playerId 仍显示管理员提示」；原座位/观战席/投票用例改为校验 `msgid`。
+
+生效：`server/**` 分发 30 节点并滚动重启。

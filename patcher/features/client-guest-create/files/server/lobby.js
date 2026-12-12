@@ -2673,7 +2673,7 @@ case 'room.list': return this.roomList(msg);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (!room.spectatorOf(playerId)) return fail(ERR.BAD_TARGET, 'not a spectator of this room');
     // 观战席同样是「房间成员」：管理员不能被房主移出（2026-12-12）。
-    if (this.isAdminMember(room, playerId)) return fail(ERR.BAD_TARGET, 'admin-immune');
+    if (this.isAdminMember(room, playerId)) return fail(ERR.BAD_TARGET, msg('管理员不能被移出房间'));
     const target = this.registry.byId(playerId);
     const wasHere = !!target && target.roomCode === room.code;
     const replay = this.replayFor(room, playerId);
@@ -3678,11 +3678,14 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     this.dropReplay(room, session.playerId);
     const target = room.seats[seat];
     if (!target || target.left) return fail(ERR.BAD_TARGET, 'seat holds no player');
-    if (target.playerId !== playerId) return fail(ERR.BAD_TARGET, 'seat changed hands'); // the confirmed player left meanwhile
     if (target.isBot) return fail(ERR.BAD_TARGET, 'seat holds an AI (room.removeBot)');
-    if (target.playerId === session.playerId) return fail(ERR.BAD_TARGET, 'cannot kick yourself');
     // 2026-12-12（维护者：管理员不能被踢出房间）：身份门（adminId）或管理员座位都豁免。
-    if (this.isAdminMember(room, target.playerId)) return fail(ERR.BAD_TARGET, 'admin-immune');
+    // 用 msg() 而不是裸 detail：服务端会同时下发 detailMsg，旧客户端也能翻成正确提示。
+    // 先按**当前座位**判管理员，再看 playerId：房主端缓存了旧 playerId（管理员重连后换了 id）时，
+    // 仍要回「管理员不能被移出房间」，而不是笼统的「座位已换人 / 无效的目标」。
+    if (this.isAdminMember(room, target.playerId)) return fail(ERR.BAD_TARGET, msg('管理员不能被移出房间'));
+    if (target.playerId !== playerId) return fail(ERR.BAD_TARGET, 'seat changed hands'); // the confirmed player left meanwhile
+    if (target.playerId === session.playerId) return fail(ERR.BAD_TARGET, 'cannot kick yourself');
     const kicked = this.registry.byId(target.playerId);
     const wasHere = !!kicked && kicked.roomCode === room.code;
     const replay = this.replayFor(room, target.playerId);

@@ -5,7 +5,8 @@
 //   * room.kick（房主移出座位）
 //   * room.removeSpectator（房主移出观战席，含对局中 HUD 的移除）
 //   * g.kickVote（投票移出掉线托管席位；match 侧另有测试）
-// 全部回 BAD_TARGET + detail 'admin-immune'，客户端翻译成「管理员不能被移出房间」。
+// 全部回 BAD_TARGET + msg('管理员不能被移出房间')：服务端同时下发 detail / detailMsg，
+// 新客户端翻成「管理员不能被移出房间」，旧客户端也不会再只看到通用的「无效的目标」。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Lobby } from '../../server/lobby.js';
@@ -15,6 +16,8 @@ import { makeMatch } from './harness.js';
 process.env.SP_GATE_IGNORE ??= '1';
 
 const silent = { info() {}, warn() {}, error() {}, debug() {} };
+/** The server returns a msg() for the player (detailMsg); direct lobby calls expose it as `detail.msgid`. */
+const detailId = (r) => (r.detail && typeof r.detail === 'object' ? r.detail.msgid : r.detail);
 const WS_OPEN = 1;
 function fakeWs() {
   return { readyState: WS_OPEN, bufferedAmount: 0, frames: [], send(data) { this.frames.push(data); }, terminate() {}, close() {} };
@@ -55,9 +58,15 @@ test('房主不能移出管理员座位，普通玩家照常可移出', (t) => {
 
   const adminSeat = room.seatOf(admin.playerId);
   const denied = lobby.kick(host, { seat: adminSeat.seat, playerId: admin.playerId });
-  assert.deepEqual(denied, { error: 'BAD_TARGET', detail: 'admin-immune' });
+  assert.equal(denied.error, 'BAD_TARGET');
+  assert.equal(detailId(denied), '管理员不能被移出房间');
   assert.ok(room.seatOf(admin.playerId), '管理员仍在座位上');
   assert.equal(adminSeat.left, false);
+
+  // 房主端的 playerId 过期（管理员重连换了 id）：仍按当前座位判管理员，不能退化成「无效的目标」。
+  const stale = lobby.kick(host, { seat: adminSeat.seat, playerId: 'p_stale_from_old_page' });
+  assert.equal(stale.error, 'BAD_TARGET');
+  assert.equal(detailId(stale), '管理员不能被移出房间');
 
   const normalSeat = room.seatOf(normal.playerId);
   assert.deepEqual(lobby.kick(host, { seat: normalSeat.seat, playerId: normal.playerId }), { ok: true });
@@ -74,7 +83,8 @@ test('房主不能移出管理员观战者，普通观战者照常可移出', (t
   assert.equal(room.spectatorOf(admin.playerId).admin, true, '观战席要记管理员身份');
 
   const denied = lobby.removeSpectator(host, { playerId: admin.playerId });
-  assert.deepEqual(denied, { error: 'BAD_TARGET', detail: 'admin-immune' });
+  assert.equal(denied.error, 'BAD_TARGET');
+  assert.equal(detailId(denied), '管理员不能被移出房间');
   assert.ok(room.spectatorOf(admin.playerId), '管理员观战席仍在');
 
   assert.deepEqual(lobby.removeSpectator(host, { playerId: normal.playerId }), { ok: true });
@@ -133,7 +143,8 @@ test('投票移出：管理员永远不是候选，_removeIdle 也不会移除�
 
   assert.equal(h.m.kickTargetEligible(target), false, '管理员不在投票候选里');
   const res = h.m.handle(proposer.playerId, { t: 'g.kickVote', targetId: target.playerId });
-  assert.deepEqual(res, { error: 'BAD_TARGET', detail: 'admin-immune' });
+  assert.equal(res.error, 'BAD_TARGET');
+  assert.equal(detailId(res), '管理员不能被移出房间');
   assert.equal(h.m.kickVote, null);
 
   h.m._removeIdle(target, 'kicked');

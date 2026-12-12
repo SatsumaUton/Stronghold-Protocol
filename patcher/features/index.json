@@ -7,7 +7,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "server/http/config.js",
@@ -24,7 +24,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "server/match/aiDigest.js",
@@ -386,7 +386,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "server/phaseMetrics.js",
@@ -403,7 +403,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "shared/playerCapacity.js",
@@ -489,7 +489,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       }
     ]
   },
@@ -511,7 +511,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       }
     ]
   },
@@ -548,7 +548,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "server/net.js",
@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 2623
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1437,7 +1437,7 @@
       {
         "path": "server/match/match/kickVote.js",
         "baseExists": true,
-        "customBytes": 8540
+        "customBytes": 8610
       },
       {
         "path": "server/match/match/messaging.js",
@@ -1804,7 +1804,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "server/match/aiDigest.js",
@@ -2099,7 +2099,7 @@
       {
         "path": "server/match/match/kickVote.js",
         "baseExists": true,
-        "customBytes": 8540
+        "customBytes": 8610
       },
       {
         "path": "server/match/match/messaging.js",
@@ -8153,7 +8153,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 392063
+        "customBytes": 392473
       },
       {
         "path": "server/match/Match.js",
