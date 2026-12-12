@@ -665,7 +665,7 @@ function fallbackRoom(r, sessions, lobby, now) {
     });
     const humans = typeof room.activeHumans === 'function' ? room.activeHumans() : [];
     if (humans.length) room.hostId = r.hostId && humans.some((s) => s.playerId === r.hostId) ? r.hostId : humans[0].playerId;
-    // 2026-12-12：fallback 也要把观战席带回来（普通房没有实验选项时曾经全部走这里）。
+    // 2026-12-12：fallback 也要把观战席带回来（普通房没有实验选项时走这里）。
     // 只恢复「会话还在本房间」的观战者，身份与 admin / owner 标记和 roomFrom 同口径。
     room.spectators = (Array.isArray(r.spectators) ? r.spectators : [])
       .filter((s) => plain(s) && sessions.get(s.playerId)?.roomCode === r.code && !room.seatOf(s.playerId))

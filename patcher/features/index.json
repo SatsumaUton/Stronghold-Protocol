@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2467
+        "customBytes": 2647
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -2344,7 +2344,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 49176
+        "customBytes": 49164
       },
       {
         "path": "server/persist/node.js",
@@ -5132,22 +5132,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 333681
+        "customBytes": 334895
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 386727
+        "customBytes": 388139
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372838
+        "customBytes": 374218
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 319142
+        "customBytes": 320270
       },
       {
         "path": "public/manifest.json",
@@ -7853,22 +7853,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 333681
+        "customBytes": 334895
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 386727
+        "customBytes": 388139
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372838
+        "customBytes": 374218
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 319142
+        "customBytes": 320270
       },
       {
         "path": "public/js/assets.js",
@@ -8418,7 +8418,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 49176
+        "customBytes": 49164
       },
       {
         "path": "server/persist/persister.js",
@@ -8575,22 +8575,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 333681
+        "customBytes": 334895
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 386727
+        "customBytes": 388139
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372838
+        "customBytes": 374218
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 319142
+        "customBytes": 320270
       }
     ]
   },
@@ -8859,22 +8859,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 333681
+        "customBytes": 334895
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 386727
+        "customBytes": 388139
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372838
+        "customBytes": 374218
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 319142
+        "customBytes": 320270
       },
       {
         "path": "public/download/stronghold-android.apk",
