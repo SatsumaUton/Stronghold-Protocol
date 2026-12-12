@@ -10857,3 +10857,20 @@ R15 `hp=11.192754`）。
 
 生效：`server/persist/lobbyState.js` 已分发；**等待维护者批准后重启节点**。
 **顺带修正分发**：节点上的 `public/css`、`public/i18n` 是共享 junction，指向 `D:\Stronghold-Protocol\shared\public\*`。§9.134 的 11 条祭坛文案此前只写进了 `repo-sync/public/i18n`，没有落到共享目录，线上其他语言会退回中文 msgid；本次已把四个语言包复制到 `shared/public/i18n`，静态文件即时生效，**不需要重启**。
+
+### 9.136 炎佑之契叠加只占一个祝福槽（2026-12-12）
+
+维护者：炎佑之契明明可以叠加，却要占玩家 2 个祝福槽位。
+
+**根因**：`yanyou_gift` 有 `stackable: true, maxStacks: 2`，`echoBlessings` 里存的是两条同 id 记录（用于召唤 2 只）。`_echoBlessingSlots()` 以前直接数这个数组的长度，`_echoCanGrantBlessing` / `_echoGrantBlessing` / 管理员发放也用原始条数当「占槽数」，所以 2 层被算成 2 个槽：列表虽然已经合并成「×2」，名额上限和弃选面板却按 2 条算，满槽时也发不出第 2 层。
+
+**修复**：
+- `_echoDiscardCandidates()` 按 id 去重：可叠加祝福在槽位计数和弃选面板里只出现一次；`_echoBlessingSlots()` 因此按「槽」而不是按「层」计算。
+- `_echoCanGrantBlessing` / `_echoGrantBlessing` / `_testGrantBlessing`：占槽数用去重后的 id；**已经持有同一 id 时加层不占新槽**，只有全新祝福才受 `_echoBlessingCap()` 限制。超上限（诅咒压低）仍要求先弃选。
+- 弃选面板的选项带 `stacks`，同一祝福只列一次；投票舍弃它时由 `_echoSettleDiscard` **丢掉该 id 的全部层数**，真正腾出 1 个槽（否则丢 1 层后槽位仍被占，换入新祝福又会超限）。公告会写「（N 层）」。
+- 客户端弃选卡片显示 `×N`；HUD / 房间情报本来就用合并后的 `echo.blessings`，无需改。
+- 三选一 / 祭坛 / 管理员工具都走同一套发放逻辑，数值规则不变（仍是 2 层、2 只召唤物）。
+
+**测试**：`test/match/echo-blessing-cap.test.js` 新增 2 条（2 层只占 1 槽、满槽可叠第 2 层；弃选只列一次、投它丢全部层数并腾槽）；`echo-admin-blessing-details.test.js` 新增管理员叠层 1 条；连同弃选 / 祭坛 / 客户端一致性等共 42 通过。
+
+生效：`server/match/match/echoPhase.js`、`server/match/match/testCommands.js`、`public/js/ui/echoBlessing.js` 已分发；**等待维护者批准后重启节点**（前端刷新即生效）。
