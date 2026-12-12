@@ -10884,10 +10884,10 @@ R15 `hp=11.192754`）。
 
 **实现**：
 - `server/match/match/echo.js`
-  - `echoBossScale()`：R16–R30 血 ×1.25/层（普通 ×1.20），R30 时 boss/普通 ≈1.845×；R31 起每层 ×1.001616（约 +0.162%，速度恒定），约 R3500 到 500× 后固定。999 不是终点，超过 999 仍继续涨到 3500。
-  - **血量与攻击共用同一条比例曲线**（攻击不再单独用 1.06/1.03 快曲线）：R155 约 2.26×、R300 约 2.85×、R999 约 8.8×、R3500 封顶 500×。
+  - `echoBossScale()`：R16–R30 血 ×1.25/层（普通 ×1.20），R30 时 boss/普通 ≈1.845×；R31 起每层 ×1.0012542（约 +0.125%，速度恒定），约 R4500 到 500× 后固定。999 不是终点，超过 999 仍继续涨到 4500。
+  - **血量与攻击共用同一条比例曲线**（攻击不再单独用 1.06/1.03 快曲线）：R155 约 2.16×、R300 约 2.6×、R999 约 6.2×、R4500 封顶 500×。
   - 血量软顶按普通曲线的锚点施加，再乘 boss/普通比例 —— 避免 boss 更早触顶、在 92/999 层被拉平。
-  - 常量：`ECHO_BOSS_HP_RATIO_STEP = 1.001616`、`ECHO_BOSS_HP_RATIO_CAP = 500`、`ECHO_BOSS_HIT_LIMIT_HITS = 30`；`ECHO_STAT_SAFETY_MAX` 1e10 → 1e13。
+  - 常量：`ECHO_BOSS_HP_RATIO_STEP = 1.0012542`、`ECHO_BOSS_HP_RATIO_CAP = 500`、`ECHO_BOSS_HIT_LIMIT_HITS = 30`；`ECHO_STAT_SAFETY_MAX` 1e10 → 1e13。
 - `server/match/match/echoPhase.js`
   - `_echoHitLimitMul()`：限伤按 **boss 自己的血池** 计算 —— 单次有效命中最多约 boss 总血量的 1/30（约 30 次满额命中）。R15 隐藏核心仍按官方 300000。
 
