@@ -10798,3 +10798,18 @@ R15 `hp=11.192754`）。
 - 测试：`test/match/admin-kick-immune.test.js` 增加「过期 playerId 仍显示管理员提示」；原座位/观战席/投票用例改为校验 `msgid`。
 
 生效：`server/**` 分发 30 节点并滚动重启。
+
+### 9.132 管理员祝福显示「无效的目标」（2026-12-12）
+
+维护者截图：观战管理员在「祝福」页签点「洞彻」，控制台显示「洞彻 — 无效的目标」。
+
+**根因**：`_echoGrantBlessing` 对「同类祝福已持有」和「祝福名额已满」都返回 `null`，`_testEchoBlessing` 以前一律回 `BAD_TARGET + 'blessing-full'`；`public/js/ui/testAudit.js` 没有 `blessing-full` 的翻译，控制台就落回 `BAD_TARGET` 的通用文案「无效的目标」。不是目标玩家无效，也不是限伤/阶段问题。
+
+**修复**：
+- `_testEchoBlessing` 在调用 `_echoGrantBlessing` 前先区分两种拒绝：已持有（非免费、非一次性，`copies >= maxCopies`）回 `blessing-owned|{name}`；名额满回 `blessing-full|{name,held,max}`。成功路径不变。
+- `explainTestDetail` 新增两条：`blessing-owned` →「已经拥有这个祝福「{name}」（同类祝福不能重复；先清除再发）」；`blessing-full` →「祝福名额已满（{held}/{max}）：先清除一个祝福再发」。
+- 四个语言包补齐这两条 msgid；祝福仍是全队效果，目标玩家选择只用于玩家级指令。
+
+**测试**：`test/match/echo-admin-blessing-details.test.js`（已持有 / 名额满两条 detail + 客户端文案），连同 `admin-test-commands-extended`、`echo-blessings-effective` 共 5 通过。
+
+生效：`server/match/match/testCommands.js` + `public/js` 分发 30 节点并滚动重启。

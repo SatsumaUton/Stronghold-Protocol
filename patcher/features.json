@@ -538,6 +538,7 @@
         "public/js/ui/shopBar.js",
         "public/js/ui/stats.js",
         "public/js/ui/teamPanel.js",
+        "public/js/ui/testAudit.js",
         "public/js/ui/toasts.js",
         "public/js/ui/watchBonds.js",
         "public/js/versions.js",

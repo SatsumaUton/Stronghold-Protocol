@@ -45,6 +45,10 @@ export function explainTestDetail(detail) {
     case 'no-such-bond': return t('没有这个盟约：检查盟约 id 是否拼对');
     // 管理员工具「干员」页签的拒绝原因（2026-11-18，维护者：以前只显示「无效的目标」）：
     // acquireChess 有四个拒绝分支，这里逐条翻成人话，省得维护者去猜是 id 错、自选位空，还是这局被禁。
+    // 管理员工具「深渊回响 · 祝福」（2026-12-12）：以前 `_echoGrantBlessing` 的 null
+    // （已持有 / 名额满）只回 `blessing-full`，控制台就显示通用的「无效的目标」。
+    case 'blessing-owned': return t('已经拥有这个祝福「{name}」（同类祝福不能重复；先清除再发）', params);
+    case 'blessing-full': return t('祝福名额已满（{held}/{max}）：先清除一个祝福再发', params);
     case 'no-such-chess': return t('没有这个干员：检查干员 id 是否拼对');
     case 'diy-empty': return t('这是自选位，但本局没有编入干员：先在干员调配里编好自选，再用这条指令');
     case 'bond-unpicked': return t('本局还没选盟约（开局简报的盟约分组未确认），现在不能改干员');

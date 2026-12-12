@@ -3855,5 +3855,7 @@
   "对局还在：房间 {code} 在「{node}」节点上。点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code} is on the “{node}” node. Click “Resume match” at the top right of the lobby to go straight there.",
   "对局还在：房间 {code}。它不在当前节点上，点大厅右上角的「恢复对局」即可直接过去。": "The match is still there: room {code}. It is not on this node; click “Resume match” at the top right of the lobby to go straight there.",
   "进入房间超时，已返回大厅。若对局还在，请在大厅右上角点「恢复对局」。": "Timed out entering the room; you are back in the lobby. If your match is still running, click “Resume match” at the top right of the lobby.",
-  "管理员不能被移出房间": "Administrators cannot be removed from the room."
+  "管理员不能被移出房间": "Administrators cannot be removed from the room.",
+  "已经拥有这个祝福「{name}」（同类祝福不能重复；先清除再发）": "You already hold the blessing “{name}” (it does not stack; clear one first).",
+  "祝福名额已满（{held}/{max}）：先清除一个祝福再发": "Blessing slots are full ({held}/{max}): clear one before granting another."
 }

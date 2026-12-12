@@ -47,7 +47,7 @@
 import { ERR, PHASE, layerGainRoom, BOND_LAYER_CAP, BOND_LAYER_SAFE_MAX } from '../../../shared/constants.js';
 import { parseTestArgs, isTestCommand, TEST_LOG_CAP, TEST_RATE_COUNT, TEST_RATE_WINDOW_MS } from '../../../shared/testMode.js';
 import { OK, fail } from './common.js';
-import { echoBlessingById } from './echoBlessing.js';
+import { echoBlessingById, echoBlessingFree, echoBlessingOneShot } from './echoBlessing.js';
 import { echoCurseById } from './echoCurse.js';
 import { echoWordById } from './echoWords.js';
 import { projectionsForGd } from './echoProjection.js';
@@ -555,6 +555,22 @@ export class MatchTestCommands {
     }
     const b = echoBlessingById(id);
     if (!b) return fail(ERR.BAD_TARGET, 'no-such-blessing');
+    // 先给出「已持有 / 名额满」的具体原因：`_echoGrantBlessing` 两种都回 null，
+    // 客户端以前只能显示通用的「无效的目标」。
+    const owned = Array.isArray(this.echoBlessings) ? this.echoBlessings : [];
+    if (!echoBlessingFree(b) && !echoBlessingOneShot(b)) {
+      const maxCopies = b.stackable === true ? Math.max(1, Math.floor(Number(b.maxStacks) || 2)) : 1;
+      if (owned.filter((x) => x === b.id).length >= maxCopies) {
+        return fail(ERR.BAD_TARGET, `blessing-owned|${JSON.stringify({ name: b.name || b.id })}`);
+      }
+      const held = owned.filter((id) => {
+        if (id === 'shield_bond') return false;
+        const x = echoBlessingById(id);
+        return x ? !echoBlessingOneShot(x) : true;
+      }).length;
+      const max = this._echoBlessingCap();
+      if (held >= max) return fail(ERR.BAD_TARGET, `blessing-full|${JSON.stringify({ name: b.name || b.id, held, max })}`);
+    }
     const got = this._echoGrantBlessing(b);
     // null = 名额满 / 同类已持有（这一条没生效），要明说，否则管理员以为加上了
     if (got === null) return fail(ERR.BAD_TARGET, 'blessing-full');

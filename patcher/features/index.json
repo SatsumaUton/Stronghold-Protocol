@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2623
+        "customBytes": 2647
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1512,7 +1512,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 31189
+        "customBytes": 32182
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -2174,7 +2174,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 31189
+        "customBytes": 32182
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -5132,22 +5132,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332974
+        "customBytes": 333298
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385849
+        "customBytes": 386231
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372005
+        "customBytes": 372395
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318444
+        "customBytes": 318764
       },
       {
         "path": "public/manifest.json",
@@ -6221,7 +6221,7 @@
       {
         "path": "public/js/ui/testAudit.js",
         "baseExists": true,
-        "customBytes": 4385
+        "customBytes": 4849
       },
       {
         "path": "public/js/ui/testConsole.js",
@@ -7843,22 +7843,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332974
+        "customBytes": 333298
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385849
+        "customBytes": 386231
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372005
+        "customBytes": 372395
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318444
+        "customBytes": 318764
       },
       {
         "path": "public/js/assets.js",
@@ -8131,6 +8131,11 @@
         "customBytes": 51199
       },
       {
+        "path": "public/js/ui/testAudit.js",
+        "baseExists": false,
+        "customBytes": 4849
+      },
+      {
         "path": "public/js/ui/toasts.js",
         "baseExists": true,
         "customBytes": 9169
@@ -8338,7 +8343,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 31189
+        "customBytes": 32182
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -8555,22 +8560,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332974
+        "customBytes": 333298
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385849
+        "customBytes": 386231
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372005
+        "customBytes": 372395
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318444
+        "customBytes": 318764
       }
     ]
   },
@@ -8839,22 +8844,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 332974
+        "customBytes": 333298
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 385849
+        "customBytes": 386231
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 372005
+        "customBytes": 372395
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 318444
+        "customBytes": 318764
       },
       {
         "path": "public/download/stronghold-android.apk",
