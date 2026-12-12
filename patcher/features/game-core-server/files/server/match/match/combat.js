@@ -73,11 +73,12 @@ export class MatchCombat {
           hitLimitMul: this._echoHitLimitMul(),
           maxAliveEnemies: this._echoMaxAliveEnemies(),
           // 2026-12-12（玩家：出怪一多手机就卡 / 清完场却要等计时）：
-          // 深潜普通场把出怪队列当「预备队」——每个 tick 最多放 2 只（30 Hz = 60/s），
+          // 深潜普通场把出怪队列当「预备队」——每个 tick 最多放 1 只（30 Hz = 30/s），
           // 场面清空时不再等原本的 120 秒窗口，直接把队列里的下一批提前放出来。
           // 只对普通场生效；boss / 隐秘核心场仍按原时间轴（spawns.js 里还会按 kind 再挡一次）。
+          // 2026-12-12 二次降速：2 只/tick（60/s）仍会让客户端在同一秒里创建大量单位+特效，改为 1 只/tick。
           echoSpawnCatchUp: true,
-          echoSpawnsPerTick: 2,
+          echoSpawnsPerTick: 1,
           // 深层时限会超过引擎默认的 3600 秒（231 层约 7533 秒）：只给本场战斗放开，
           // 留 60 秒余量让最后一批怪出完并结算；普通模式/原版仍是 3600。
           maxBattleTime: Math.max(MAX_BATTLE_TIME, Math.ceil((Number(this.wave?.timeLimit) || 0) + 60)),

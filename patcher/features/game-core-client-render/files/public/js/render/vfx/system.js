@@ -28,6 +28,18 @@ import { mat4, mat4Mul } from './math.js';
 export const TIERS = Object.freeze(['off', 'lite', 'full']);
 export const MAX_EFFECTS = Object.freeze({ lite: 90, full: 220 });
 export const MAX_PARTICLES = Object.freeze({ lite: 2500, full: 6000 });
+/**
+ * 敌方**循环**特效的独立预算（2026-12-12 维护者：「很多特效的敌对目标特别卡」）。
+ *
+ * 循环特效按设计不占一次性的 MAX_EFFECTS：一个光环/天赋循环要一直跟着单位，不能因为场上
+ * 命中特效多就被挤掉。但深潜一次能同时有 160~240 个敌人，每个都带 1~2 个循环时，循环数
+ * 会远超 220 的普通预算 —— 每个循环都还有粒子系统，PC/手机都会掉帧。这里给敌方循环单独
+ * 设一个硬上限：超出的**新**循环不再创建（玩家/首领已有的循环不受影响），并让 TalentFx
+ * 在 0.5 秒后再试，避免每帧重复撞预算。
+ */
+export const MAX_ENEMY_LOOPS = Object.freeze({ lite: 40, full: 80 });
+const isEnemyOwner = (v) => !!(v && (v.isEnemy === true || v.info?.side === 'enemy'));
+
 /** Battle seconds a pending one-shot may start late (its prefab still loading) before it is dropped. */
 export const LATE_START = 0.6;
 /** Finished instances kept per prefab for reuse (at most; `_preloadCnt` sets the share of each). */
@@ -140,6 +152,8 @@ export class OfficialFx {
     this.needDepth = false;
     this.particles = 0;
     this.dropped = 0;
+    this.loops = 0;          // active looping effects (def.loops)
+    this.enemyLoops = 0;     // of those, owned by an enemy view
     this.hfSig = null;
     this.paused = false;
     this.vpB = mat4(); this.vpU = mat4();
@@ -167,6 +181,19 @@ export class OfficialFx {
 
   get lite() { return this.tier === 'lite'; }
 
+  /**
+   * Whether a new **enemy looping** effect may start now: under MAX_ENEMY_LOOPS and below the particle budget.
+   * Pending loads count too, so a burst of 80 spawns in one frame cannot all pass before the first update.
+   */
+  canSpawnEnemyLoop() {
+    const cap = MAX_ENEMY_LOOPS[this.tier] || 64;
+    if (this.enemyLoops >= cap) return false;
+    if (this.particles >= (MAX_PARTICLES[this.tier] || 5000)) return false;
+    let pending = 0;
+    for (const h of this.pending) if (h.opts?.loop && isEnemyOwner(h.opts.owner)) pending++;
+    return this.enemyLoops + pending < cap;
+  }
+
   setTier(t) {
     const tier = TIERS.includes(t) ? t : 'off';
     if (tier === this.tier) return;
@@ -191,6 +218,10 @@ export class OfficialFx {
     const important = !!opts.loop || !!opts.important;
     // [ASSUMED] Author loops never bypass tier budgets; pending plugin loads also count toward 128 instances.
     if (k.startsWith('plugin:') && (this.effects.length + this.pending.length >= Math.min(128, lim) || this.particles >= (MAX_PARTICLES[this.tier] || 5000))) { this.dropped++; return null; }
+    // 敌方循环单独限流：MAX_EFFECTS 的“循环不占预算”只应保护少量光环，不该让 80+ 只敌人各带一套。
+    // 首领的循环永远保留（数量少、且是玩家判断技能的关键视觉）。
+    if (opts.loop && isEnemyOwner(opts.owner) && opts.owner?.isBoss !== true
+      && !this.canSpawnEnemyLoop()) { this.dropped++; return null; }
     if (!important && (this.effects.length >= lim || this.particles >= (MAX_PARTICLES[this.tier] || 5000))) { this.dropped++; return null; }
     const handle = new FxHandle(this, k, place, opts);
     const def = this.lib.def(k);
@@ -219,6 +250,12 @@ export class OfficialFx {
       if (i >= 0) this.effects.splice(i, 1)[0].kill();
     }
     this.effects.push(fx);
+    // Count immediately: a burst of already-loaded enemy loops must hit the budget in the same frame,
+    // not only after the next update recomputes it.
+    if (fx.def.loops) {
+      this.loops++;
+      if (isEnemyOwner(fx.owner)) this.enemyLoops++;
+    }
   }
 
   /** Advance every effect by dt battle seconds. */
@@ -226,14 +263,17 @@ export class OfficialFx {
     const d = dt > 0 ? Math.min(dt, 0.25) : 0;
     this.time += d;
     this.frameNo++;
-    let w = 0, parts = 0;
+    let w = 0, parts = 0, loops = 0, enemyLoops = 0;
     for (const fx of this.effects) {
       if (d > 0) fx.update(d);
       if (fx.done) { if (fx.handle) { fx.handle.effect = null; fx.handle.done = true; } this._recycle(fx); continue; }
       for (const s of fx.sys) if (s) parts += s.count;
+      if (fx.def.loops) { loops++; if (isEnemyOwner(fx.owner)) enemyLoops++; }
       this.effects[w++] = fx;
     }
     this.effects.length = w;
+    this.loops = loops;
+    this.enemyLoops = enemyLoops;
     for (const [owner, bucket] of this.unitBack) {
       if (owner.root?.destroyed || !this.effects.some(fx => fx.owner === owner)) {
         if (!bucket.container.destroyed) bucket.container.destroy();
@@ -336,6 +376,8 @@ export class OfficialFx {
     this.pending.length = 0;
     for (const bucket of this.unitBack.values()) if (!bucket.container.destroyed) bucket.container.destroy();
     this.unitBack.clear();
+    this.loops = 0;
+    this.enemyLoops = 0;
   }
 
   /** Raw-GL geometry already uses world coordinates; the container contributes only its owner's painter order. */

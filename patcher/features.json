@@ -492,6 +492,7 @@
         "public/js/render/app/host.js",
         "public/js/render/units.js",
         "public/js/render/vfx/skillfx.js",
+        "public/js/render/vfx/system.js",
         "public/js/screens/bandDraft.js",
         "public/js/screens/echoLobby.js",
         "public/js/screens/entering.js",

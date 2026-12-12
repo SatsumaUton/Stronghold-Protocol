@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 1977
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1347,7 +1347,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 17218
+        "customBytes": 17359
       },
       {
         "path": "server/match/match/common.js",
@@ -1357,7 +1357,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 28890
+        "customBytes": 29096
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -2009,7 +2009,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 17218
+        "customBytes": 17359
       },
       {
         "path": "server/match/match/common.js",
@@ -2019,7 +2019,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 28890
+        "customBytes": 29096
       },
       {
         "path": "server/match/match/echoAllied.js",
@@ -6945,12 +6945,12 @@
       {
         "path": "public/js/render/vfx/system.js",
         "baseExists": true,
-        "customBytes": 32594
+        "customBytes": 35005
       },
       {
         "path": "public/js/render/vfx/talentfx.js",
         "baseExists": true,
-        "customBytes": 23932
+        "customBytes": 24563
       },
       {
         "path": "public/js/render/vfx/talents.js",
@@ -7901,6 +7901,11 @@
         "customBytes": 152571
       },
       {
+        "path": "public/js/render/vfx/system.js",
+        "baseExists": false,
+        "customBytes": 35005
+      },
+      {
         "path": "public/js/screens/bandDraft.js",
         "baseExists": true,
         "customBytes": 46568
@@ -8208,7 +8213,7 @@
       {
         "path": "server/match/match/combat.js",
         "baseExists": true,
-        "customBytes": 17218
+        "customBytes": 17359
       },
       {
         "path": "server/match/match/common.js",
@@ -8218,7 +8223,7 @@
       {
         "path": "server/match/match/echo.js",
         "baseExists": false,
-        "customBytes": 28890
+        "customBytes": 29096
       },
       {
         "path": "server/match/match/echoAllied.js",

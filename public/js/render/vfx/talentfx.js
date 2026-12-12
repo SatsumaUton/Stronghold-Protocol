@@ -101,6 +101,7 @@ export class TalentFx {
           U = {
             id, key, v, binds, rec, standing: false, born: false,
             loops: new Map(),   // `${key}|${at}` → { h, e }
+            loopWait: 0,        // enemy loops paused until this time (MAX_ENEMY_LOOPS reached)
             act: new Map(),     // binding id → on last frame
             mem: new Map(),     // binding id → toggle memory
             held: [],           // a 重生's handler loops (until the stand-up)
@@ -128,6 +129,9 @@ export class TalentFx {
     const k = this._key(e, v);
     if (!k) return null;
     const loop = !!o.loop;
+    // 敌方循环有独立预算：满了就不再创建（TalentFx.sync 会在 0.5s 后重试）。首领循环不占这个预算。
+    if (loop && (v.isEnemy === true || v.info?.side === 'enemy') && v.isBoss !== true
+      && typeof this.w.ofx.canSpawnEnemyLoop === 'function' && !this.w.ofx.canSpawnEnemyLoop()) return null;
     const h = this.w.playOn(k, v, { follow: loop || e.hold === 'cast', loop, important: loop || e.hold === 'cast', toward: o.toward, flipFrom: o.flipFrom });
     if (h && !loop && (e.hold === 'cast' || e.loop)) this._later(o.holdS ?? TALENT_CAST_S, () => h.stop());
     return h;
@@ -448,10 +452,13 @@ export class TalentFx {
       else if (U.inv) U.inv = null;
       // (a prefab that does not loop plays once while it is wanted — its record stays, so it is not started again)
       for (const [k, t] of U.loops) if (!want.has(k) || (!t.h.alive && t.e.loop)) { if (!want.has(k)) t.h.stop(); U.loops.delete(k); }
+      const enemy = (v.isEnemy === true || v.info?.side === 'enemy') && v.isBoss !== true;
+      if (enemy && now < (U.loopWait || 0)) continue;
       for (const [k, e] of want) {
         if (U.loops.has(k)) continue;
         const h = this._play(e, v, { loop: true });
         if (h) U.loops.set(k, { h, e });
+        else if (enemy) { U.loopWait = now + 0.5; break; }
       }
     }
   }

@@ -10721,3 +10721,22 @@ R15 `hp=11.192754`）。
 **测试**：`test/match/admin-kick-immune.test.js`（座位/观战席/投票/转为观战/上限/room.state 标记）、`test/ui/admin-kick-prompt.test.js`（提示语与置灰条件）、`test/ui/admin-spectate-cap.test.js`（观战上限与提示语）通过。i18n `--all --strict` 3616 条 100%。
 
 生效：`server/**` 改动需分发 30 节点并滚动重启；客户端刷新页面。
+
+### 9.127 深渊回响：出怪太快 / 多特效敌人卡顿（2026-12-12）
+
+维护者：`还是会因为出怪太快，导致卡顿，电脑也会卡，尤其是在出现那种很多特效的敌对目标情况下会特别卡顿。`（补充：`在深渊回响模式中的`）
+
+**服务端出怪节奏**：
+- `echoSpawnsPerTick` 从 2 降到 1（30 Hz = 30 只/秒），积压队列仍然按 tick 释放，不再一帧倒出。
+- `ECHO_DEEP_LIVE_CAP` 从 240 降到 160：同场同时活着的排程序怪最多 160 只，其余留在队列；普通模式仍是 `MAX_ALIVE_ENEMIES = 600`，boss / 隐秘核心场的时间轴不变。
+- 运行时召唤仍按 `maxAliveEnemies + 120` 的硬余量单独限流；这次没有改召唤上限，避免影响召唤师机制。
+
+**客户端特效**：
+- `public/js/render/vfx/system.js` 新增敌方循环独立预算 `MAX_ENEMY_LOOPS = { lite: 40, full: 80 }`。循环特效原本按 `important` 绕过 `MAX_EFFECTS`（220），160+ 个敌人各带光环/天赋循环时会叠到 300+；现在超出预算的新敌方循环不再创建，玩家/首领已有的循环不被删除。
+- 预算同时看上一帧的 `enemyLoops`、待加载的敌方循环句柄和 `particles` 上限，避免同一帧 80 个已加载循环全部穿过去。
+- `TalentFx` 在预算满时把该单位的新循环暂停 0.5 秒再试，避免每帧撞预算；循环已在 `_add` 时立即计数，不等下一帧。
+- `content/announcements.json` 的当次公告同步改为「同场最多 160 只、每 tick 最多 1 只（约 30 只/秒）」。
+
+**测试**：`test/render/vfx-loop-budget.test.js`（敌方循环预算、一次性特效不受影响、TalentFx 0.5s 重试）、`test/render/vfx-stack-bound.test.js` + 既有 VFX/echoDive 套件通过；`test/match/echoDive.integration.test.js` 的 160 / 1 断言已更新。i18n 未新增玩家可见字符串。
+
+生效：`server/**` + `public/js` 分发 30 节点并滚动重启；`content/announcements.json` 随页面刷新。
