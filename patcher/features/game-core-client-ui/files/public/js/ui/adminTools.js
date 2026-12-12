@@ -58,6 +58,16 @@ const TABS = [
   { id: 'echo', label: '深渊回响' },  // i18n-ignore: 管理员面板（中文专用）
 ];
 
+// 与 server/match/gamedata.js 的 shopSlots 保持一致（管理员商店构建器用）。
+const SHOP_SLOTS = {
+  1: { chess: 3, item: 1 },
+  2: { chess: 4, item: 1 },
+  3: { chess: 4, item: 1 },
+  4: { chess: 5, item: 1 },
+  5: { chess: 5, item: 1 },
+  6: { chess: 5, item: 1 },
+};
+
 const nameOf = (rec, key) => (rec && (data.localeName?.(rec.name || rec.displayName) || rec.name)) || key;
 
 // 换来的验码令牌在 sessionStorage 里的键。刷新/重连后靠它恢复
@@ -105,6 +115,9 @@ export function AdminTools({ open, onClose, anchor = null }) {
   // 「深渊回响」页签：图鉴（祝福/诅咒/词条/投影的 id + 名字）与当前子分类
   const [codex, setCodex] = useState(null);
   const [echoKind, setEchoKind] = useState('blessing');
+  // 商店页签：按槽位选干员/装备（避免手输未知 id）
+  const [shopPicks, setShopPicks] = useState([]); // [{kind,id}] 按 chess...item 顺序
+  const [shopSlot, setShopSlot] = useState(0);
   const [busy, setBusy] = useState('');
   const [log, setLog] = useState([]);
   // 数值类指令的三个输入（资金 / LP / 回合 / 商店位）
@@ -179,6 +192,19 @@ export function AdminTools({ open, onClose, anchor = null }) {
         && (!p.ownerId || p.ownerId === boardTarget) && (!p.area || p.area === 'board'))
       .map((p) => ({ uid: p.uid, id: p.defId || p.id }));
   })();
+  // 商店/机变页签需要的实时对局信息（避免手输未知 id）。
+  const pubPhase = useStore((st) => st.match.public?.phase || null);
+  const pubSp = useStore((st) => st.match.public?.sp || null);
+  const myPersonalChoice = useStore((st) => st.match.private?.personalChoice || null);
+  const targetPlayer = pubPlayers.find((p) => p && p.playerId === (boardTarget || myId || '')) || null;
+  const shopLevelNow = Math.max(1, Math.min(6, Number(targetPlayer?.shopLevel) || 1));
+  const shopSpec = SHOP_SLOTS[shopLevelNow] || SHOP_SLOTS[1];
+  const shopNeed = [...Array(shopSpec.chess).fill('chess'), ...Array(shopSpec.item).fill('item')];
+  useEffect(() => {
+    setShopPicks((prev) => shopNeed.map((kind, i) => (prev[i] && prev[i].kind === kind ? prev[i] : { kind, id: '' })));
+    setShopSlot((s) => Math.min(s, Math.max(0, shopNeed.length - 1)));
+  }, [shopLevelNow, shopSpec.chess, shopSpec.item]);
+  useEffect(() => { if (tab !== 'shop') setShopSlot(0); }, [tab]);
   useEffect(() => {
     if (!open || tab !== 'token' || !boardTarget || boardTarget === myId) return;
     if (viewField && viewField.fieldId === `n:${boardTarget}`) return;
@@ -692,27 +718,102 @@ export function AdminTools({ open, onClose, anchor = null }) {
           <button type="button" disabled=${!!busy} onClick=${() => send('timers', { on: true }, t('开启计时'))}>${t('开启计时')}</button>
         </div>`
 
-      // 下一轮商店：逗号分隔的槽位
-      : tab === 'shop' ? html`
-        <p class="admintools__note">${t('输入下一轮商店的条目，逗号分隔（干员或装备 id）。留空 = 清空。')}</p>
-        <label class="admintools__field">${t('槽位')}
-          <input value=${num2} onInput=${(e) => setNum2(e.target.value)} placeholder="chess_char_4_14_b, chess_item_3_05_e_b" />
-        </label>
-        <div class="admintools__row3">
-          <button type="button" disabled=${!!busy}
-            onClick=${() => send('shop', { slots: String(num2 || '').split(/[,，\s]+/).filter(Boolean) }, t('设置下一轮商店'))}>${t('设置')}</button>
-        </div>`
+      // 下一轮商店：按槽位选干员/装备（避免手输未知 id）
+      : tab === 'shop' ? (() => {
+        const pick = shopPicks[shopSlot] || shopNeed[shopSlot] && { kind: shopNeed[shopSlot], id: '' } || { kind: 'chess', id: '' };
+        const wantKind = (shopNeed[shopSlot] || 'chess');
+        const source = wantKind === 'chess' ? (data.get('chess') || {}) : (data.get('items') || {});
+        const rows = Object.entries(source).filter(([k, v]) => {
+          if (!v || typeof v !== 'object' || k === 'name' || k === 'displayName') return false;
+          if (wantKind === 'chess') {
+            if (!k.startsWith('chess_char_')) return false;
+            if (v.isDiy && !v.diyFor) return false;
+          }
+          return true;
+        }).filter(([k, rec]) => !q || (k + ' ' + nameOf(rec, k)).toLowerCase().includes(q.toLowerCase()));
+        const shownRows = q ? rows.slice(0, 120) : rows.slice(0, 120);
+        const ready = shopPicks.length === shopNeed.length && shopPicks.every((s, i) => s && s.kind === shopNeed[i] && typeof s.id === 'string' && s.id);
+        const setPick = (id) => {
+          setShopPicks((prev) => {
+            const next = shopNeed.map((kind, i) => (prev[i] && prev[i].kind === kind ? prev[i] : { kind, id: '' }));
+            next[shopSlot] = { kind: wantKind, id };
+            return next;
+          });
+          // 选完自动跳到下一个空槽位
+          const nextEmpty = shopNeed.findIndex((_, i) => i !== shopSlot && !(shopPicks[i] && shopPicks[i].id));
+          if (nextEmpty >= 0) setShopSlot(nextEmpty);
+        };
+        return html`
+          <p class="admintools__note">${t('为目标玩家设置下一次刷新后的商店内容。先点槽位，再从下方列表选择；不需要手输 id。')}</p>
+          <p class="admintools__note" style="margin-top:-2px;">${t('目标')}: ${targetPlayer ? (targetPlayer.name || targetPlayer.playerId) : (boardTarget || t('未选择'))} · ${t('调度中心等级')} ${shopLevelNow} · ${t('槽位')} ${shopSpec.chess}${t('干员')}/${shopSpec.item}${t('装备')}</p>
+          <div class="admintools__row3" style="flex-wrap:wrap;gap:6px;">
+            ${shopNeed.map((kind, i) => {
+              const cur = shopPicks[i];
+              const rec = cur && cur.id ? data.lookup(kind === 'chess' ? 'chess' : 'items', cur.id) : null;
+              const label = cur && cur.id ? nameOf(rec, cur.id) : (kind === 'chess' ? t('干员') : t('装备'));
+              return html`<button key=${i} type="button" class=${`admintools__row${shopSlot === i ? ' is-on' : ''}`} style="width:auto;min-width:88px;max-width:100%;"
+                onClick=${() => setShopSlot(i)} title=${cur && cur.id ? cur.id : ''}>
+                <span class="admintools__name">${i + 1}. ${label}</span>
+                <span class="admintools__tier">${kind === 'chess' ? t('干员') : t('装备')}</span>
+              </button>`;
+            })}
+          </div>
+          <div class="admintools__row3">
+            <button type="button" disabled=${!!busy} onClick=${() => setShopPicks(shopNeed.map((kind) => ({ kind, id: '' })))}>${t('清空')}</button>
+            <button type="button" disabled=${!!busy || !ready}
+              onClick=${() => send('shop', { slots: shopNeed.map((kind, i) => ({ kind, id: shopPicks[i].id })) }, t('设置下一轮商店'))}>${t('设置')}</button>
+          </div>
+          <p class="admintools__note">${t('当前槽位')}: #${shopSlot + 1} ${wantKind === 'chess' ? t('干员') : t('装备')}${(shopPicks[shopSlot] && shopPicks[shopSlot].id) ? ` · ${shopPicks[shopSlot].id}` : ''}</p>
+          <input class="admintools__search" value=${q} onInput=${(e) => setQ(e.target.value)} placeholder=${t('搜索名称或 id…')} aria-label=${t('搜索')} />
+          <div class="admintools__list">
+            ${shownRows.length ? shownRows.map(([key, rec]) => html`<button key=${key} type="button" class="admintools__row"
+              disabled=${!!busy} title=${key} onClick=${() => setPick(key)}>
+              <span class="admintools__name">${nameOf(rec, key)}</span>
+              <span class="admintools__tier">${key}</span>
+            </button>`) : html`<div class="admintools__empty">${t('没有匹配的条目')}</div>`}
+          </div>`;
+      })()
 
-      // 机变：按序号挑
-      : tab === 'choice' ? html`
-        <p class="admintools__note">${t('机变选项按序号挑选（0 起）。')}</p>
-        <label class="admintools__field">${t('序号')}
-          <input value=${num2} onInput=${(e) => setNum2(e.target.value)} inputmode="numeric" />
-        </label>
-        <div class="admintools__row3">
-          <button type="button" disabled=${!!busy}
-            onClick=${() => send('choice', { idx: Number(num2) || 0 }, `${t('机变')} #${num2}`)}>${t('选择该项')}</button>
-        </div>`
+      // 机变：显示当前可选项并按序号/点击选择
+      : tab === 'choice' ? (() => {
+        const sp = pubSp && Array.isArray(pubSp.cards) ? pubSp : null;
+        const personal = (!sp && myPersonalChoice && Array.isArray(myPersonalChoice.cards)) ? myPersonalChoice : null;
+        const cards = sp ? sp.cards : (personal ? personal.cards : []);
+        const title = sp ? (sp.name || t('机变')) : (personal ? t('个人抉择') : t('机变'));
+        const turnPid = sp ? (typeof sp.turn === 'string' ? sp.turn : null) : (personal ? (myId || null) : null);
+        const turnName = turnPid ? ((pubPlayers.find((p) => p && p.playerId === turnPid) || {}).name || turnPid) : '';
+        const canPickPersonal = !!personal && !!personal.id && (boardTarget || myId) && (boardTarget || myId) === myId;
+        return html`
+          <p class="admintools__note">${sp ? t('当前机变选项（点击即可选择）') : personal ? t('当前个人抉择（教鞭等）。管理员代选仅支持对自己生效，且需要 choiceId。') : t('当前没有可用的机变/个人抉择。若有进行中的机变，可在下方按序号选择（0 起）。')}</p>
+          ${sp || personal ? html`<p class="admintools__note" style="margin-top:-2px;">${title}${turnName ? ` · ${t('当前轮到')} ${turnName}` : ''}${personal && personal.id ? ` · choiceId: ${personal.id}` : ''}</p>` : null}
+          ${cards.length ? html`<div class="admintools__list">
+            ${cards.map((c, idx) => {
+              const taken = c && (c.takenBy || c.soldOut);
+              const rec = c && c.id ? (data.lookup('items', c.id) || data.lookup('chess', c.id) || data.lookup('enemies', c.id) || null) : null;
+              const label = (c && (c.name || (rec && (data.localeName?.(rec.name || rec.displayName) || rec.name)))) || (c && c.id) || `#${idx}`;
+              const desc = (c && (c.desc || c.description)) || (rec && (rec.desc || rec.description)) || '';
+              return html`<button key=${idx} type="button" class="admintools__row" disabled=${!!busy || !!taken || (personal && !canPickPersonal)}
+                title=${c && c.id ? c.id : ''}
+                onClick=${() => personal
+                  ? send('choice', { idx, choiceId: personal.id }, `${t('机变')} ${label}`)
+                  : send('choice', { idx }, `${t('机变')} ${label}`)}>
+                <span class="admintools__name">#${idx} ${label}</span>
+                <span class="admintools__tier">${taken ? t('已选') : (c && c.id ? c.id : '')}</span>
+              </button>`;
+            })}
+          </div>` : null}
+          <label class="admintools__field">${t('序号（0 起）')}
+            <input value=${num2} onInput=${(e) => setNum2(e.target.value)} inputmode="numeric" />
+          </label>
+          <div class="admintools__row3">
+            <button type="button" disabled=${!!busy}
+              onClick=${() => {
+                const idx = Number(num2) || 0;
+                if (personal && personal.id) return send('choice', { idx, choiceId: personal.id }, `${t('机变')} #${idx}`);
+                return send('choice', { idx }, `${t('机变')} #${idx}`);
+              }}>${t('按序号选择')}</button>
+          </div>`;
+      })()
 
       // 召唤物（★ 2026-11-18 维护者：以前要手填干员 uid 和召唤物 id，没人记得住）：
       //   改成两级列表 —— 先选场上干员（名字 + uid 直接给你），再列这个干员**能放**的召唤物。
