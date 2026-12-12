@@ -4566,6 +4566,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       //   MatchEnded 浮层。新一局真的开起来了就该清掉；start 失败时更要清 —— 否则一次「开局被拒」
       //   会被说成「上一局结束了」，而且那块浮层会盖住真正的错误提示。
       room.lastEndReason = null;
+      // ★ 新开一局（不是从检查点恢复）：玩家主动放弃的标记要清掉，新的这一局仍然可以正常保存。
+      if (!restore && room.variant === 'deepecho') room.runAbandoned = false;
       // ★ 恢复时局号沿用存档，不 ++（否则这一局会被记成「下一局」，battleId 重号、回放对不上）
       room.matchCount = restore ? restore.matchNo : room.matchCount + 1;
       this.log.info(`[lobby] ${room.code} match #${room.matchCount} ${restore ? 'restored' : 'starting'} (${room.mode}/${room.difficulty}, ${seats.length} seats, seed ${seed}${room.test ? ', test' : ''}${modded ? `, content ${room.content.cs.slice(0, 8)}${match.hosted ? ' in its match host' : ''}` : ''}${versioned ? `, version ${room.version}${match.hosted ? ' in its match host' : ''}` : ''})`);
@@ -4634,7 +4636,7 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     if (room.echoCfg || room.experimental?.cheatConsole === true) return null;
     const why = summary && typeof summary.reason === 'string' ? summary.reason : '';
     // 崩溃 / 卡死 / 宿主启不起来 / 版本宿主停了：这些都算「被打断」，可以接着打。
-    // admin-aborted（管理员终止）、abandoned（玩家放弃存档去新建）是**有人做了决定**，不再续。
+    // 自然结算（胜利/团灭）和玩家自己放弃（abandoned）不保留：那一局已经有结果了。
     if (!/^(?:plugin|version)-(?:crash|hang|start)$/.test(why) && why !== 'host-stopped') return null;
     const humans = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
     if (humans.length > 1) return null;                 // 多人深潜：检查点里的座位只属于当时那几个人
@@ -4886,12 +4888,16 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
   onMatchEnd(room, ctx, summary) {
     if (ctx.ended || !ctx.live || room.matchCtx !== ctx || room.disposed) return;
     ctx.ended = true;
-    // 「深渊回响」深潜排行榜：必须在 room.match 置空**之前**读冻结前的状态。普通房一行都不走。
-    try { this._recordEchoBoard(room, summary); } catch { /* 记不上不影响结算 */ }
     // ★ 2026-12-10（玩家反馈「退出房间后重进显示在准备阶段」）：崩溃 / 重启打断的**单人**深潜，
     //   把最后一个检查点留给房间，玩家点「开始」时接着打（见 persister.keepResume / start()）。
     //   也必须在 room.match 置空之前 —— 检查点引用只认还活着的对局。
+    // ★ 2026-12-12：先算 resumeRef；保留检查点的对局**先不记排行榜**（它还没最终结束，之后恢复再打），
+    //   否则中途放弃/重启会记一条，恢复后再记一条，排行榜重复。
     const resumeRef = this._keepSavedCheckpoint(room, summary);
+    // 「深渊回响」深潜排行榜：必须在 room.match 置空**之前**读冻结前的状态。普通房一行都不走。
+    if (!resumeRef) {
+      try { this._recordEchoBoard(room, summary); } catch { /* 记不上不影响结算 */ }
+    }
     if (resumeRef) {
       room.savedCheckpoint = resumeRef;
       this.log.info(`[lobby] ${room.code} 单人深潜中断，保留检查点（回合 ${resumeRef.round || 0}），点「开始」可从那里继续`);
@@ -4901,7 +4907,12 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       // 这一局是**正常结算 / 主动结束**的：旧的中断存档就该作废（不能再让玩家回到它）。
       room.savedCheckpoint = null;
     }
+    // ★ 2026-12-12：玩家在深潜里**主动放弃**（投一票「放弃深潜」/ 全队放弃）结束的局，
+    //   不是「保存」也不是「对局中直接关页面」。这个标记让房间之后即使断线也不再进入 24 小时保存，
+    //   否则放弃的局会被当成存档房挡住下一局（MACS/GJEW/CYYU/BURZ 的形态）。
+    //   新开一局时在 startMatch 里清掉。
     room.lastSummary = summary ?? null;
+    room.runAbandoned = room.variant === 'deepecho' && !!summary && summary.reason === 'abandoned';
     // 这一局为什么没的：给客户端说对话用（管理员终止 ≠ 服务器重启）。自然打完的一局里
     // summary.victory 是有值的（settle.js finish 把 m.result 原样传进来），客户端那时看结算
     // 界面、不会读这个字段；被打断的只有 reason。

@@ -1,7 +1,7 @@
 // test/ui/adminGate.test.js — public/js/ui/adminGate.js：游戏内管理员工具能不能打开。
 //
-// 维护者的规则（2026-10-31）：
-//   **只有在自己参与的对局中才能打开；观战和隐身观战都不能。**
+// 维护者的规则（2026-12-12 更新）：
+//   **房间里的管理员都能打开；观战/隐身观战也可以（只能改别人）。**
 //
 // 注意 mm/client.js 里有一份同样规则的副本（注入脚本是 IIFE，import 不了 ES 模块，
 // 又要同步判断，没法调这里）。那份副本的正确性靠本文件最后一条测试盯着 ——
@@ -53,8 +53,9 @@ test('an admin waiting in the room, before the match starts, may not', () => {
   assert.equal(canOpenAdminTools(s), false);
 });
 
-test('★ a spectator watching someone else may NOT open the tools', () => {
-  // Sitting in no seat but on the spectator list: this is the normal 观战 case.
+test('★ a spectator watching someone else MAY open the tools (2026-12-12)', () => {
+  // 维护者实测观战状态下召唤不能用，明确要求观战管理员也能打开面板；
+  // 服务端 applyTestCommand 仍会要求显式 targetId 并禁止改自己。
   const s = state({
     adminId: true,
     gameTool: true,
@@ -62,23 +63,24 @@ test('★ a spectator watching someone else may NOT open the tools', () => {
     room: { seats: [seat('p2'), seat('p3')], spectators: [{ playerId: 'p1' }] },
     myId: 'p1',
   });
-  assert.equal(canOpenAdminTools(s), false);
+  assert.equal(canOpenAdminTools(s), true);
 });
 
-test('★ a hidden admin-watch spectator may NOT open the tools', () => {
-  // 隐身观战（?adminWatch=1&adminNode=N）把管理员加进 room.spectators，同样是观战者。
+test('★ a hidden admin-watch spectator MAY open the tools (2026-12-12)', () => {
+  // 隐身观战（?adminWatch=1&adminNode=N）既不在 seats 也不在 spectators：
+  // 服务端只给本人下发 room.hiddenWatch，判据必须认这个标记。
   const s = state({
     adminId: true,
     gameTool: true,
     match: MATCH,
-    room: { seats: [seat('p2')], spectators: [{ playerId: 'p1', hidden: true }] },
+    room: { seats: [seat('p2')], spectators: [], hiddenWatch: true },
     myId: 'p1',
   });
-  assert.equal(canOpenAdminTools(s), false);
+  assert.equal(canOpenAdminTools(s), true);
 });
 
-test('a spectator who is ALSO listed in seats is still refused (spectator wins)', () => {
-  // 换座位时可能出现「既在 seats 又在 spectators」的瞬时状态：保守起见按观战处理。
+test('a spectator who is ALSO listed in seats may open (still in the room)', () => {
+  // 换座位时可能出现「既在 seats 又在 spectators」的瞬时状态；两种身份都在这局里。
   const s = state({
     adminId: true,
     gameTool: true,
@@ -86,7 +88,7 @@ test('a spectator who is ALSO listed in seats is still refused (spectator wins)'
     room: { seats: [seat('p1')], spectators: [{ playerId: 'p1' }] },
     myId: 'p1',
   });
-  assert.equal(canOpenAdminTools(s), false);
+  assert.equal(canOpenAdminTools(s), true);
 });
 
 test('in a match but with no seat and no spectator entry → refused', () => {
@@ -112,14 +114,19 @@ test('a malformed seats/spectators list does not throw', () => {
   assert.equal(canOpenAdminTools(s), true);
 });
 
-test('★ the copy inside mm/client.js still enforces the same conditions', () => {
-  // 注入脚本是 IIFE、且需要同步判断，所以那边必须再写一遍。这份测试盯着它别走样：
-  // 少一条（尤其是权限门 gameTool 或 spectators 那条）就意味着不该进来的人又能进来了。
-  const src = fs.readFileSync(path.join(process.cwd(), 'mm', 'client.js'), 'utf8');
-  assert.match(src, /function canOpenAdminTools\(st\)/, '副本必须还在');
-  assert.match(src, /st\.adminId !== true/, '① 身份门');
-  assert.match(src, /st\.gameTool !== true/, '①b 权限门');
-  assert.match(src, /!s\.match \|\| !s\.match\.public/, '② 必须在对局里');
-  assert.match(src, /\(room\.spectators \|\| \[\]\)\.some/, '④ 观战者必须被挡掉');
-  assert.match(src, /\(room\.seats \|\| \[\]\)\.some/, '⑤ 必须自己坐着');
+test('★ the injected copies still enforce the same conditions', () => {
+  // 注入脚本是 IIFE、且需要同步判断，所以那边必须再写一遍。这份测试盯着它们别走样：
+  // 少一条（尤其是权限门 gameTool 或 hiddenWatch 那条）就意味着该进来的人进不来、
+  // 或不该进来的人又能进来。生产页面由 /mm/client.js 转发到 matchmaker/public/client.js，
+  // 两份副本都要守住。
+  for (const file of ['mm/client.js', 'matchmaker/public/client.js']) {
+    const src = fs.readFileSync(path.join(process.cwd(), file), 'utf8');
+    assert.match(src, /function canOpenAdminTools\(st\)/, `${file}: 副本必须还在`);
+    assert.match(src, /st\.adminId !== true/, `${file}: ① 身份门`);
+    assert.match(src, /st\.gameTool !== true/, `${file}: ①b 权限门`);
+    assert.match(src, /!s\.match \|\| !s\.match\.public/, `${file}: ② 必须在对局里`);
+    assert.match(src, /room\.hiddenWatch === true/, `${file}: ③ 隐身观战者要能开`);
+    assert.match(src, /\(room\.spectators \|\| \[\]\)\.some/, `${file}: ④ 普通观战席要能开`);
+    assert.match(src, /\(room\.seats \|\| \[\]\)\.some/, `${file}: ⑤ 座位管理员要能开`);
+  }
 });

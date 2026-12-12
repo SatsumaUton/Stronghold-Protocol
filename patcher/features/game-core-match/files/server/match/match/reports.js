@@ -47,6 +47,13 @@ export class MatchReports {
       return OK;
     }
     if (Number.isFinite(msg.leaks)) p.leaks = Math.max(p.leaks, msg.leaks);
+    // 2026-12-12（KUXB 实测：全部打完 / 走到红门，进度 598/598 但 f.done=false）：客户端可能已经结束，
+    // 但 b.result 在节点重启 / 重连时丢了（或客户端还在等一次 b.start 触发重发）。字段到达总数后先重发一次
+    // b.start（客户端 runner 会重发它保留的 result），仍没有结果再由服务端接管，避免整局卡在这一回合。
+    if (f.kind === 'normal' && p.total > 0 && Number(p.resolved) >= p.total && !f.done && !f.verifyJob
+      && f.mode === 'client' && f.authority) {
+      this._armResultResend(f);
+    }
     // 联防: the leakers' enemies still standing (the latest report; clamped where it is read, _uniteLeft)
     if (f.kind === 'unite' && msg.left && typeof msg.left === 'object') p.left = { ...msg.left };
     this.markPublic();

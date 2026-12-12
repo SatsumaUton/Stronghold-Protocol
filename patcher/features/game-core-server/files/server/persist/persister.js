@@ -821,7 +821,43 @@ export class LobbyPersister {
       this.log.warn?.(`[persist] ${room.code}: checkpoint ${loaded.ok ? 'missing or foreign' : 'unreadable'}`);
       return false;
     }
-    const doc = cp.match;
+    let doc = cp.match;
+    // ★ 2026-12-12（同账号换设备 / 新会话续玩保存的深潜）：检查点里的座位是**存档那一刻**的 playerId，
+    //   而房间座位在 account.resume 后可能已经换成当前会话的新 playerId（没有活着的 match 时 lobby 会这么做）。
+    //   `checkSnapshot` 的座位校验要求两边完全一致，不重绑的话恢复会被拒（或恢复出来一个没有当前会话的局）��
+    //   按座位号 / `ref.accountId` 对上房间里的真人座位，把检查点里的旧 playerId 全部换成当前的。
+    //   playerId 是唯一串，整份文档替换是安全的（棋盘、草稿、祭坛 used 等都以它为键）。
+    try {
+      const seats = Array.isArray(room.seats) ? room.seats : [];
+      const renames = new Map();
+      const names = new Map();
+      for (let i = 0; i < (Array.isArray(doc.seats) ? doc.seats.length : 0); i++) {
+        const cs = doc.seats[i];
+        if (!cs || cs.isBot || typeof cs.playerId !== 'string' || !cs.playerId) continue;
+        let rs = seats[i] && !seats[i].isBot ? seats[i] : null;
+        if (!rs && ref.accountId != null) {
+          rs = seats.find((s) => s && !s.isBot && s.accountId != null && String(s.accountId) === String(ref.accountId)) || null;
+        }
+        if (!rs || typeof rs.playerId !== 'string' || !rs.playerId || rs.playerId === cs.playerId) continue;
+        renames.set(cs.playerId, rs.playerId);
+        names.set(rs.playerId, rs.name);
+      }
+      if (renames.size) {
+        let json = JSON.stringify(doc);
+        for (const [oldId, newId] of renames) json = json.split(oldId).join(newId);
+        const next = JSON.parse(json);
+        for (const k of Object.keys(doc)) delete doc[k];
+        Object.assign(doc, next);
+        for (const cs of doc.seats) {
+          if (cs && !cs.isBot && names.has(cs.playerId) && names.get(cs.playerId)) cs.name = names.get(cs.playerId);
+        }
+        this.log.info?.(`[persist] ${room.code}: checkpoint seats rebound to ${[...renames.values()].join(',')}`);
+      }
+    } catch (e) {
+      this.log.warn?.(`[persist] ${room.code}: checkpoint seat rebind skipped (${e?.message || e})`);
+    }
+    // 2026-12-12：座位重绑之后，快照的 seed / 对局号 / 房间号必须仍然对得上（上面已经校验过房间号和 seed）；
+    //   旧文档里的 liveRound / livePhase 仍按存档填，供界面显示「从第 N 回合继续」。
     // ★ 2026-12-01（维护者：「确保之后不会发生这样的错误」）：
     //   回填必须放在**恢复尝试之前**，而不是恢复成功之后。
     //   理由：`abortRestoredMatch` 会先调 `recordAbortedEchoRun`（排行榜那条「到此为止」的记录），

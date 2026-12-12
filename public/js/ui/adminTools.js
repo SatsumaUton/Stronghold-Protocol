@@ -135,7 +135,11 @@ export function AdminTools({ open, onClose, anchor = null }) {
   const myId = useStore((st) => st.me?.playerId || null);
   const roomSeats = useStore((st) => (Array.isArray(st.room?.seats) ? st.room.seats : []));
   const spectatorIds = useStore((st) => (Array.isArray(st.room?.spectators) ? st.room.spectators : []).map((x) => x && x.playerId).filter(Boolean));
-  const isSpectatorAdmin = !!myId && spectatorIds.includes(myId) && !roomSeats.some((x) => x && x.playerId === myId);
+  // 隐身观战（?adminWatch=1）只拿到 room.hiddenWatch 标记，既不在 seats 也不在 spectators；
+  // 它同样是「没有自己座位的观战管理员」，必须要求选目标，且召唤页签要去读目标的棋盘。
+  const hiddenWatch = useStore((st) => st.room?.hiddenWatch === true);
+  const isSpectatorAdmin = (hiddenWatch || (!!myId && spectatorIds.includes(myId)))
+    && !roomSeats.some((x) => x && x.playerId === myId);
   const targetChoices = roomSeats.filter((x) => x && x.playerId && !(isSpectatorAdmin && x.playerId === myId)).map((x) => ({
     id: x.playerId,
     name: x.name ? `${x.name}${x.tag ? `#${x.tag}` : ''}` : x.playerId,
@@ -144,6 +148,8 @@ export function AdminTools({ open, onClose, anchor = null }) {
     isSelf: !!myId && x.playerId === myId,
   }));
   const [targetId, setTargetId] = useState('');
+  // 观战管理员没有自己的座位：没选目标时不发玩家级指令。座位管理员默认目标是自己。
+  const boardTarget = targetId || (!isSpectatorAdmin ? (myId || '') : '');
   // ★ 2026-12-10（维护者：盟约层数只能增加不能减少）：
   //   列表里直接显示「目标当前层数」，否则管理员只能盲填一个数 —— 填高了是加层，想减层也不知道当前是几。
   //   数据来自 m.public.players[].bonds（服务端 bondList 已经带 layers，观战/队友都看得见）。
@@ -157,8 +163,32 @@ export function AdminTools({ open, onClose, anchor = null }) {
   // ★ 2026-11-18：召唤页签要「场上干员 → 该干员的召唤物」两级列表，所以订阅自己的棋盘。
   //   privateView().board 的每块带 uid / kind / id（chessId）/ tier（server/match/player/views.js pieceView）。
   //   只取 chess 的项：召唤物必须挂在一块在场的干员上（server 的 _testToken 校验 ps.find(ownerUid).piece.kind === 'chess'）。
-  const boardChess = useStore((st) => (Array.isArray(st.match.private?.board) ? st.match.private.board : []))
-    .filter((p) => p && p.kind === 'chess' && Number.isInteger(p.uid));
+  //
+  // ★ 2026-12-12（维护者：观战中召唤不能用）：观战/隐身观战没有 m.private，原来这里永远是空表。
+  //   目标不是自己时改读该目标的准备期侦察棋盘 m.field（fieldId 'n:<pid>' 的 units：uid / defId / ownerId / area）。
+  //   目标不是自己时下面的 effect 会发 g.watch 'n:<pid>'，观战/队友都允许，服务端随后推来目标的棋盘。
+  const myBoard = useStore((st) => (Array.isArray(st.match.private?.board) ? st.match.private.board : []));
+  const viewField = useStore((st) => st.match.field || null);
+  const viewPhase = useStore((st) => st.match.public?.phase || null);
+  const boardChess = (() => {
+    const raw = boardTarget && boardTarget !== myId
+      ? (viewField && viewField.fieldId === `n:${boardTarget}` && Array.isArray(viewField.units) ? viewField.units : [])
+      : myBoard;
+    return raw
+      .filter((p) => p && (p.kind === 'chess' || p.kind === 'op') && Number.isInteger(p.uid)
+        && (!p.ownerId || p.ownerId === boardTarget) && (!p.area || p.area === 'board'))
+      .map((p) => ({ uid: p.uid, id: p.defId || p.id }));
+  })();
+  useEffect(() => {
+    if (!open || tab !== 'token' || !boardTarget || boardTarget === myId) return;
+    if (viewField && viewField.fieldId === `n:${boardTarget}`) return;
+    // 战斗中 / 结算后没有准备期棋盘；召唤指令本来也会被 _testQuiet 拒绝。
+    if (!viewPhase || viewPhase === 'LOBBY' || viewPhase === 'COMBAT' || viewPhase === 'UNITE'
+      || viewPhase === 'FINAL_ASSAULT' || viewPhase === 'HIDDEN_CORE' || viewPhase === 'RESULT') return;
+    try { net.send('g.watch', { fieldId: `n:${boardTarget}` }); } catch { /* 观战席也可能被服务端拒绝 */ }
+  }, [open, tab, boardTarget, myId, viewField?.fieldId, viewPhase]);
+  // 换目标时清掉上一名玩家的召唤物选择，避免把别人的 uid 发到新的目标座位上。
+  useEffect(() => { setTokenOwner(null); }, [boardTarget]);
   const [codeLeftMin, setCodeLeftMin] = useState(() => readLeftMin());
   // 必须订阅才会真正去加载 data/*.json；否则下面 list() 拿到的永远是空表。
   // 一次订阅全部列表数据集，切页签不会又变回空白。

@@ -4146,17 +4146,17 @@ fetch('/mm/api/tips', { cache: 'no-store' })
       document.body.appendChild(veil);
     };
 
-    // 能不能打开「游戏内管理员工具」——2026-10-31 维护者定的规则：
-    //   **只有在自己参与的对局里才能打开**；观战、隐身观战一律不能。
+    // 能不能打开「游戏内管理员工具」——2026-12-12 维护者更新：
+    //   **只要在房间里（座位、观战席、隐身观战都算），管理员就能打开。**
     //
     // 判据本体在 /js/ui/adminGate.js（ui/hud.js 监听事件时也调它），这里只做一层
     // 「注入脚本够不到 React 状态」的适配。★ 此处是**同步**判断：需要立刻知道结果，
     // 所以用同步的 XMLHttpRequest 拉一次源文件是不行的 —— 改为把同样的规则再写一遍，
     // 并靠 test/ui/adminGate.test.js 保证两边语义一致（见该测试的注释）。
     //   · 必须已经是管理员（adminId）
-    //   · 必须已经在自己的对局里（match.public 存在）
-    //   · 不能是观战者：room.spectators 里有我（普通观战 + 隐身观战都在这里）
-    //   · 必须自己坐在 seats 里（没席位 = 在看别人打）
+    //   · 必须有 tools.game 权限（gameTool）
+    //   · 必须已经在对局里（match.public 存在）
+    //   · 在 seats / spectators 里，或本人拿到 hiddenWatch（隐身观战只发给本人）
     function canOpenAdminTools(st) {
       if (!st || st.adminId !== true) return false;
       // ①b 权限门（2026-10-31 维护者要求）：没被授予 tools.game 的管理员，
@@ -4167,6 +4167,7 @@ fetch('/mm/api/tips', { cache: 'no-store' })
       const room = s.room;
       const myId = s.me && s.me.playerId;
       if (!room || myId == null) return false;
+      if (room.hiddenWatch === true) return true;
       // 允许对局中的管理员打开（含观战位）；观战管理员只能改其他玩家，不能改自己。
       const inSeat = (room.seats || []).some((x) => x && x.playerId === myId);
       const inSpec = (room.spectators || []).some((x) => x && x.playerId === myId);
@@ -4176,8 +4177,8 @@ fetch('/mm/api/tips', { cache: 'no-store' })
     chip.addEventListener('click', (e) => {
       e.stopPropagation();
       // 对局中：这颗胶囊是「游戏内管理员工具」的入口。
-      // 只对「正在自己参与的对局里」的管理员有效（见 canOpenAdminTools）。
-      // 普通玩家、观战者、隐身观战者点它仍然什么都不发生（下面原有的 return 保持不变）。
+      // 只对房间里的管理员有效（座位 / 观战 / 隐身观战，见 canOpenAdminTools）。
+      // 普通玩家点它仍然什么都不发生（下面原有的 return 保持不变）。
       if (el.classList.contains('match')) {
         const st = window.__SP__ && window.__SP__.store && window.__SP__.store.get();
         // ★ 判据用 adminId（身份门）而不是 adminTools（两道门都过）。

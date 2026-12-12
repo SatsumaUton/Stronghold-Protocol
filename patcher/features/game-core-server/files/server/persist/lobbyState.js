@@ -106,8 +106,13 @@ export function soloHoldDoc(room, sessionOf) {
   // ★ 2026-12-06（维护者：已保存房间重启后「回合数」没了）：对局**已经结束**的保存房没有活着的
   //   `liveRound`，但「上一局打到第几回合」在 `lastSummary.roundsPassed` 里；把它写进 soloHold，
   //   后台/房间列表在 `liveRound` + 检查点都没有时回退显示。活着的对局仍以 `room.liveRound` 为准。
+  // ★ 2026-12-12（MACS/CYYU/GJEW/BURZ：重启后回合数被抹掉）：`lastSummary` 不持久化，fallback 恢复后
+  //   为 null；旧写法下一次 flush 就用 0 覆盖 `soloHold.round`。现在额外保留 `room.savedRound`
+  //   （restoreLobby 从文档的 soloHold.round 回填），并且深潜的 summary 用 `echoRound` 兜底。
+  const summaryRound = Number(room.lastSummary && (room.lastSummary.echoRound ?? room.lastSummary.roundsPassed)) || 0;
   const savedRound = Math.max(0, Math.floor(
-    Number(room.liveRound) || Number(room.lastSummary && room.lastSummary.roundsPassed) || 0));
+    Number(room.liveRound) || summaryRound || Number(room.savedRound) || 0));
+  if (savedRound > 0) room.savedRound = savedRound;
   // leftMs 是**给页面用的**（room.state.soloHold），文档里只存不随时间变化的那几个字段
   return {
     since: hold.since, until: hold.until, windowMs: hold.windowMs, name: hold.name, playerId: hold.playerId,
@@ -175,6 +180,9 @@ export function roomDoc(room, matchRef, sessionOf) {
     //   而「保存中」的判定要跨越对局结束 / 重启，所以单独存一个不会被清掉的标记。
     //   备战阶段（确认本局信息 / 策略 / 自选编 / 敌情）不写它，房间存档与以前逐字节一致。
     ...(room.runStarted === true ? { runStarted: true } : {}),
+    // ★ 2026-12-12：这一局是玩家主动放弃的（投一票「放弃深潜」/ 全队放弃）—— 重启后仍要知道，
+    //   不能因为内存丢了就把放弃的房间当成可保存的存档。普通房 / 其他结局不写这个键。
+    ...(room.variant === 'deepecho' && room.runAbandoned === true ? { runAbandoned: true } : {}),
     // 「最后一个真人是什么时候走的」（维护者 2026-11-09）：`sweepOldRooms` 的僵尸房兜底拿它当 `since`，
     // 而它以前**没有进存档** —— 重启后恒为 0，`since` 就退到 `restoredAt`（= 重启那一刻），
     // 于是「保存中」的房间在重启后只剩 15 分钟，日志里是
@@ -292,6 +300,8 @@ export function soloLikeRoomDoc(r) {
   if (r.mode === 'solo') return true;
   // 只有深潜房才享受 24 小时（普通同盟房无论几个真人都走 15 分钟）
   if (String(r.variant) !== 'deepecho') return false;
+  // ★ 2026-12-12：玩家主动放弃的局不是保存，会话也只按普通窗口恢复。
+  if (r.runAbandoned === true) return false;
   const humans = (Array.isArray(r.seats) ? r.seats : []).filter((s) => plain(s) && !s.isBot && !s.left);
   return humans.length <= 1;
 }
@@ -344,6 +354,8 @@ export function rescueRoomFromTombstone({ tomb, kind = 'local', now = Date.now()
 export function isSavedSoloDeepechoRoomDoc(room, now = Date.now()) {
   if (!plain(room) || !ROOM_RE.test(String(room.code || ''))) return false;
   if (room.mode !== 'coop' || room.variant !== 'deepecho') return false;
+  // ★ 2026-12-12：玩家主动放弃的局不是可恢复的存档。
+  if (room.runAbandoned === true) return false;
   if (!plain(room.soloHold) || !(Number(room.soloHold.until) > Number(now))) return false;
   if (!Array.isArray(room.seats)) return false;
   const humans = room.seats.filter((s) => plain(s) && !s.isBot);
@@ -378,6 +390,8 @@ export function tombstoneRescueVerdict({ tomb, kind = 'local', now = Date.now(),
   const live = liveCodes instanceof Set ? liveCodes : new Set(Array.isArray(liveCodes) ? liveCodes : []);
   if (live.has(r.code)) return no('live');              // 活房 / 文档里已经有它：以现存的为准
   if (r.mode !== 'coop' || r.variant !== 'deepecho') return no('not_deepecho');
+  // ★ 2026-12-12：主动放弃的局不是「保存中的深潜」，不该出现在恢复列表里。
+  if (r.runAbandoned === true) return no('abandoned');
   if (!plain(r.soloHold) || !(Number(r.soloHold.until) > Number(now))) return no('window_passed');
   if (!Array.isArray(r.seats)) return no('no_seats');
   const humans = r.seats.filter((s) => plain(s) && !s.isBot);
@@ -463,6 +477,11 @@ export function restoreLobby({ doc, registry, lobby, now = Date.now(), log = nul
       //   Lobby.releaseRestoredRooms() 统一解除冻结。冻结期间的判空一律视为「还有救」。
       room.restorePending = true;
       room.disposeReason = null;
+      // 2026-12-12：从房间文档保留上一局回合，避免 fallback 恢复后下一次 flush 用 0 覆盖 soloHold.round。
+      // `liveRound` 是活着的对局最后一次 m.public 的回合（对局本身可能已经从检查点恢复，也可能恢复失败）；
+      // 两者都带上，重启只丢内存时回合数仍能从文档里读回来。
+      room.savedRound = Math.max(0, Math.floor(
+        Number(r && r.soloHold && r.soloHold.round) || Number(r && r.liveRound) || 0));
       lobby.rooms.set(room.code, room);
       room.restoredAt = now;
       out.rooms++;
@@ -530,6 +549,7 @@ function roomFrom(r, sessions, lobby, now) {
   room.runStarted = r.runStarted === true
     || (Number.isSafeInteger(Number(r.liveRound)) && Number(r.liveRound) > 0)
     || (plain(r.soloHold) && (Number(r.soloHold.round) > 0 || r.matchLive === false));
+  room.runAbandoned = r.runAbandoned === true;
   room.liveRound = 0;
   room.livePhase = null;
   room.matchKey = null;
@@ -600,6 +620,8 @@ function fallbackRoom(r, lobby, now) {
     room.runStarted = r.runStarted === true
       || (Number.isSafeInteger(Number(r.liveRound)) && Number(r.liveRound) > 0)
       || (plain(r.soloHold) && (Number(r.soloHold.round) > 0 || r.matchLive === false));
+    // ★ 2026-12-12：主动放弃的标记跨重启保留（见 roomDoc / soloHold.js）。
+    room.runAbandoned = r.runAbandoned === true;
     room.liveRound = 0;
     room.livePhase = null;
     room.matchKey = null;

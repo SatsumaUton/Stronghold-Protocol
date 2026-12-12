@@ -691,9 +691,10 @@ export function TopBar({ pub, priv, conn, hud, total, drawer, onExit, onDrawer, 
   // 那次点击发生在注入的 DOM 里，够不到 React 状态，所以用 window 事件转一手。
   //
   // ★ 2026-10-31：这个监听**自己也要再判一次**，不能只信派发方。
-  //   维护者的规则是「只有在自己参与的对局里才能开管理员工具」，观战/隐身观战一律不能。
-  //   判据统一在 ui/adminGate.js。mm/client.js 因为要同步判断、又是 IIFE，
-  //   没法 import 它，所以那边有一份等价副本 —— test/ui/adminGate.test.js 会盯着两份别走样。
+  //   2026-12-12 维护者更新：房间里的管理员都能开，包括观战/隐身观战
+  //   （观战管理员只能改别人，不能改自己；服务端会再判目标）。
+  //   判据统一在 ui/adminGate.js。mm/client.js 与 matchmaker/public/client.js 因为要同步判断、
+  //   又是 IIFE，没法 import 它，所以那边有等价副本 —— test/ui/adminGate.test.js 会盯着别走样。
   //   派发方已经挡了一层，但如果哪天它被绕过（或有人手动 dispatch 一个事件），
   //   这里就是唯一的防线。
   useEffect(() => {

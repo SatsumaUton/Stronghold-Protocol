@@ -162,7 +162,15 @@ export class BattleLifecycle {
     // §5.5) — never merely because it emptied: the h07_04 pair leader (official route: no wait) can walk into the
     // objective, and the field then idles while another field may still empty the pool or the overtime drain ends it.
     const poolHolds = !!this.sharedBoss && (this.kind === 'boss' || this.kind === 'hidden');
-    if (this.autoFinish && !poolHolds && !this._pending.length && this.started && !this._anyEnemyAlive()) {
+    // 2026-12-12（玩家：清完场 / 全部走到红门后不立即结束）：深潜普通场的出怪队列里可能有**不计入总数**的
+    // 部件 / 无害单位（waves.js `countInTotal:false`）。它们既不该拖住 `cleared`，也不该在计数怪清完后
+    // 被「提前补出」拉进场。普通模式没有这个 flag，仍按原来的 `_pending.length` / `_anyEnemyAlive`。
+    const echoCatchUp = this.flags?.echoSpawnCatchUp === true;
+    const pendingBlocks = echoCatchUp
+      ? this._pending.some((p) => p.inTotal || p.tag === 'boss')
+      : this._pending.length > 0;
+    const aliveBlocks = echoCatchUp ? this._anyCountedEnemyAlive() : this._anyEnemyAlive();
+    if (this.autoFinish && !poolHolds && !pendingBlocks && this.started && !aliveBlocks) {
       if (!this._hasPendingEnemySchedules()) { this._finish('cleared'); return; }
     }
     if (this.time >= this.timeLimit - 1e-9) { this._timeout(); return; }
@@ -178,6 +186,13 @@ export class BattleLifecycle {
   _anyEnemyAlive() {
     const list = this.enemies;
     for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].kind !== 'device') return true;
+    return false;
+  }
+
+  /** Deep echo's clear check: only the HUD's own (counted) enemies block; parts / harmless units never do. */
+  _anyCountedEnemyAlive() {
+    const list = this.enemies;
+    for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].kind !== 'device' && list[i].inTotal) return true;
     return false;
   }
 

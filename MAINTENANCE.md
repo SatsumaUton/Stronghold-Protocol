@@ -10687,3 +10687,17 @@ R15 `hp=11.192754`）。
 **测试**：`test/match/echo-boss-return-pick.test.js` 新增 V3_1_1 数据下 40 个种子 × 25/35/45/55 的用例：16 只 boss 都能出现、每只的场上领袖与面板一致、boss_5 不会被抽到；连同 `echoDive.integration` 共 88 通过 / 0 失败。
 
 生效：`server/match/match/echoPhase.js` 分发 + 节点重启（版本宿主在节点重启后加载新模块）。
+
+### 9.125 管理员工具：观战/隐身观战的召唤与入口（2026-12-12）
+
+维护者：`管理员工具的召唤功能在旁观状态下不能使用，检查其他的是否都能在旁观状态下使用。隐身观战时不能打开管理员工具，检查并修复`。
+
+**入口**：`ui/adminGate.js` 只看 `room.seats` / `room.spectators`，隐身观战者既不在 seats 也不在 spectators（服务端只给本人下发 `room.hiddenWatch`），所以打不开。两份注入脚本副本（`mm/client.js`、`matchmaker/public/client.js`）也要同步：生产页面的 `/mm/client.js` 由 matchmaker 转发，`mm/client.js` 此前还被误写成 `false`（点胶囊会 `ReferenceError`）。现在三处都认 `room.hiddenWatch === true`，房间里的管理员（座位/普通观战/隐身观战）都能打开；观战管理员仍不能改自己。
+
+**召唤**：召唤页签原来只读 `m.private.board`，观战替身没有 m.private，列表永远是空。现在目标不是自己时读目标玩家的准备期侦察棋盘 `m.field`（`fieldId === 'n:<pid>'` 的 `units`：`uid` / `defId` / `ownerId` / `area`），只列 `area === 'board'` 的干员；目标不是自己且还没有该棋盘时，面板发 `g.watch { fieldId: 'n:<pid>' }`（观战与队友都允许），服务端随后推来目标棋盘。换目标会清掉上一名玩家的召唤物选择，避免把别人的 uid 发到新目标上。`hiddenWatch` 也纳入 `isSpectatorAdmin`，所以隐身观战同样必须显式选目标。
+
+**其他指令**：`Match.applyTestCommand` 早已支持观战管理员 —— 玩家级指令（funds / chess / item / token / lp / bond / strategy / level / bounty / choice / echoProjection / shop）必须带 `targetId` 且不能指向自己；全局指令（round / phase / timers / hp / teamLp / echoBlessing / echoCurse / echoWord）自动落到房主或第一个存活真人。入口打开后它们走同一条已校验路径，无需另开协议。
+
+**测试**：`test/match/admin-spectator-commands.test.js`（观战管理员 funds + 目标干员召唤、隐身观战平台路由、普通观战仍 SPECTATOR）、`test/ui/adminGate.test.js`（观战/隐身观战可开 + 三份副本条件）、`test/ui/admin-tools-spectator.test.js`（hiddenWatch 判定与 `m.field`/`g.watch` 取值）。共 21 通过 / 0 失败。
+
+生效：`public/js` 改动玩家刷新页面即可；`mm/client.js` / `matchmaker/public/client.js` 由 matchmaker 提供，刷新页面即可；本修复不动 `server/**`，无需重启节点。

@@ -255,6 +255,14 @@ export function attachLpMeter(battle) {
     if (!e) return;
     const lpr = Number.isFinite(e.lpr) && e.lpr >= 0 ? e.lpr : 1;
     meter.lp += lpr;
+    // 2026-12-12（单人 boss：首领走到红门后不结束）：单人 boss / 隐藏核心没有第二个场去把共享血池打空，
+    // 首领漏过去就是这一局输了 —— 直接记满队伍的 LP，match 的 _checkFinalEnd 会在同一轮把对局判负，
+    // 不再空等加时扣血。双人场仍然只扣首领自己的 lpr（另一半还有机会打完）。
+    if (e.isBoss && (battle.kind === 'boss' || battle.kind === 'hidden')
+      && Array.isArray(battle.players) && battle.players.length === 1) {
+      const full = Number(battle.players[0] && battle.players[0].lpForBoss);
+      if (Number.isFinite(full) && full > meter.lp) meter.lp = full;
+    }
   }, { priority: -1000, owner: 'lpMeter' });
   const h2 = battle.on('lpLoss', (ctx) => {
     const n = Number(ctx && ctx.amount);
