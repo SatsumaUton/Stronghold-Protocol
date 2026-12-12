@@ -10698,6 +10698,6 @@ R15 `hp=11.192754`）。
 
 **其他指令**：`Match.applyTestCommand` 早已支持观战管理员 —— 玩家级指令（funds / chess / item / token / lp / bond / strategy / level / bounty / choice / echoProjection / shop）必须带 `targetId` 且不能指向自己；全局指令（round / phase / timers / hp / teamLp / echoBlessing / echoCurse / echoWord）自动落到房主或第一个存活真人。入口打开后它们走同一条已校验路径，无需另开协议。
 
-**测试**：`test/match/admin-spectator-commands.test.js`（观战管理员 funds + 目标干员召唤、隐身观战平台路由、普通观战仍 SPECTATOR）、`test/ui/adminGate.test.js`（观战/隐身观战可开 + 三份副本条件）、`test/ui/admin-tools-spectator.test.js`（hiddenWatch 判定与 `m.field`/`g.watch` 取值）。共 21 通过 / 0 失败。
+**测试**：`test/match/admin-spectator-commands.test.js`（观战管理员 funds + 目标干员召唤、隐身观战平台路由、普通观战仍 SPECTATOR）、`test/ui/adminGate.test.js`（观战/隐身观战可开 + 三份副本条件）、`test/ui/admin-tools-spectator.test.js`（hiddenWatch 判定与 `m.field`/`g.watch` 取值）。三个文件共 19 通过；连同相关 admin-bond / spectator / room-hidden-watch / deep-tab 共 35 通过 / 0 失败。
 
 生效：`public/js` 改动玩家刷新页面即可；`mm/client.js` / `matchmaker/public/client.js` 由 matchmaker 提供，刷新页面即可；本修复不动 `server/**`，无需重启节点。
