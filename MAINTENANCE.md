@@ -10884,12 +10884,12 @@ R15 `hp=11.192754`）。
 
 **实现**：
 - `server/match/match/echo.js`
-  - `echoBossScale()`：R16–R30 血 ×1.25/层（普通 ×1.20），R30 时 boss/普通 ≈1.845×；R31 起差距每层 ×1.00364（约 +0.36%，速度恒定），并在成长曲线之上再乘基础 8×（R30 约 14.76×，R92 约 18.5×），约 R1000 到 500× 后固定。999 不再作为曲线终点，超过 999 仍按同一速度增长。
+  - `echoBossScale()`：R16–R30 血 ×1.25/层（普通 ×1.20），R30 时基础比值 ≈1.845×；R31 起差距每层 ×1.00364（约 +0.36%，速度恒定），并在成长曲线之上再乘基础 8×（R30 实际 ≈14.76×，R92 ≈18.5×），约 R1000 到 500× 后固定。999 不再作为曲线终点，超过 999 仍按同一速度增长。
   - 血量软顶按普通曲线的锚点施加，再乘 boss/普通比例 —— 避免 boss 更早触顶、在 92/999 层被拉平。
-  - 新增 `ECHO_BOSS_HP_RATIO_STEP = 1.005`、`ECHO_BOSS_HP_RATIO_CAP = 500`；`ECHO_STAT_SAFETY_MAX` 1e10 → 1e13（否则约 R1250 又会被安全阀夹平）。
+  - 常量：`ECHO_BOSS_HP_RATIO_BASE = 8`、`ECHO_BOSS_HP_RATIO_STEP = 1.00364`、`ECHO_BOSS_HP_RATIO_CAP = 500`、`ECHO_BOSS_HIT_LIMIT_HITS = 60`；`ECHO_STAT_SAFETY_MAX` 1e10 → 1e13（否则约 R1250 又会被安全阀夹平）。
   - boss 攻击保持原 1.06/1.03 专用曲线（不随血量比例衰减）。
 - `server/match/match/echoPhase.js`
-  - `_echoHitLimitMul()`：限伤仍按普通深度曲线放大，但强制不超过当前单人 boss 血池 / 4（至少约 4 次满额命中），修复约 150 层以后「限伤 > boss 血池」导致限伤失效、可一击秒杀。
+  - `_echoHitLimitMul()`：限伤改为按 **boss 自己的血池** 计算 —— 单次有效命中最多约 boss 总血量的 1/60（约 60 次满额命中），不再跟普通曲线走（旧口径 R200 约 62 次、R999 却要 1125 次）。R15 隐藏核心仍按官方 300000。
 
 **测试**：`test/match/echo.test.js`、`echoFlow`、`echoDive.integration`、`echoWaves`、`echo-spec-rules` 共 149 通过；新增「基础 8× + 逐层匀速增长 + 约 R1000 到 500× 封顶」用例。
 
