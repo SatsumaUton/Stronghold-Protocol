@@ -10814,4 +10814,4 @@ R15 `hp=11.192754`）。
 
 **测试**：`test/match/echo-admin-blessing-details.test.js`（已持有 detail、名额满 → 排队 → 面板 → 投票弃旧发新、无可弃时的 detail）3 通过；连同 `echo-discard-curse`、`echo-altar-blessing-paths`、`echo-all-panels-freeze-clock`、`echo-client-parity` 共 22 通过；`admin-test-commands-extended`、`echo-blessings-effective`、`echo-public-list` 等亦通过。
 
-生效：`server/match/match/testCommands.js` + `server/match/match/echoPhase.js` 已分发 30 节点；**等待维护者批准后再重启节点**（本次改动属 `server/**`，刷新页面不生效）。
+生效：`server/match/match/testCommands.js` + `server/match/match/echoPhase.js` 已分发 30 节点，维护者批准后按 node-1…node-30 顺序滚动重启，全部 healthz 恢复；重启时间均晚于新文件 mtime。
