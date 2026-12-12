@@ -10856,3 +10856,4 @@ R15 `hp=11.192754`）。
 **测试**：`test/persist/restore-spectator.test.js` 3 通过（普通房 null experimental 恢复、恢复后的 Match 带观战席、强制 fallback 也保留观战席与 admin 标记）；`test/persist` 全量 169 通过。
 
 生效：`server/persist/lobbyState.js` 已分发；**等待维护者批准后重启节点**。
+**顺带修正分发**：节点上的 `public/css`、`public/i18n` 是共享 junction，指向 `D:\Stronghold-Protocol\shared\public\*`。§9.134 的 11 条祭坛文案此前只写进了 `repo-sync/public/i18n`，没有落到共享目录，线上其他语言会退回中文 msgid；本次已把四个语言包复制到 `shared/public/i18n`，静态文件即时生效，**不需要重启**。
