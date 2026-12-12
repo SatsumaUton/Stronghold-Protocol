@@ -329,6 +329,19 @@ export function castPhase(e) {
   return 'start';
 }
 
+/**
+ * A kit's semantic mark that has an official *mark* prefab in `index.json`:
+ *   - Logos 「语汇演化」 (`logosLexicon`): the T1 extra hit's official `logos_talent_hit_01` on the target
+ *     (and its `logos_talent_start_01` on Logos). `logos_talent_debuff_01` is T2's RES debuff, not this hit.
+ *   - Mantra S3 授予麻痹 (`mantraGrant`): `mantra_mark_01` on every enemy in her range.
+ * The kit fx used to fall through to the procedural `!` placeholder. These prefabs are loops in the official
+ * file; play them as one-shots (`follow`) so they self-expire even if the target dies before a later refresh.
+ */
+const SIM_MARK_PREFABS = Object.freeze({
+  logosLexicon: 'logos_talent_hit_01',
+  mantraGrant: 'mantra_mark_01',
+});
+
 export class SkillFx {
   /** @param {import('./wiring.js').FxWiring} w */
   constructor(w) {
@@ -1338,6 +1351,28 @@ export class SkillFx {
     if (kind === 'summon') this._noteClosurToken(extra);
     else if (kind === 'shield') this._mcnistTokenBuff(extra);
     if (!this.active()) return false;
+    // 官方 mark prefab：优先画它，不要让下面的程序化 `!` 占位符顶替。
+    const markKey = SIM_MARK_PREFABS[kind];
+    if (markKey && this.w.ofx.lib.has(markKey)) {
+      const ids = kind === 'mantraGrant' && Array.isArray(extra.targets)
+        ? extra.targets
+        : [kind === 'logosLexicon' ? extra.target : extra.id];
+      let drew = false;
+      // Logos's T1 also casts its start effect on him (the official projectile carries start + hit).
+      if (kind === 'logosLexicon') {
+        const owner = this.w.view(extra.id);
+        if (owner && this.w.playOn('logos_talent_start_01', owner, { follow: true })) drew = true;
+      }
+      for (const id of ids) {
+        const v = this.w.view(id);
+        if (!v) continue;
+        // one-shot of the official loop: follows the target and ends by its TTL / the effect cap.
+        if (this.w.playOn(markKey, v, { follow: true })) drew = true;
+      }
+      // Even when the budget dropped the spawn, claim the fx: a misleading `!` is worse than no marker.
+      void drew;
+      return true;
+    }
     const now = this.w.ofx.time;
     // a skill start cast with every charge stored (the kit's `charged`: 卡涅利安) — the `[eff_cond]` state (_cond)
     if (extra.charged === true && extra.id != null) { const C = this.units.get(extra.id); if (C) C.charged = true; }

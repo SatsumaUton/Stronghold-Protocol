@@ -187,7 +187,8 @@ export default {
       const foes = battle.enemies.filter((e) => e.alive && !e.hidden && set && tileIn(e, set));
       if (!foes.length) return;
       st.grants--;
-      battle.fx('mantraGrant', { x: unit.x, y: unit.y, id: unit.id, n: foes.length });
+      // `targets` is visual only: the official `mantra_mark_01` is played on every enemy she marks.
+      battle.fx('mantraGrant', { x: unit.x, y: unit.y, id: unit.id, n: foes.length, targets: foes.map((e) => e.id) });
       for (const e of foes) givePalsy(battle, unit, e, Math.max(1, Math.floor(num(b3.per_active, 1))));
     }
 

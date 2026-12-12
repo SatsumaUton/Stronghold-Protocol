@@ -3779,7 +3779,7 @@
       {
         "path": "server/sim/content/kits/ops/op-mantra.js",
         "baseExists": true,
-        "customBytes": 19726
+        "customBytes": 19859
       },
       {
         "path": "server/sim/content/kits/ops/op-mcnist.js",
@@ -6925,7 +6925,7 @@
       {
         "path": "public/js/render/vfx/skillfx.js",
         "baseExists": true,
-        "customBytes": 152571
+        "customBytes": 154390
       },
       {
         "path": "public/js/render/vfx/skills.js",
@@ -7898,7 +7898,7 @@
       {
         "path": "public/js/render/vfx/skillfx.js",
         "baseExists": true,
-        "customBytes": 152571
+        "customBytes": 154390
       },
       {
         "path": "public/js/render/vfx/system.js",

@@ -10755,3 +10755,21 @@ R15 `hp=11.192754`）。
 **测试**：`test/ui/admin-storage-pagination.test.js`（查询不再带 LIMIT 20、排序稳定、账号数去重、前端分页仍在）。
 
 生效：`matchmaker/account.cjs` 由 matchmaker 进程提供，**重启 matchmaker** 后生效；不涉及 30 个游戏节点。
+
+### 9.129 标记特效退化成「!」（2026-12-12）
+
+维护者：`那为什么标记特效没有被画出来，而是变成了！检查并处理`。
+
+**根因**：`public/js/render/fx/simfx.js` 的 `case 'mark'` 是**程序化兜底**，会给没有官方绑定的 `a:'mark'` 事件画一个「!」。Logos 的「语汇演化」(`logosLexicon`) 和 Mantra 的 `mantraGrant` 当初没有接进官方特效层，所以每次都落到这个兜底；它们不是伤害数字，也不是限伤。
+
+**核对官方资源**（`shared/assets/local/fx/index.json`）：
+- Logos T1 的 `projectile_chr_logos_t` 带 `logos_talent_start_01`（Logos 身上）+ `logos_talent_hit_01`（命中目标）；`logos_talent_debuff_01` 是 T2 的 RES 减益，不是这次额外伤害。
+- Mantra 天赋 2 的资源是 `mantra_mark_01`（`unclassified`，之前没有任何客户端绑定）。
+
+**修复**：
+- `public/js/render/vfx/skillfx.js` 新增 `SIM_MARK_PREFABS`：`logosLexicon → logos_talent_hit_01`（并在 Logos 身上补 `logos_talent_start_01`）、`mantraGrant → mantra_mark_01`；用 `playOn(..., { follow: true })` 跟随目标播放，官方层返回 `true` 后就不再落「!」兜底。
+- `server/sim/content/kits/ops/op-mantra.js` 的 `mantraGrant` 事件补 `targets: foes.map(e => e.id)`（纯视觉字段），让客户端能在每只被标记的敌人身上播放 `mantra_mark_01`，而不是只在 Mantra 脚下画一个标记。
+
+**测试**：`test/render/vfx-mark-prefab.test.js`（映射、playOn、targets），`test/content/op_logos.test.js` + `op_mantra.test.js` 共 48 通过。限伤仍由 `leaderHitCancelled` 处理，`hitCap` 仍然什么都不画，不会变成「!」。
+
+生效：`server/sim/**` + `public/js/**` 分发 30 节点并滚动重启；客户端刷新。
