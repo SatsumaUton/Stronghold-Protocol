@@ -10844,3 +10844,15 @@ R15 `hp=11.192754`）。
 **测试**：`test/match/echo-admin-altar.test.js` 6 通过（解析、图鉴 id、团队 / 个人效果、祝福弃选、失败原因、普通房拒绝与页签）；连同 `admin-test-commands-extended`、`echo-codex`、`echo-admin-blessing-details` 共 18 通过。
 
 生效：`server/**` + `shared/**` + `public/**` 改动已分发 30 节点；**等待维护者批准后再重启节点**（`server/**` 刷新页面不生效，前端部分刷新即可）。
+
+### 9.135 观战玩家重启后回到对局（2026-12-12）
+
+维护者：观战玩家重启后不能像对局中的玩家一样继续在房间里观战。
+
+**根因**：普通房没有实验选项时 `room.experimental` 是 `null`，存档里的 `experimental` 也是 `null`；`roomFrom()` 的 `isExperimental(null)` 不成立，普通房全部走 `fallbackRoom()`。fallback 会恢复玩家座位，但旧代码把 `room.spectators` 直接清空 —— 玩家回来了，观战席却没了。对局中的玩家不受影响，所以只有观战者看起来「掉出对局」。
+
+**修复**：`fallbackRoom()` 现在按会话恢复观战席（只恢复仍在本房间的 `sessions`），并保留 `admin` / `owner` 标记，与 `roomFrom()` 同口径；没有可恢复的观战者时才为空。`roomFrom()` 的严格校验（`experimental` 必须是完整对象）保持不变，普通房的 fallback 路径不变，避免影响既有座位 / 对局恢复语义。
+
+**测试**：`test/persist/restore-spectator.test.js` 3 通过（普通房 null experimental 恢复、恢复后的 Match 带观战席、强制 fallback 也保留观战席与 admin 标记）；`test/persist` 全量 169 通过。
+
+生效：`server/persist/lobbyState.js` 已分发；**等待维护者批准后重启节点**。

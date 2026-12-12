@@ -468,7 +468,7 @@ export function restoreLobby({ doc, registry, lobby, now = Date.now(), log = nul
   }
   for (const r of Array.isArray(doc.rooms) ? doc.rooms : []) {
     try {
-      const room = roomFrom(r, restored, lobby, now) || fallbackRoom(r, lobby, now);
+      const room = roomFrom(r, restored, lobby, now) || fallbackRoom(r, restored, lobby, now);
       if (!room) { out.dropped++; continue; }
       // ★ 2026-11-29（维护者：保存中的深潜房重启后就消失）：**读档回来的房间一律先冻结**。
       //   原因：启动时注册表是空的，roomFrom 会把「会话没回来」的座位全部标成 left —— 于是
@@ -606,7 +606,7 @@ function roomFrom(r, sessions, lobby, now) {
 
 
 /** 参考版的 roomFrom 校验太严：这里用最少字段重建房间，保证重启后能回到原房间。 */
-function fallbackRoom(r, lobby, now) {
+function fallbackRoom(r, sessions, lobby, now) {
   try {
     const room = new Room(r.code, r.mode, r.difficulty, Number.isFinite(r.createdAt) ? r.createdAt : now,
       typeof r.version === 'string' && r.version ? r.version : undefined);
@@ -665,7 +665,12 @@ function fallbackRoom(r, lobby, now) {
     });
     const humans = typeof room.activeHumans === 'function' ? room.activeHumans() : [];
     if (humans.length) room.hostId = r.hostId && humans.some((s) => s.playerId === r.hostId) ? r.hostId : humans[0].playerId;
-    room.spectators = [];
+    // 2026-12-12：fallback 也要把观战席带回来（普通房没有实验选项时走这里）。
+    // 只恢复「会话还在本房间」的观战者，身份与 admin / owner 标记和 roomFrom 同口径。
+    room.spectators = (Array.isArray(r.spectators) ? r.spectators : [])
+      .filter((s) => plain(s) && sessions.get(s.playerId)?.roomCode === r.code && !room.seatOf(s.playerId))
+      .map((s) => ({ playerId: s.playerId, name: String(s.name || ''), connected: false,
+        ...(s.admin === true ? { admin: true } : {}), ...(s.owner ? { owner: true } : {}) }));
     console.log('[persist] room ' + r.code + ' restored by fallback');
     return room;
   } catch (e) {

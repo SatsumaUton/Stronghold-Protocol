@@ -292,7 +292,7 @@ export function AdminTools({ open, onClose, anchor = null }) {
       return;
     }
     const finalArgs = { ...(args || {}) };
-    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection','shop']);
+    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection','echoAltar','shop']);
     if (effectiveTarget && effectiveTarget !== myId && PLAYER_SCOPED.has(cmd)) finalArgs.targetId = effectiveTarget;
     if (isSpectatorAdmin && PLAYER_SCOPED.has(cmd) && !finalArgs.targetId) {
       const why = '请先选择要修改的房间玩家（观战管理员不能修改自己）';
@@ -650,19 +650,21 @@ export function AdminTools({ open, onClose, anchor = null }) {
           { id: 'curse', name: '诅咒', cmd: 'echoCurse', section: 'curse' },
           { id: 'word', name: '侵蚀词条', cmd: 'echoWord', section: 'word' },
           { id: 'projection', name: '盟约投影', cmd: 'echoProjection', section: 'projection' },
+          // 深渊祭坛商品（2026-12-12）：直接发效果，不走购买 / 上架 / 限购。
+          { id: 'altar', name: '深渊祭坛', cmd: 'echoAltar', section: 'altar' },
         ];
         const cur = KINDS.find((k) => k.id === echoKind) || KINDS[0];
         const section = codex ? codex.find((x) => x.id === cur.section) : null;
         const items = (section && Array.isArray(section.items) ? section.items : []).filter((it) => it && it.id);
         return html`
-          <div class="admintools__tabs" style="grid-template-columns: repeat(4, 1fr)">
+          <div class="admintools__tabs admintools__tabs--wide">
             ${KINDS.map((k) => html`<button key=${k.id} type="button"
               class=${`admintools__tab${echoKind === k.id ? ' is-on' : ''}`}
               onClick=${() => setEchoKind(k.id)}>${k.name}</button>`)}
           </div>
-          <div class="admintools__funds">
+          ${cur.cmd === 'echoAltar' ? html`<p class="admintools__note">${t('免费发给选中玩家，不受上架与限购限制。生命 / 刷新 / 部署位 / 取钱等个人商品用选中的玩家；强化、祝福类作用于全队。')}</p>` : html`<div class="admintools__funds">
             <button type="button" disabled=${!!busy} onClick=${() => send(cur.cmd, { clear: true }, `${cur.name}：全部清除`)}>${t('全部清除')}</button>
-          </div>
+          </div>`}
           <input class="admintools__search" value=${q} onInput=${(e) => setQ(e.target.value)}
             placeholder=${t('搜索…')} aria-label=${t('搜索')} />
           <div class="admintools__list">

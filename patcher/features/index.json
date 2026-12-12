@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 2647
+        "customBytes": 2467
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -1382,7 +1382,7 @@
       {
         "path": "server/match/match/echoCodex.js",
         "baseExists": false,
-        "customBytes": 9473
+        "customBytes": 9608
       },
       {
         "path": "server/match/match/echoConfig.js",
@@ -1512,7 +1512,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 32998
+        "customBytes": 35107
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -2044,7 +2044,7 @@
       {
         "path": "server/match/match/echoCodex.js",
         "baseExists": false,
-        "customBytes": 9473
+        "customBytes": 9608
       },
       {
         "path": "server/match/match/echoConfig.js",
@@ -2174,7 +2174,7 @@
       {
         "path": "server/match/match/testCommands.js",
         "baseExists": true,
-        "customBytes": 32998
+        "customBytes": 35107
       },
       {
         "path": "server/match/match/unitePhase.js",
@@ -2344,7 +2344,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 48587
+        "customBytes": 49176
       },
       {
         "path": "server/persist/node.js",
@@ -5071,7 +5071,7 @@
       {
         "path": "shared/testMode.js",
         "baseExists": true,
-        "customBytes": 14042
+        "customBytes": 14405
       },
       {
         "path": "shared/titles.js",
@@ -5351,7 +5351,7 @@
       {
         "path": "public/js/ui/adminTools.js",
         "baseExists": false,
-        "customBytes": 51239
+        "customBytes": 51664
       },
       {
         "path": "public/js/ui/aiTakeover.js",
@@ -6226,7 +6226,7 @@
       {
         "path": "public/js/ui/testAudit.js",
         "baseExists": true,
-        "customBytes": 4849
+        "customBytes": 5901
       },
       {
         "path": "public/js/ui/testConsole.js",
@@ -7853,22 +7853,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 334895
+        "customBytes": 333681
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 388139
+        "customBytes": 386727
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 374218
+        "customBytes": 372838
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 320270
+        "customBytes": 319142
       },
       {
         "path": "public/js/assets.js",
@@ -8418,7 +8418,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 48587
+        "customBytes": 49176
       },
       {
         "path": "server/persist/persister.js",
