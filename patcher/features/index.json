@@ -1367,7 +1367,7 @@
       {
         "path": "server/match/match/echoBlessing.js",
         "baseExists": false,
-        "customBytes": 34551
+        "customBytes": 34934
       },
       {
         "path": "server/match/match/echoBoard.js",
@@ -1407,7 +1407,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 266648
+        "customBytes": 266963
       },
       {
         "path": "server/match/match/echoProjection.js",
@@ -2029,7 +2029,7 @@
       {
         "path": "server/match/match/echoBlessing.js",
         "baseExists": false,
-        "customBytes": 34551
+        "customBytes": 34934
       },
       {
         "path": "server/match/match/echoBoard.js",
@@ -2069,7 +2069,7 @@
       {
         "path": "server/match/match/echoPhase.js",
         "baseExists": false,
-        "customBytes": 266648
+        "customBytes": 266963
       },
       {
         "path": "server/match/match/echoProjection.js",

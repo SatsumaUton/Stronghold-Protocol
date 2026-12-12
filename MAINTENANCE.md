@@ -10878,3 +10878,22 @@ R15 `hp=11.192754`）。
 生效：`server/match/match/echoPhase.js`、`server/match/match/testCommands.js`、`public/js/ui/echoBlessing.js` 已分发；**等待维护者批准后重启节点**（前端刷新即生效）。
 
 
+### 9.137 深潜返场 boss 血量曲线 / 限伤口径（2026-12-12）
+
+维护者：返场 boss 后期仍会被一击或几秒内打掉；同时要求 boss 与普通怪的血量差距继续拉大，但增长要平缓，且不要到 999 层就变成顶点。
+
+**实现**：
+- `server/match/match/echo.js`
+  - `echoBossScale()`：R16–R30 血 ×1.25/层（普通 ×1.20），R30 时 boss/普通 ≈1.845×；R31 起差距每层 ×1.005（+0.5%，速度恒定），约 R1154 到 500× 后固定。999 不再作为曲线终点，超过 999 仍按同一速度增长。
+  - 血量软顶按普通曲线的锚点施加，再乘 boss/普通比例 —— 避免 boss 更早触顶、在 92/999 层被拉平。
+  - 新增 `ECHO_BOSS_HP_RATIO_STEP = 1.005`、`ECHO_BOSS_HP_RATIO_CAP = 500`；`ECHO_STAT_SAFETY_MAX` 1e10 → 1e13（否则约 R1250 又会被安全阀夹平）。
+  - boss 攻击保持原 1.06/1.03 专用曲线（不随血量比例衰减）。
+- `server/match/match/echoPhase.js`
+  - `_echoHitLimitMul()`：限伤仍按普通深度曲线放大，但强制不超过当前单人 boss 血池 / 4（至少约 4 次满额命中），修复约 150 层以后「限伤 > boss 血池」导致限伤失效、可一击秒杀。
+
+**测试**：`test/match/echo.test.js`、`echoFlow`、`echoDive.integration`、`echoWaves`、`echo-spec-rules` 共 149 通过；新增「缓慢匀速增长 + 约 R1154 到 500× 封顶（999 不是终点）」用例。
+
+**同时下发**：`public/js/ui/adminTools.js` 的「机变 / 商店按 id 选择」前端改动（此前未下发的那份）。
+
+**生效**：`server/**` 已分发 30 节点（复检 0 处差异）；**由维护者自行重启节点**后生效。前端刷新即可。
+
