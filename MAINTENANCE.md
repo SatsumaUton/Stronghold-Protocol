@@ -10660,3 +10660,6 @@ R15 `hp=11.192754`）。
 
 **根因（KUXB 实测，2026-12-12）**：玩家的小艾版图层数极高；`server/match/fields.js` 的临时层校验用固定公式 `8 × 击杀 + 200`，把「多功能补给」这类按载体/盟约分别封顶、在深潜里能堆到几千的合法临时层判成 `temp layers`，于是客户端结果被拒 → 服务端复算；复算慢/被同场存活上限截断，就表现成「619/619 全打完但不结束」。只有带这类高层配置的 KUXB 触发，其他房不会。
 修正：深潜（`layerCapOff`）的临时层上限直接放到账本硬顶 **10000**；普通房仍用 8×击杀+200。`layerAllowanceOf` 的「无上限特质」现在把**整条阵容的盟约**都标成 Infinity（以前只标已经进 `out` 的，空表时等于没标）。
+
+**「不出怪」与多房间复发（2026-12-12 追查）**：日志里 `spawnEnemy failed ... refused` 的键都是 `spawnChildren` 产生的**运行时召唤物/分裂子体**。`_processSpawns` 的 `maxAliveEnemies` 检查数的是 `aliveEnemies()`（包含召唤物），召唤师把位置塞满后，**排程序的整波怪就再也出不来**；同时客户端/服务端在召唤物边界上会差一只，结算被判 `counts`，又触发复算。现在深潜的排程序预算只数 `inTotal` 的怪（`_scheduledAlive()`），运行时召唤单独给 120 的硬余量并且**不再打错误日志**；普通模式仍走原来的 600 总上限。
+日志里 `rejected client result (temp layers)` 也不只 KUXB：GLMK、DJEM、XGYZ、QMLV、LLHL 等房间都有；`layerCapOff` 的 10000 上限对所有深潜房生效，不只是 KUXB。

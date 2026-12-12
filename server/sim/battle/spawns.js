@@ -72,13 +72,23 @@ export class BattleSpawns {
     while (this._pending.length && released < perTick) { // loop-cap: pending spawn queue
       const p = this._pending[0];
       if (!catchUp && p.time > now) break;
-      // Deep echo's total can be thousands; keep at most `maxAliveEnemies` alive and let the rest wait in the
-      // queue. The loop stops before shifting, so the queued spawns keep their order and are never lost.
-      if (this.aliveEnemies().length >= this.maxAliveEnemies) break;
+      // Deep echo's total can be thousands; keep at most `maxAliveEnemies` **scheduled** enemies alive and let the
+      // rest wait in the queue. Runtime summons (content children, tag/!inTotal) are not part of this budget:
+      // counting them here let a summoner fill the cap and starve the whole wave ("不出怪"). The loop stops before
+      // shifting, so the queued spawns keep their order and are never lost.
+      const live = echo ? this._scheduledAlive() : this.aliveEnemies().length;
+      if (live >= this.maxAliveEnemies) break;
       this._pending.shift();
       this._safe(() => this.spawnEnemy(p.enemyKey, { ...p, _precounted: p.precounted, _scheduled: true }), 'spawnEnemy');
       released++;
     }
+  }
+
+  /** Alive enemies that belong to the scheduled wave (the HUD's own list), not runtime summons/parts. */
+  _scheduledAlive() {
+    let n = 0;
+    for (const e of this.enemies) if (e.alive && e.kind !== 'device' && e.inTotal) n++;
+    return n;
   }
 
   _routeFor(idx, explicit = null, def = null) {
@@ -131,7 +141,19 @@ export class BattleSpawns {
    * sourcePlayerId, ownerPlayerId, bounty:{coins,ownerPlayerId}, countInTotal, inTotal }
    */
   spawnEnemy(enemyKey, opts = {}) {
-    if (this.enemies.length >= this.maxAliveEnemies && this.aliveEnemies().length >= this.maxAliveEnemies) {
+    const echo = this.flags?.echoSpawnCatchUp === true;
+    if (echo) {
+      // 2026-12-12（玩家：别的房也会、还有不出怪）：深潜的出怪预算只数**排程序的怪**。召唤物/分裂子体
+      // 以前也占这个上限，结果召唤师把 240 个位置塞满，整波计划怪再也出不来（「不出怪」），而且客户端
+      // 与服务端在边界上会一只之差 → 结算被判 counts。现在：
+      //   * 排程序的怪：`_processSpawns` 用 `_scheduledAlive()` 控制；这里只做一次复核；
+      //   * 运行时召唤：单独给 120 的硬余量，超了静默拒绝（不再打错误日志，也不是「这一波出不来」）。
+      if (opts._scheduled === true) {
+        if (this._scheduledAlive() >= this.maxAliveEnemies) return null;
+      } else if (this.aliveEnemies().length >= this.maxAliveEnemies + 120) {
+        return null;
+      }
+    } else if (this.enemies.length >= this.maxAliveEnemies && this.aliveEnemies().length >= this.maxAliveEnemies) {
       this._handlerError('spawnEnemy', null, new Error(`more than ${this.maxAliveEnemies} living enemies; spawn of ${enemyKey} refused`));
       return null;
     }

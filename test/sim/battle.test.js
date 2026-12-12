@@ -717,4 +717,19 @@ test('deep echo spawn queue: paced per tick and pulled forward when the field is
   assert.ok(parts.runUntil(() => parts.hooks.enemyLeak.length > 0, 20), 'the counted walker leaks');
   assert.ok(parts.runUntil(() => parts.b.finished, 10), 'an uncounted part must not hold the clear');
   assert.equal(parts.result().reason, 'cleared');
+
+  // ⑤ 2026-12-12（玩家：「还有不出怪的情况」）：运行时召唤物/分裂子体不能占满排程序怪的名额。
+  const starved = makeBattle({
+    defs: { enemies: { enemy_walker: walker({ hp: 1 }), enemy_part: enemyRec({ key: 'enemy_part', hp: 1e9, speed: 0 }) } },
+    players: [{ playerId: 'P', side: 'L', units: [] }],
+    enemies: [{ key: 'enemy_walker', time: 0, count: 5 }],
+    flags: { maxAliveEnemies: 5, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none', autoFinish: false,
+    setup: (b) => b.on('battleStart', () => {
+      for (let i = 0; i < 5; i++) b.spawnEnemy('enemy_part', { tag: 'part', pos: [3, 5 + i] });
+    }),
+  });
+  starved.step();
+  const scheduled = starved.b.aliveEnemies().filter((e) => e.inTotal);
+  assert.ok(scheduled.length >= 2, `the scheduled wave must spawn despite 5 runtime parts (got ${scheduled.length})`);
+  assert.equal(starved.b.aliveEnemies().filter((e) => !e.inTotal).length, 5, 'the runtime parts are still there');
 });
