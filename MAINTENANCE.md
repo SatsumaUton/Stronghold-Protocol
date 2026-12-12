@@ -10871,6 +10871,8 @@ R15 `hp=11.192754`）。
 - 客户端弃选卡片显示 `×N`；HUD / 房间情报本来就用合并后的 `echo.blessings`，无需改。
 - 三选一 / 祭坛 / 管理员工具都走同一套发放逻辑，数值规则不变（仍是 2 层、2 只召唤物）。
 
-**测试**：`test/match/echo-blessing-cap.test.js` 新增 2 条（2 层只占 1 槽、满槽可叠第 2 层；弃选只列一次、投它丢全部层数并腾槽）；`echo-admin-blessing-details.test.js` 新增管理员叠层 1 条；连同弃选 / 祭坛 / 客户端一致性等共 42 通过。
+**测试**：`test/match/echo-blessing-cap.test.js` 新增 3 条（2 层只占 1 槽、满槽可叠第 2 层；弃选只列一次、投它丢全部层数并腾槽；三选一替换选第 2 层不弹弃选）；`echo-admin-blessing-details.test.js` 新增管理员叠层 1 条；连同弃选 / 祭坛 / 面板暂停 / 客户端一致性等共 48 通过。
 
 生效：`server/match/match/echoPhase.js`、`server/match/match/testCommands.js`、`public/js/ui/echoBlessing.js` 已分发；**等待维护者批准后重启节点**（前端刷新即生效）。
+
+
