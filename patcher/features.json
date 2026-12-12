@@ -547,6 +547,7 @@
         "server/match/bondsMeta.js",
         "server/match/choices.js",
         "server/match/effectsMeta.js",
+        "server/match/fields.js",
         "server/match/gamedata.js",
         "server/match/host/entry.js",
         "server/match/host/proxy.js",

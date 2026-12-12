@@ -642,7 +642,7 @@ function layerAllowanceOf(p, gd) {
       if (given && given.eventType === 'IN_BATTLE') credit(given, units.length, raises);
     }
   }
-  if (extra) for (const b of out.keys()) out.set(b, Infinity);
+  if (extra) for (const b of new Set([...out.keys(), ...lineup])) out.set(b, Infinity);
   return out;
 }
 
@@ -906,7 +906,13 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
         // [ASSUMED] a sanity bound, not a proof (round 83, the PR #923 review): a modified client could report up to the
         // ledger's 10000 and a later 联防 would fight with them. At most 8 per counted knock-out (乌萨斯 at 6 members 4 +
         // 塔露拉 精锐 4) plus 200 for the battle-start and equipment sources (烈夏 +8 a copy, 多功能补剂 up to 24 a copy).
-        const tempBound = Math.min(1e4, TEMP_LAYERS_PER_KO * p.killed + TEMP_LAYERS_FLAT);
+        // 2026-12-12（KUXB 的「temp layers」误拒）：深渊回响解除层数上限，像「多功能补给」这种按
+        // 载体/盟约分别封顶的装备会把临时层数堆到几千；8×击杀+200 的固定公式会误杀合法结果，服务端复算
+        // 又慢又可能被同场存活上限截断，最终表现成「全打完不结束」。深潜（layerCapOff）直接放到临时层账本的
+        // 硬上限 10000；普通模式仍用原来的 8×击杀+200。
+        const tempBound = spec.flags?.layerCapOff === true
+          ? 1e4
+          : Math.min(1e4, TEMP_LAYERS_PER_KO * p.killed + TEMP_LAYERS_FLAT);
         for (const [bondId, rawN] of Object.entries(p.tempLayerGains)) {
           const n = Math.floor(Number(rawN));
           if (!finiteIn(n, 0, tempBound)) return bad('temp layers');

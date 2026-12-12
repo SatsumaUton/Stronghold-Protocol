@@ -185,6 +185,15 @@ test('validation: implausible client results are rejected and replaced by the se
   assert.equal(bad((r) => { r.perPlayer.p.unitsEnd[0].hpPct = 2; }).reason, 'unit state');
   const noLayers = buildBattleSpec({ ...spec, kind: 'unite', flags: { layerGainsEnabled: false } });
   assert.equal(validateClientResult(noLayers, ok, {}).reason, 'layers disabled');
+  // 2026-12-12 KUXB: deep echo lifts the layer cap; its temporary ledger (hard max 1e4) must not be judged by the
+  // normal room's 8-per-kill + 200 bound (which rejected a legitimate high-layer board as 'temp layers').
+  const tempOk = JSON.parse(JSON.stringify(ok));
+  tempOk.perPlayer.p.layerGains = {};
+  tempOk.perPlayer.p.tempLayerGains = { yanShip: 9000 };
+  const echoSpec = { ...spec, flags: { layerGainsEnabled: true, layerCapOff: true } };
+  const gdMock = { bond: (id) => (id === 'yanShip' ? {} : null), chess: () => null, garrison: () => null, token: () => null, item: () => null };
+  assert.equal(validateClientResult(spec, tempOk, { gd: gdMock }).reason, 'temp layers', 'normal rooms keep the tight bound');
+  assert.equal(validateClientResult(echoSpec, tempOk, { gd: gdMock }).ok, true, 'echo accepts up to the temporary ledger cap');
   // a structurally broken payload never reaches the match (protocol validator)
   assert.notEqual(validateC2S({ t: 'b.result', battleId: 'x', result: { ...ok, perPlayer: {} } }), null);
   assert.notEqual(validateC2S({ t: 'b.result', battleId: 'x', result: { ...ok, reason: 'won' } }), null);

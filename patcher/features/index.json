@@ -8176,6 +8176,11 @@
         "customBytes": 51544
       },
       {
+        "path": "server/match/fields.js",
+        "baseExists": false,
+        "customBytes": 56529
+      },
+      {
         "path": "server/match/gamedata.js",
         "baseExists": true,
         "customBytes": 39264
