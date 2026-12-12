@@ -1631,3 +1631,7 @@ The button and shortcut permit Ready with pending overflow after a confirmation 
 will be destroyed on battle entry; summons return next prep. Funds and unused-command reminders share the same
 dialog. Muting the command reminder never suppresses the overflow warning. Source: official multiplayer Ultimate
 screenshots supplied 2026-11-27.
+
+### Boss round hit-limit notice (2026-12-12)
+
+While the round is a Final Assault / Hidden Core — or, in 深渊回响, a boss / hidden-core round — a small floating card at the top right of the field names the round's single-hit limit: `shared/constants.js BOSS_HIT_LIMIT` normally, or the dive's effective `m.public.echo.hitLimit`. It says that a hit at or above the limit is cancelled (0 damage), not clamped to it, and shows "off" when the limit is 0. It stays for the round, hides on settlement and result, and its close button hides it until the next boss round; normal rounds show nothing. `ui/bossHitLimit.js`, styles in `css/screens/match-popups.css`. Presentation only — no simulation or damage rule changes.

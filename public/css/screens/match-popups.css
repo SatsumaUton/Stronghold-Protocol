@@ -139,3 +139,40 @@
 @media (prefers-reduced-motion: reduce) {
   .mpop *, .mpop.is-leaving .mpop__panel, .mpop.is-leaving .mpop__line, .mpop.is-leaving .mpop__bot { animation: none; }
 }
+
+/* ---- boss round hit-limit notice (js/ui/bossHitLimit.js) ------------------------------------------------
+   A small floating card on the right, under the top bar, while the round is a Final Assault / Hidden Core
+   (or a 深渊回响 boss round). It names the round's single-hit limit: a hit reaching it is cancelled (0
+   damage), not clamped. It stays for the round; the button hides it until the next boss round. The report
+   sits above the field (z-index 5) but under the round plates (--z-banner), so a boss plate still covers it
+   when it opens. */
+.bhlimit { position: fixed; right: .32rem; top: 1.04rem; z-index: 5; display: flex; align-items: flex-start; gap: .1rem;
+  max-width: 3.2rem; padding: .1rem .36rem .1rem .12rem; pointer-events: auto; color: var(--text-hi);
+  background: linear-gradient(135deg, rgba(14, 18, 18, .94), rgba(30, 22, 16, .94));
+  border: 1px solid rgba(255, 138, 42, .5); border-left: .04rem solid var(--orange-hi, #ff8a2a);
+  box-shadow: 0 .08rem .3rem rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(255, 255, 255, .04);
+  animation: bhlimit-in 220ms var(--ease-out) both; }
+.bhlimit.is-off { border-color: rgba(160, 170, 170, .4); border-left-color: var(--text-dim, #8d9494); }
+.bhlimit__ico { flex: none; display: grid; place-items: center; width: .3rem; height: .3rem; color: var(--orange-hi, #ff8a2a); }
+.bhlimit__ico .icon { width: .28rem; height: .28rem; }
+.bhlimit.is-off .bhlimit__ico { color: var(--text-dim, #8d9494); }
+.bhlimit__body { display: flex; flex-direction: column; gap: .02rem; min-width: 0; }
+.bhlimit__k { font-size: calc(.13 * var(--t)); line-height: 1.2; letter-spacing: .08em; color: var(--text-md); }
+.bhlimit__v { font-family: var(--font-display); font-size: calc(.3 * var(--t)); line-height: 1.05; color: var(--gold); }
+.bhlimit.is-off .bhlimit__v { color: var(--text-hi); }
+.bhlimit__n { font-size: calc(.11 * var(--t)); line-height: 1.35; color: var(--text-md); }
+.bhlimit__x { position: absolute; top: .02rem; right: .02rem; display: grid; place-items: center; width: .28rem; height: .28rem;
+  padding: 0; border: 0; background: none; color: var(--text-dim, #8d9494); cursor: pointer; }
+.bhlimit__x:hover { color: var(--text-hi); }
+.bhlimit__x .icon { width: .18rem; height: .18rem; }
+@keyframes bhlimit-in { from { opacity: 0; transform: translateY(-6px); } }
+@media (max-width: 767px) {
+  .bhlimit { top: .82rem; right: .12rem; max-width: 2.7rem; }
+}
+@media (max-width: 520px) {
+  .bhlimit { top: .74rem; max-width: 2.3rem; padding-right: .3rem; }
+  .bhlimit__n { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bhlimit { animation: none; }
+}

@@ -10815,3 +10815,17 @@ R15 `hp=11.192754`）。
 **测试**：`test/match/echo-admin-blessing-details.test.js`（已持有 detail、名额满 → 排队 → 面板 → 投票弃旧发新、无可弃时的 detail）3 通过；连同 `echo-discard-curse`、`echo-altar-blessing-paths`、`echo-all-panels-freeze-clock`、`echo-client-parity` 共 22 通过；`admin-test-commands-extended`、`echo-blessings-effective`、`echo-public-list` 等亦通过。
 
 生效：`server/match/match/testCommands.js` + `server/match/match/echoPhase.js` 已分发 30 节点，维护者批准后按 node-1…node-30 顺序滚动重启，全部 healthz 恢复；重启时间均晚于新文件 mtime。
+
+### 9.133 boss 回合悬浮限伤提示（2026-12-12）
+
+维护者要求：到达 boss 回合时用悬浮提示框告诉玩家本回合限伤是多少。
+
+**实现**：
+- 新增 `public/js/ui/bossHitLimit.js`（`isBossRoundPub` / `bossHitLimitOf` / `exactHitLimit` + `BossHitLimit` 组件），在对局页 `public/js/screens/game.js` 挂到 HUD 上：右上角悬浮，随 boss 回合出现，可手动关闭，SETTLE / RESULT 自动隐藏，下一次 boss 回合重新出现。
+- 普通模式：`pub.round === pub.bossRound` 或 `=== pub.hiddenRound` → `BOSS_HIT_LIMIT`（300000）。深渊回响：`pub.echo.bossRound` → `pub.echo.hitLimit`（服务端已按深度算好倍率；0 = 管理员关闭，显示「已关闭」）。普通回合不显示。
+- 文案说明官方规则：单次伤害达到或超过限值会被**取消**（0 伤害），不是只扣到上限；四个语言包补齐 5 条 msgid。
+- 样式在 `public/css/screens/match-popups.css`（`.bhlimit`），窄屏收窄并隐藏说明文字，`prefers-reduced-motion` 下无动画。
+
+**测试**：`test/ui/boss-hit-limit.test.js` 4 通过（普通 boss / 隐藏核心、深潜有效限伤、关闭状态、组件挂载与四语言）。
+
+生效：纯前端（`public/**`），分发 30 节点后玩家刷新页面即可，无需重启节点。
