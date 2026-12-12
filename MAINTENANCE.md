@@ -10740,3 +10740,18 @@ R15 `hp=11.192754`）。
 **测试**：`test/render/vfx-loop-budget.test.js`（敌方循环预算、一次性特效不受影响、TalentFx 0.5s 重试）、`test/render/vfx-stack-bound.test.js` + 既有 VFX/echoDive 套件通过；`test/match/echoDive.integration.test.js` 的 160 / 1 断言已更新。i18n 未新增玩家可见字符串。
 
 生效：`server/**` + `public/js` 分发 30 节点并滚动重启；`content/announcements.json` 随页面刷新。
+
+### 9.128 管理后台「数据占用」只显示 20 条（2026-12-12）
+
+维护者：`管理后台中数据占用界面为什么只显示20条，其他的都看不到的吗，检查并修复`。
+
+**根因**：`matchmaker/account.cjs` 的 `/api/admin2/storage` 查询写死 `LIMIT 20`。前端 `admin.html` 本身有分页（`PAGE_SIZE = 20` + 上一页/下一页/跳转），但它拿到的只有前 20 行，所以后面的账号永远翻不到；旁边的「共 N 个账号」又来自另一条 `COUNT(*)`，会按 `user_prefs` 的域行数重复计数，看起来和列表对不上。
+
+**修复**：
+- 去掉 SQL 的 `LIMIT 20`，返回全部账号，`ORDER BY bytes DESC, u.id ASC` 保证分页顺序稳定。
+- 账号数改为 `COUNT(DISTINCT user_id)`，与按账号分组的列表一致。
+- 前端分页保持不变：每页 20 条，可以翻页/跳页查看所有账号。
+
+**测试**：`test/ui/admin-storage-pagination.test.js`（查询不再带 LIMIT 20、排序稳定、账号数去重、前端分页仍在）。
+
+生效：`matchmaker/account.cjs` 由 matchmaker 进程提供，**重启 matchmaker** 后生效；不涉及 30 个游戏节点。

@@ -271,7 +271,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 150527
+        "customBytes": 150997
       },
       {
         "path": "matchmaker/check-mail.mjs",
@@ -676,7 +676,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 150527
+        "customBytes": 150997
       },
       {
         "path": "dashboard/announce.png",
@@ -948,7 +948,7 @@
       {
         "path": "nginx/conf/open-nodes.conf",
         "baseExists": false,
-        "customBytes": 1977
+        "customBytes": 2647
       },
       {
         "path": "nginx/conf/scgi_params",
@@ -7768,7 +7768,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 150527
+        "customBytes": 150997
       },
       {
         "path": "matchmaker/diveBoard.cjs",
@@ -7902,7 +7902,7 @@
       },
       {
         "path": "public/js/render/vfx/system.js",
-        "baseExists": false,
+        "baseExists": true,
         "customBytes": 35005
       },
       {

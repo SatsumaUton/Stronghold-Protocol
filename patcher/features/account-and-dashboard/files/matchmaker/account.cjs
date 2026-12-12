@@ -1932,8 +1932,12 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
     me3.perms = me3.role === 'owner' ? ['*'] : await getAdminPerms();
     if (method === 'GET' && pathname === '/api/admin2/storage') {
       if (!adminCan(me3, 'storage.view')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
-      const [rows] = await db().query('SELECT u.id, u.email, u.nickname, u.tag, COUNT(p.domain) AS domains, COALESCE(SUM(LENGTH(p.payload)),0) AS bytes FROM user_prefs p JOIN accounts u ON u.id = p.user_id GROUP BY u.id ORDER BY bytes DESC LIMIT 20');
-      const [tot] = await db().query('SELECT COUNT(*) AS users, COALESCE(SUM(LENGTH(payload)),0) AS bytes FROM user_prefs');
+      // 2026-12-12（维护者：数据占用只显示 20 条，其它看不到）：
+      // 以前 SQL 写死 LIMIT 20，前端的分页只能在这 20 行里翻，后面的账号永远不出现。
+      // 现在返回全部账号（按占用降序），由 admin.html 的 paginateTable 每页 20 条展示。
+      const [rows] = await db().query('SELECT u.id, u.email, u.nickname, u.tag, COUNT(p.domain) AS domains, COALESCE(SUM(LENGTH(p.payload)),0) AS bytes FROM user_prefs p JOIN accounts u ON u.id = p.user_id GROUP BY u.id ORDER BY bytes DESC, u.id ASC');
+      // 统计“账号数”要按 user_id 去重：user_prefs 一个账号有多个域，COUNT(*) 会把同一个账号数多次。
+      const [tot] = await db().query('SELECT COUNT(DISTINCT user_id) AS users, COALESCE(SUM(LENGTH(payload)),0) AS bytes FROM user_prefs');
       return sendJson(res, 200, { ok: true, rows, total: { users: Number(tot[0].users), bytes: Number(tot[0].bytes) } });
     }
     if (method === 'GET' && pathname === '/api/admin2/audit') {
