@@ -10673,3 +10673,17 @@ R15 `hp=11.192754`）。
 修正：`ECHO_CURSES` 里 `scope === 'round'` 才标本回合，其余一律整局；`ECHO_ROUND_CURSES` 仍标本回合。回归：`test/match/echo-codex.test.js` 新增「整局诅咒全部标整局，本回合诅咒全部标本回合」。
 
 生效：服务端 `echoCodex.js` + 客户端刷新（图鉴接口 `/api/deepecho/codex`）。
+
+### 9.124 深渊回响：16 回合后的返场 boss 只有一种（2026-12-12）
+
+维护者：「检查 16 回合开始的深渊回响是否会出现其他的 boss 而不是只有一种」。
+
+**先厘清回合**：深潜的 boss 是 **深度 14 原版 boss、15 隐藏核心（满足条件时）、之后固定节点 25 / 35 / 45…**；16–24 是普通回合，没有 boss 返场。
+
+**根因**：`_echoBossPick` 的池子是 `Object.keys(gd.raw.bosses)`。正式版本 V3_1_1 的 `bosses.json` 有 16 只（1–4、6–17），但基础数据还会并进 **boss_5**；V3_1_1 的当前模式回合没有 boss_5 的 `bossTemplates`。抽到 boss_5 时 `buildBossWave` 找不到模板，回退到 `Object.values(map)[0]`（boss_1）——所以玩家反复看到同一只 boss_1。
+
+**修法**：`_echoBossPick` 只把**当前模式回合的 `bossTemplates` 里确实配了模板**的 boss 放进池子；boss_5 这类基础数据残留不会再被抽到。V3_1_1 的 16 只全部可返场，面板 / 波次 / 共享血池仍然同 id。
+
+**测试**：`test/match/echo-boss-return-pick.test.js` 新增 V3_1_1 数据下 40 个种子 × 25/35/45/55 的用例：16 只 boss 都能出现、每只的场上领袖与面板一致、boss_5 不会被抽到；连同 `echoDive.integration` 共 88 通过 / 0 失败。
+
+生效：`server/match/match/echoPhase.js` 分发 + 节点重启（版本宿主在节点重启后加载新模块）。
