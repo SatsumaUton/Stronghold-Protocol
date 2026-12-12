@@ -65,6 +65,28 @@ test('隐身观战管理员：g.test 走平台路由也能用，且必须显式�
   assert.equal(self.error, 'BAD_TARGET', '观战替身不在 players 里，不能把它当目标');
 });
 
+test('观战管理员：g.watch 目标准备期棋盘拿到 uid / defId，召唤页签可直接使用', (t) => {
+  const h = makeMatch({ mode: 'coop', humans: 2, bots: 0, seed: 17, fake: true, spectators: ['spec_0'] });
+  t.after(() => h.m.dispose());
+  h.start(); h.toPrep(1);
+  const target = h.ps('p_0');
+  const pick = summonerOf(h.m, target);
+  assert.ok(pick, '测试数据里至少要有一名能放召唤物的干员');
+  const owner = give(h.m, target, pick.chessId, 'board', [9, 5]);
+
+  const watched = h.m.handle('spec_0', { t: 'g.watch', fieldId: `n:${target.playerId}` });
+  assert.equal(watched.error, undefined, `观战管理员侦察目标棋盘必须成功（${watched.error || ''}）`);
+  const field = h.lastTo('spec_0', 'm.field');
+  assert.ok(field, '观战管理员要收到目标的准备期 m.field');
+  assert.equal(field.fieldId, `n:${target.playerId}`);
+  assert.equal(field.prep, true);
+  const unit = (field.units || []).find((u) => u && u.uid === owner.uid);
+  assert.ok(unit, '目标棋盘里要能找到刚放下的干员');
+  assert.equal(unit.defId, pick.chessId, '前端用 defId 取干员记录');
+  assert.equal(unit.ownerId, target.playerId, '只列目标玩家的棋子');
+  assert.equal(unit.area, 'board', '召唤页签只列场上干员');
+});
+
 test('普通观战者没有管理员标记时仍然只能看', (t) => {
   const h = makeMatch({ mode: 'coop', humans: 1, bots: 0, seed: 13, fake: true, spectators: ['spec_0'] });
   t.after(() => h.m.dispose());
