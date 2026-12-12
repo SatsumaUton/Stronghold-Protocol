@@ -10770,6 +10770,6 @@ R15 `hp=11.192754`）。
 - `public/js/render/vfx/skillfx.js` 新增 `SIM_MARK_PREFABS`：`logosLexicon → logos_talent_hit_01`（并在 Logos 身上补 `logos_talent_start_01`）、`mantraGrant → mantra_mark_01`；用 `playOn(..., { follow: true })` 跟随目标播放，官方层返回 `true` 后就不再落「!」兜底。
 - `server/sim/content/kits/ops/op-mantra.js` 的 `mantraGrant` 事件补 `targets: foes.map(e => e.id)`（纯视觉字段），让客户端能在每只被标记的敌人身上播放 `mantra_mark_01`，而不是只在 Mantra 脚下画一个标记。
 
-**测试**：`test/render/vfx-mark-prefab.test.js`（映射、playOn、targets），`test/content/op_logos.test.js` + `op_mantra.test.js` 共 48 通过。限伤仍由 `leaderHitCancelled` 处理，`hitCap` 仍然什么都不画，不会变成「!」。
+**测试**：`test/render/vfx-mark-prefab.test.js`（映射、playOn、targets），`test/content/op_logos.test.js` + `op_mantra.test.js` 共 49 通过。限伤仍由 `leaderHitCancelled` 处理，`hitCap` 仍然什么都不画，不会变成「!」。
 
 生效：`server/sim/**` + `public/js/**` 分发 30 节点并滚动重启；客户端刷新。
