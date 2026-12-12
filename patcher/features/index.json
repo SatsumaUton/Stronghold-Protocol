@@ -8443,7 +8443,7 @@
       {
         "path": "server/sim/battle/spawns.js",
         "baseExists": true,
-        "customBytes": 22062
+        "customBytes": 23499
       },
       {
         "path": "server/sim/content/bonds/addon/meta.js",
