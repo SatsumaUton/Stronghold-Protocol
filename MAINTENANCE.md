@@ -10829,3 +10829,18 @@ R15 `hp=11.192754`）。
 **测试**：`test/ui/boss-hit-limit.test.js` 4 通过（普通 boss / 隐藏核心、深潜有效限伤、关闭状态、组件挂载与四语言）。
 
 生效：纯前端（`public/**`），分发 30 节点后玩家刷新页面即可，无需重启节点。
+
+### 9.134 管理员工具发深渊祭坛商品（2026-12-12）
+
+维护者：管理员工具没有办法给予深渊祭坛中的商品。
+
+**实现**：
+- 新测试指令 `g.test echoAltar { id, targetId? }`（`shared/testMode.js` 登记与解析；`server/match/match/testCommands.js` 的 `_testEchoAltar`）。
+- 语义：直接调用 `_echoAltarApply` 结算效果，**免费**，不看是否上架 / 本回合限购 / 整局限购，也不消耗玩家的购买次数。生命 / 刷新 / 部署位 / 取钱等个人商品作用于 `targetId`；强化、词条、祝福类作用于全队。指名祝福（洞察 / 霜星 / 重装 / 破甲）与祝福页签共用 `_testGrantBlessing`：名额满时先挂待发，走全队弃选后再发。
+- 发不出去时回 `altar|{name,reason}`，客户端在控制台显示具体原因（生命已满 / 刷新已满 / 没诅咒 / 强化 2 层 / 账户没钱 / 无效果 / 无此商品），不再落成「无效的目标」。
+- `echoCodex` 的祭坛条目补上商品 id；管理员工具新增「深渊祭坛」页签（`public/js/ui/adminTools.js`，页签改用 `admintools__tabs--wide` 自适应宽度），按图鉴条目发货。祭坛页签隐藏「全部清除」（祭坛没有可清空的状态），并提示个人 / 团队作用范围。
+- 新增 11 条文案（en / ja / ko / zh-TW）。
+
+**测试**：`test/match/echo-admin-altar.test.js` 6 通过（解析、图鉴 id、团队 / 个人效果、祝福弃选、失败原因、普通房拒绝与页签）；连同 `admin-test-commands-extended`、`echo-codex`、`echo-admin-blessing-details` 共 18 通过。
+
+生效：`server/**` + `shared/**` + `public/**` 改动已分发 30 节点；**等待维护者批准后再重启节点**（`server/**` 刷新页面不生效，前端部分刷新即可）。

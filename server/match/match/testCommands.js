@@ -51,6 +51,7 @@ import { echoBlessingById, echoBlessingFree, echoBlessingOneShot } from './echoB
 import { echoCurseById } from './echoCurse.js';
 import { echoWordById } from './echoWords.js';
 import { projectionsForGd } from './echoProjection.js';
+import { ECHO_ALTAR_GOODS } from './echoPhase.js';
 import { createRng, deriveSeed } from '../../sim/rng.js';
 
 const BLOCKED = new Set([PHASE.LOBBY, PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE, PHASE.RESULT]);
@@ -134,7 +135,7 @@ export class MatchTestCommands {
       return fail(parsed.error === 'BAD_TARGET' ? ERR.BAD_TARGET : ERR.BAD_MSG);
     }
     const targetId = typeof parsed.args.targetId === 'string' ? parsed.args.targetId : '';
-    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection','shop']);
+    const PLAYER_SCOPED = new Set(['funds','chess','item','token','lp','bond','strategy','level','bounty','choice','echoProjection','echoAltar','shop']);
     let target = ps;
     if (targetId) {
       if (!ps.admin) {
@@ -241,6 +242,7 @@ export class MatchTestCommands {
       case 'echoCurse': return this._testEchoCurse(args.id, args.clear === true);
       case 'echoWord': return this._testEchoWord(args.ids, args.clear === true);
       case 'echoProjection': return this._testEchoProjection(ps, args.id, args.clear === true);
+      case 'echoAltar': return this._testEchoAltar(ps, args.id);
       default: return fail(ERR.BAD_MSG);
     }
   }
@@ -555,6 +557,17 @@ export class MatchTestCommands {
     }
     const b = echoBlessingById(id);
     if (!b) return fail(ERR.BAD_TARGET, 'no-such-blessing');
+    const res = this._testGrantBlessing(b);
+    this.markPublic();
+    return res;
+  }
+
+  /**
+   * 管理员发一条祝福（祝福页签与祭坛的指名祝福共用）：名额满时挂成待发，
+   * 走全队「舍弃一个」面板，投完先弃后发。**不扣**三选一的抽取次数。
+   * @param {any} b ECHO_BLESSINGS 的一项
+   */
+  _testGrantBlessing(b) {
     // 先给出「已持有 / 名额满」的具体原因：`_echoGrantBlessing` 两种都回 null，
     // 客户端以前只能显示通用的「无效的目标」。
     const owned = Array.isArray(this.echoBlessings) ? this.echoBlessings : [];
@@ -580,13 +593,42 @@ export class MatchTestCommands {
         this.echoAdminPendingPick = b.id;
         if (this._echoOtherChoiceOpen()) this.echoDiscardPending = 'replace';
         else this._echoOpenDiscardPanel('replace');
-        this.markPublic();
         return OK;
       }
     }
     const got = this._echoGrantBlessing(b);
     // null = 同类已持有（这一条没生效），要明说，否则管理员以为加上了
     if (got === null) return fail(ERR.BAD_TARGET, `blessing-owned|${JSON.stringify({ name: b.name || b.id })}`);
+    return OK;
+  }
+
+  /**
+   * 管理员发一件「深渊祭坛」商品（2026-12-12，维护者：祭坛商品在管理员工具里发不了）。
+   * 直接调用 `_echoAltarApply` 结算效果：**免费**，不看是否上架、不看本回合 / 整局限购，
+   * 也不消耗玩家的购买次数（与管理员祝福同一套口径）。指名祝福类碰到名额满时，
+   * 与祝福页签一样挂待发、走全队弃选。
+   * @param {any} ps 目标座位（生命 / 刷新 / 部署位 / 取钱等个人商品用它）
+   * @param {string} id ECHO_ALTAR_GOODS 的 id
+   */
+  _testEchoAltar(ps, id) {
+    if (this.echoVariant !== 'deepecho') return fail(ERR.WRONG_PHASE, 'echo');
+    const blocked = this._testQuiet();
+    if (blocked) return blocked;
+    const good = ECHO_ALTAR_GOODS.find((g) => g.id === id);
+    if (!good) return fail(ERR.BAD_TARGET, 'no-such-altar');
+    const detail = (reason) => `altar|${JSON.stringify({ name: good.name || good.id, reason })}`;
+    if (good.grant) {
+      const b = echoBlessingById(good.grant);
+      if (!b) return fail(ERR.BAD_TARGET, detail('no-blessing'));
+      const res = this._testGrantBlessing(b);
+      this.markPublic();
+      return res;
+    }
+    // `_echoAltarBlockedFor` 会先把「生命满了 / 刷新满了 / 没诅咒 / 强化 2 层 / 账户没钱」等
+    // 明确原因挑出来，别让管理员只看到通用的「无效的目标」。
+    const why = this._echoAltarBlockedFor(ps, good.id);
+    if (why) return fail(ERR.BAD_TARGET, detail(why));
+    if (!this._echoAltarApply(ps, good)) return fail(ERR.BAD_TARGET, detail('no-effect'));
     this.markPublic();
     return OK;
   }

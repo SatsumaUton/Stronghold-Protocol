@@ -7,8 +7,8 @@ import assert from 'node:assert/strict';
 import { parseTestArgs, TEST_COMMANDS, TEST_LAYERS_MAX } from '../../shared/testMode.js';
 import { BOND_LAYER_SAFE_MAX } from '../../shared/constants.js';
 
-test('目录：4 条深渊回响指令已登记', () => {
-  for (const cmd of ['echoBlessing', 'echoCurse', 'echoWord', 'echoProjection']) {
+test('目录：5 条深渊回响指令已登记', () => {
+  for (const cmd of ['echoBlessing', 'echoCurse', 'echoWord', 'echoProjection', 'echoAltar']) {
     assert.ok(TEST_COMMANDS.includes(cmd), cmd);
   }
 });
@@ -32,4 +32,7 @@ test('解析：echo 指令的形状', () => {
   assert.equal(parseTestArgs('echoWord', { ids: ['x'.repeat(65)] }).error, 'BAD_TARGET');
   assert.deepEqual(parseTestArgs('echoProjection', { id: 'siracusaShip' }), { args: { id: 'siracusaShip' } });
   assert.equal(parseTestArgs('echoProjection', { id: 'constructor' }).error, 'BAD_TARGET');
+  assert.deepEqual(parseTestArgs('echoAltar', { id: 'permanent' }), { args: { id: 'permanent' } });
+  assert.deepEqual(parseTestArgs('echoAltar', { id: 'life', targetId: 'p_1' }), { args: { id: 'life', targetId: 'p_1' } });
+  assert.equal(parseTestArgs('echoAltar', {}).error, 'BAD_TARGET');
 });

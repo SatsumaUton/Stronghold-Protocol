@@ -17,6 +17,20 @@ export function newestFirst(log) {
   return Array.isArray(log) ? log.slice().reverse() : [];
 }
 
+/** The server's reason key for a refused altar good (`_echoAltarBlockedFor` / apply result). */
+function altarReason(reason) {
+  switch (reason) {
+    case 'lp-full': return t('目标玩家生命已到上限 99');
+    case 'refresh-full': return t('本回合刷新次数已满');
+    case 'bank-empty': return t('祭坛账户没有可取资金');
+    case 'buff-max': return t('本回合团队强化已到 2 层');
+    case 'no-curse': return t('当前没有可清除的诅咒');
+    case 'no-blessing': return t('当前祝福池没有这个祝福');
+    case 'blessing-full': return t('祝福名额已满，先清除或替换一个祝福');
+    default: return t('该商品当前没有可结算的效果');
+  }
+}
+
 /**
  * Player-facing reason carried in a test refusal's `detail`.
  * `shop|{chess,item}` and `round|{hi}` include the numbers the server checked.
@@ -49,6 +63,12 @@ export function explainTestDetail(detail) {
     // （已持有 / 名额满）只回 `blessing-full`，控制台就显示通用的「无效的目标」。
     case 'blessing-owned': return t('已经拥有这个祝福「{name}」（同类祝福不能重复；先清除再发）', params);
     case 'blessing-full': return t('祝福名额已满（{held}/{max}）：先清除一个祝福再发', params);
+    // 管理员工具「深渊祭坛」页签（2026-12-12）：商品发不出去时带上是哪件、为什么。
+    case 'no-such-altar': return t('没有这个祭坛商品');
+    case 'altar': return t('祭坛商品「{name}」无法发放：{why}', {
+      name: params.name || '',
+      why: altarReason(params.reason),
+    });
     case 'no-such-chess': return t('没有这个干员：检查干员 id 是否拼对');
     case 'diy-empty': return t('这是自选位，但本局没有编入干员：先在干员调配里编好自选，再用这条指令');
     case 'bond-unpicked': return t('本局还没选盟约（开局简报的盟约分组未确认），现在不能改干员');

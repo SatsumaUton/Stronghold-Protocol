@@ -3862,5 +3862,16 @@
   "单次伤害达到或超过这个数值会被取消，不是只扣到上限。": "A single hit at or above this value is cancelled — it is not clamped to the value.",
   "本回合不做单次伤害上限限制。": "No single-hit damage cap this round.",
   "关闭限伤提示": "Close the hit-limit notice",
-  "已关闭": "Off"
+  "已关闭": "Off",
+  "免费发给选中玩家，不受上架与限购限制。生命 / 刷新 / 部署位 / 取钱等个人商品用选中的玩家；强化、祝福类作用于全队。": "Grant it free to the selected player, ignoring shelf and purchase limits. Life / refresh / deploy-slot / cash goods use the selected player; team buffs and blessings affect the whole team.",
+  "祭坛商品「{name}」无法发放：{why}": "Cannot grant altar good “{name}”: {why}",
+  "没有这个祭坛商品": "No such altar good",
+  "目标玩家生命已到上限 99": "The target player is already at the 99 life cap",
+  "本回合刷新次数已满": "This round's refreshes are already full",
+  "祭坛账户没有可取资金": "The altar account has no funds to withdraw",
+  "本回合团队强化已到 2 层": "Team buffs are already at 2 stacks this round",
+  "当前没有可清除的诅咒": "There are no curses to cleanse",
+  "当前祝福池没有这个祝福": "The current blessing pool has no such blessing",
+  "祝福名额已满，先清除或替换一个祝福": "Blessing slots are full — clear or replace one first",
+  "该商品当前没有可结算的效果": "This good has no effect to settle right now"
 }

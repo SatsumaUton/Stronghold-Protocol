@@ -32,8 +32,8 @@ export const TEST_PUBLIC_LOG = 12;
 export const TEST_COMMANDS = Object.freeze([
   'funds', 'chess', 'item', 'token', 'lp', 'hp', 'teamLp', 'round', 'phase',
   'shop', 'timers', 'bond', 'strategy', 'level', 'bounty', 'choice',
-  // 「深渊回响」专用（维护者 2026-11-17）：祝福 / 诅咒 / 侵蚀词条 / 盟约投影
-  'echoBlessing', 'echoCurse', 'echoWord', 'echoProjection',
+  // 「深渊回响」专用（维护者 2026-11-17）：祝福 / 诅咒 / 侵蚀词条 / 盟约投影 / 祭坛商品
+  'echoBlessing', 'echoCurse', 'echoWord', 'echoProjection', 'echoAltar',
 ]);
 
 /** Phase jumps the match can make by calling a phase method it already has. */
@@ -279,6 +279,13 @@ export function parseTestArgs(cmd, args) {
       if (r.args.clear !== undefined && typeof r.args.clear !== 'boolean') return { error: 'BAD_TARGET' };
       if (r.args.clear !== true && r.args.id === undefined) return { error: 'BAD_TARGET' };
       return pickTarget(r, { ...(r.args.id === undefined ? {} : { id: r.args.id }), ...(r.args.clear === undefined ? {} : { clear: r.args.clear }) });
+    }
+    // 管理员直接发一件深渊祭坛商品（2026-12-12）：只认目录里的 id，指名玩家在 targetId。
+    case 'echoAltar': {
+      const r = exact(args, ['id', 'targetId']);
+      if (r.error) return r;
+      if (!isId(r.args.id)) return { error: 'BAD_TARGET' };
+      return pickTarget(r, { id: r.args.id });
     }
     case 'echoWord': {
       const r = exact(args, ['ids', 'clear']);
