@@ -10773,3 +10773,13 @@ R15 `hp=11.192754`）。
 **测试**：`test/render/vfx-mark-prefab.test.js`（映射、playOn、targets），`test/content/op_logos.test.js` + `op_mantra.test.js` 共 49 通过。限伤仍由 `leaderHitCancelled` 处理，`hitCap` 仍然什么都不画，不会变成「!」。
 
 生效：`server/sim/**` + `public/js/**` 分发 30 节点并滚动重启；客户端刷新。
+
+### 9.130 金色干员在准备阶段显示战斗光晕（2026-12-12）
+
+维护者截图：一个金色/精英干员在准备阶段就带着金色光晕。
+
+**根因**：`public/js/render/units.js` 的 `UnitView` 为 golden 棋子创建了 `this.aura`（金色 elite aura），`render()` 每帧都画它，但没有检查 `this.prep`。准备阶段（棋盘 / 预览 / 侦察）的棋子也是同一个 `UnitView`，于是战斗用的呼吸光晕一直出现在准备界面。
+
+**修复**：`render()` 里 `this.aura.visible = !this.prep`；只有战斗视图才更新它的呼吸 alpha / 缩放。准备阶段只保留棋子本体、等级 chip 和金色标记。
+
+**测试**：`test/render/prep-golden-aura.test.js`（静态钉住 `!this.prep`）。改的是纯前端渲染，玩家刷新页面即可；不需要重启节点。

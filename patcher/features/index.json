@@ -664,7 +664,7 @@
       {
         "path": "public/js/render/units.js",
         "baseExists": true,
-        "customBytes": 190656
+        "customBytes": 190973
       }
     ]
   },
@@ -6785,7 +6785,7 @@
       {
         "path": "public/js/render/units.js",
         "baseExists": true,
-        "customBytes": 190656
+        "customBytes": 190973
       },
       {
         "path": "public/js/render/vfx/available.js",
@@ -7893,7 +7893,7 @@
       {
         "path": "public/js/render/units.js",
         "baseExists": true,
-        "customBytes": 190656
+        "customBytes": 190973
       },
       {
         "path": "public/js/render/vfx/skillfx.js",

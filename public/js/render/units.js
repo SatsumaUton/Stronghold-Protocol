@@ -2274,11 +2274,15 @@ export class UnitView {
       this.facingArrow.alpha = 0.9 * alpha;
     } else if (this.facingArrow) this.facingArrow.visible = false;
 
-    // elite aura
+    // elite aura: a battle effect. 2026-12-12（玩家：准备阶段就显示了这个干员的特效）：
+    //   golden 棋子的金色光晕在 prep（备战的棋盘 / 预览）里也要隐藏；准备阶段只留棋子本体和等级/金色标记。
     if (this.aura) {
-      const k = 0.35 + 0.12 * Math.sin(t * 2.2 + this.bob);
-      this.aura.alpha = k;
-      this.aura.scale.set((s * bodyScale * 1.3) / 128, (s * bodyScale * 1.9) / 128);
+      this.aura.visible = !this.prep;
+      if (!this.prep) {
+        const k = 0.35 + 0.12 * Math.sin(t * 2.2 + this.bob);
+        this.aura.alpha = k;
+        this.aura.scale.set((s * bodyScale * 1.3) / 128, (s * bodyScale * 1.9) / 128);
+      }
     }
 
     // keep the original short-circuit: many views never build an actor (prep chips, diamonds, tests), so the model
