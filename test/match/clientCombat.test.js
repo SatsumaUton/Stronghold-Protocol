@@ -123,6 +123,30 @@ test('COMBAT: humans get their own spec (authoritative), bots are simulated by t
   m.dispose();
 });
 
+test('a client field that reports all resolved but never sends b.result is asked once, then taken over', () => {
+  // 2026-12-12 KUXB: node restart lost the b.result; m.public showed 598/598 resolved, done:false for minutes.
+  const h = makeMatch({ mode: 'coop', humans: 1, seed: 9110, fake: true, clientCombat: true, clients: false, script: () => ({ duration: 6 }) }).start();
+  const m = h.m;
+  h.toPrep(1);
+  m.handle('p_0', { t: 'g.ready', ready: true });
+  h.run(() => m.phase === PHASE.COMBAT);
+  const f = fields(h).find((x) => x.fieldId === 'n:p_0');
+  assert.equal(f.mode, 'client');
+  const before = h.sent.filter(([pid, x]) => pid === 'p_0' && x.t === 'b.start').length;
+  // the field's own authority reports the whole scheduled total, but the result never arrives
+  assert.deepEqual(m.handle('p_0', { t: 'b.progress', battleId: f.battleId, gt: 6, killed: 9, total: 9, leaks: 0, resolved: 9 }), { ok: true });
+  h.sched.advance(2600);
+  const resent = h.sent.filter(([pid, x]) => pid === 'p_0' && x.t === 'b.start').length;
+  assert.ok(resent > before, 'a second b.start asks the runner to redeliver its kept result');
+  assert.equal(f.done, false, 'still waiting for the actual result');
+  h.sched.advance(6500);
+  assert.ok(m.verifyStats.takeovers >= 1, 'no result after the resend → the server takes the field over');
+  assert.equal(f.mode, 'server');
+  h.sched.advance(1000);
+  assert.equal(f.done, true, 'the field finally completes instead of hanging');
+  m.dispose();
+});
+
 test('validation: implausible client results are rejected and replaced by the server\'s simulation', () => {
   const cases = [
     ['coins beyond the bounties', (r) => { for (const p of Object.values(r.perPlayer)) p.coins = 999; return r; }],
@@ -196,7 +220,7 @@ test('takeover: an authority that disconnects mid-combat loses its field; the se
 });
 
 test('takeover: a connected client that never reports is taken over at time limit + 15 s grace; departed players are settled at once', () => {
-  const h = makeMatch({ mode: 'coop', humans: 3, seed: 9106, captureFrames: false, clientCombat: true, instant: false, perPlayer: { p_2: { stall: true } } });
+  const h = makeMatch({ mode: 'coop', humans: 3, seed: 9106, captureFrames: false, clientCombat: true, instant: false, perPlayer: { p_2: { mute: true } } });
   h.autoHumans();
   const m = h.m;
   m.start();

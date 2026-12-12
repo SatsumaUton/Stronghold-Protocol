@@ -10655,3 +10655,5 @@ R15 `hp=11.192754`）。
 **测试**：`test/sim/battle.test.js` 新增「不计入总数的部件不拖住 cleared」「单人首领漏怪 = 全队 LP；双人只扣 lpr」；`test/sim/battle.test.js` + `echoDive.integration.test.js` + `echo-solo-no-countdown` + `fa-hold` **125 通过 / 0 失败**。
 
 生效：`server/sim/**` 与 `server/match/**` 分发到 30 节点；客户端刷新页面加载新的 sim。正在进行的对局按启动时的代码跑完，下一场生效。
+
+**追加（KUXB 实测，2026-12-12）**：`m.public` 显示 `619/619 resolved`、`done:false`，字段一直不结束——节点重启 / 重连后客户端的 `b.result` 丢了，服务端只收到 progress。现在 `reports.js` 在普通场到达总数后 2.5 秒重发一次 `b.start`（浏览器 runner 会重发保留的 result），6 秒仍没有结果就由服务端接管该字段，不再等整场时限。`test/match/clientCombat.test.js` 新增「全 resolved 但无 b.result → 重发 → 接管」用例。

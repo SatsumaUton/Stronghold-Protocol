@@ -27,7 +27,7 @@ export class MatchClientCombat {
 
   _clearFieldTimers(f) {
     if (!f || !f.cc) return;
-    for (const k of ['deadlineTimer', 'doneTimer', 'waitTimer', 'sliceTimer', 'verifyTimer']) if (f[k]) { this.cancel(f[k]); f[k] = null; }
+    for (const k of ['deadlineTimer', 'doneTimer', 'waitTimer', 'sliceTimer', 'verifyTimer', 'stallTimer']) if (f[k]) { this.cancel(f[k]); f[k] = null; }
     f.job = null;
     f.verifyJob = null;
   }
@@ -235,6 +235,28 @@ export class MatchClientCombat {
     f.progress.done = true;
     this.markPublic();
     this._maybeFieldsDone();
+  }
+
+  /**
+   * The client's field reached its scheduled total but no b.result arrived (lost with a node restart / reconnect,
+   * or the runner is waiting for a b.start to resend a kept result). Ask once, then let the server take the field over.
+   * 2026-12-12 KUXB: m.public showed 598/598 resolved and `done:false` for minutes.
+   */
+  _armResultResend(f) {
+    if (!f || f.done || f.stallTimer) return;
+    f.stallTimer = this.later(2500, () => {
+      f.stallTimer = null;
+      if (f.done || f.mode !== 'client' || !f.authority) return;
+      try { this._sendStart(f.authority, f); } catch (e) { this.reportError('result resend', e); }
+      f.stallTimer = this.later(6000, () => {
+        f.stallTimer = null;
+        if (f.done) return;
+        if (f.mode === 'client' && f.authority) {
+          this.log.warn?.(`[match ${this.roomCode}] ${f.fieldId}: no b.result after ${f.progress.resolved}/${f.progress.total}; server takeover`);
+          this._runOnServer(f, 'result missing');
+        }
+      });
+    });
   }
 
   _maybeFieldsDone() {
