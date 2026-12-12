@@ -10701,3 +10701,23 @@ R15 `hp=11.192754`）。
 **测试**：`test/match/admin-spectator-commands.test.js`（观战管理员 funds + 目标干员召唤、隐身观战平台路由、普通观战仍 SPECTATOR）、`test/ui/adminGate.test.js`（观战/隐身观战可开 + 三份副本条件）、`test/ui/admin-tools-spectator.test.js`（hiddenWatch 判定与 `m.field`/`g.watch` 取值）。三个文件共 20 通过；连同相关 admin-bond / spectator / room-hidden-watch / deep-tab 共 36 通过 / 0 失败。
 
 生效：`public/js` 改动玩家刷新页面即可；`mm/client.js` / `matchmaker/public/client.js` 由 matchmaker 提供，刷新页面即可；本修复不动 `server/**`，无需重启节点。
+
+### 9.126 管理员不能被移出房间 / 无视普通观战上限（2026-12-12）
+
+维护者：`增加管理员不能被踢出房间的功能，以及观战时也是，并增加对应的提示语`；另：`管理员可以无视人数上限进行普通观战`。
+
+**服务端**：
+- `Lobby.kick`（房主移出座位）与 `Lobby.removeSpectator`（房主移出观战席，含对局中 HUD 的移除）在真正移除前查 `Lobby.isAdminMember`：会话 `adminId/admin`、座位 `admin`、观战/隐身观战记录 `admin` 任一为真就回 `BAD_TARGET` + `detail: 'admin-immune'`。
+- `Lobby.kickIdle` 与 `Match._removeIdle` 对管理员整体豁免（挂机、消极游戏、投票移出都不再移除）。
+- `MatchKickVote.kickTargetEligible` 排除 `_isPunishImmune`（`adminId` 或 `admin`），`requestKickVote` 对管理员目标直接回 `admin-immune`；已开的投票在目标变成管理员时会取消。
+- 观战记录新增 `admin` 标记：`spectate`（普通/隐身）、`becomeSpectator`、`hello` 重连同步、`room.toState().spectators[]`、`lobbyState` 的 Redis 存档/恢复都带上；前端据此禁用移除按钮。
+- `Lobby.spectate`（普通观战）与 `Lobby.becomeSpectator`（转为观战）对 `adminId`/`admin` 不再检查观战席上限，普通玩家仍受 `room.spectatorLimit()` 限制。隐身观战本来就不占普通观战席。
+
+**客户端**：
+- `describeError` 认 `BAD_TARGET + admin-immune`，显示「管理员不能被移出房间」；四个语言包已补该 msgid。
+- 房间页座位卡 / 观战席、对局 HUD 观战名单：管理员成员的移除按钮改为禁用并显示同一提示语。
+- `spectateSwitchReason(room, facts, myId, admin)` 与公开房间列表的「观战」按钮：管理员不再因观战席满而置灰；大厅列表 `RoomList` 传入 `adminId`。
+
+**测试**：`test/match/admin-kick-immune.test.js`（座位/观战席/投票/转为观战/上限/room.state 标记）、`test/ui/admin-kick-prompt.test.js`（提示语与置灰条件）、`test/ui/admin-spectate-cap.test.js`（观战上限与提示语）通过。i18n `--all --strict` 3616 条 100%。
+
+生效：`server/**` 改动需分发 30 节点并滚动重启；客户端刷新页面。

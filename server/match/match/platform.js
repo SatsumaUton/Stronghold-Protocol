@@ -371,8 +371,9 @@ export class MatchPlatform {
    */
   _removeIdle(ps, reason = 'afk', notice = null) {
     if (!ps || ps.isBot || ps.left) return;
-    // 维护者 2026-11-05：管理员不受任何惩罚机制（双保险：_checkIdle 已经跳过，这里再挡一次）
-    if (reason === 'afk' && this._isPunishImmune(ps)) return;
+    // 维护者 2026-11-05：管理员不受任何惩罚机制（双保险：_checkIdle 已经跳过，这里再挡一次）。
+    // 2026-12-12：投票移出（reason='kicked'）同样豁免 —— 管理员不能被踢出房间。
+    if (this._isPunishImmune(ps)) return;
     if (ps._idleKicked) return;
     ps._idleKicked = true;
     const rounds = reason === 'afk' ? this.afkRemoveRounds : Math.min(100, Math.max(1, ps.offlineRounds | 0));

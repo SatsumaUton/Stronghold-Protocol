@@ -25,9 +25,10 @@ export const KICK_VOTE_MS = 30_000;
 export const kickNeed = (n) => Math.floor(n / 2) + 1;
 
 export class MatchKickVote {
-  /** The seat a kick vote may name: 掉线、存活、没主动退出，且**已被掉线接管**（platform.js _checkOffline）。 */
+  /** The seat a kick vote may name: 掉线、存活、没主动退出，且**已被掉线接管**（platform.js _checkOffline）。
+   *  管理员（身份门 adminId 或三道门 admin）不受惩罚，永不在候选里（维护者 2026-12-12）。 */
   kickTargetEligible(ps) {
-    return !!ps && !ps.isBot && !ps.spectator && !ps.left && ps.alive && !ps.connected && ps.offlineAutoplay && ps.autoplay;
+    return !!ps && !this._isPunishImmune(ps) && !ps.isBot && !ps.spectator && !ps.left && ps.alive && !ps.connected && ps.offlineAutoplay && ps.autoplay;
   }
 
   /** g.kickVote { targetId } */
@@ -38,6 +39,8 @@ export class MatchKickVote {
     if (ps.left || !ps.connected) return fail(ERR.NOT_IN_ROOM);
     if (this.kickVote) return fail(ERR.WRONG_PHASE, 'kick vote in progress');
     const target = this.players.get(targetId);
+    // 管理员不能被投票移出：给出可翻译的 detail，客户端显示「管理员不能被移出房间」。
+    if (target && this._isPunishImmune(target)) return fail(ERR.BAD_TARGET, 'admin-immune');
     if (target === ps || !this.kickTargetEligible(target)) return fail(ERR.BAD_TARGET, 'not an offline seat under AI takeover');
     if (this._kickFailed.get(targetId) === this.round) return fail(ERR.ALREADY, 'kick-failed-this-round');
     const now = this.sched.now();

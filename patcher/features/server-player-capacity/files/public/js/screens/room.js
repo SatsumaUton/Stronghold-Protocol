@@ -173,9 +173,10 @@ export function spectatorStripCompact(count) {
  * @param {any} myId
  * @returns {string}
  */
-export function spectateSwitchReason(room, facts, myId) {
+export function spectateSwitchReason(room, facts, myId, admin = false) {
   if (room?.inMatch) return t('模拟已开始');
-  if ((facts?.spectators?.length || 0) >= spectatorSeatLimit(room?.maxSpectators)) return t('观战席已满');
+  // 管理员可以无视普通观战人数上限（2026-12-12）。
+  if (!admin && (facts?.spectators?.length || 0) >= spectatorSeatLimit(room?.maxSpectators)) return t('观战席已满');
   if (!facts?.humans?.some((s) => s.playerId !== myId && s.connected)) return t('至少保留一名参赛博士');
   return '';
 }
@@ -422,6 +423,7 @@ function BotBandPicker({ seat, room, gd, busy, onClose, onPick }) {
 
 function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot, onKick, onInvite, portrait = null, portraitDefault = null, operator = null, onPickCard = null, onSpectate = null, fresh = false, gd = null, onBotBand = null }) {
   const [badArt, setBadArt] = useState([]);
+  const adminId = useStore((s) => s.adminId === true);
   const coop = room.mode !== 'solo';
   // 「深渊回响」房间：同一张座位卡，深潜房说「深潜密钥 / 移出深潜」（维护者 2026-11-08：
   // 「深渊回响房间中的同盟模拟去掉改成深渊回响，同盟密钥也改成深渊回响使用的名字的密钥」）
@@ -492,10 +494,12 @@ function SeatCard({ seat, index, room, facts, myId, busy, onAddBot, onRemoveBot,
     </div>
     ${seat.isBot && facts.isHost ? html`<button type="button" class="rseat__kick" disabled=${busy === `rm${index}`} onClick=${() => onRemoveBot(index)}
       title=${t('移除该 AI 队友')} aria-label=${t('移除 AI 队友')}><${Icon} name="robot" /><${Icon} name="close" /></button>` : null}
-    ${!seat.isBot && !isMe && facts.isHost ? html`<button type="button" class="rseat__kick" disabled=${busy === `kick${index}`}
-      onClick=${() => onKick(index, seat.name, seat.playerId)} title=${echo ? t('将该博士移出深潜') : t('将该博士移出同盟')} aria-label=${t('移出该博士')}><${Icon} name="user" /><${Icon} name="close" /></button>` : null}
+    ${!seat.isBot && !isMe && facts.isHost ? (seat.admin === true
+      ? html`<button type="button" class="rseat__kick" disabled title=${t('管理员不能被移出房间')} aria-label=${t('管理员不能被移出房间')}><${Icon} name="user" /><${Icon} name="close" /></button>`
+      : html`<button type="button" class="rseat__kick" disabled=${busy === `kick${index}`}
+        onClick=${() => onKick(index, seat.name, seat.playerId)} title=${echo ? t('将该博士移出深潜') : t('将该博士移出同盟')} aria-label=${t('移出该博士')}><${Icon} name="user" /><${Icon} name="close" /></button>`) : null}
     ${isMe && coop && onSpectate ? (() => {
-      const why = spectateSwitchReason(room, facts, myId);
+      const why = spectateSwitchReason(room, facts, myId, adminId);
       return html`<button type="button" class="rseat__spectate" data-testid="seat-spectate" disabled=${!!why || !!busy}
         onClick=${onSpectate} title=${why || t('转为观战')} aria-label=${t('转为观战')}><${Icon} name="eye" /></button>`;
     })() : null}
@@ -526,8 +530,9 @@ function SeatTitle({ title }) {
 
 /** 观战席: the room's spectators (host: ✕ frees a seat), and 入座 for a spectator while a player seat is free. */
 function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate }) {
+  const adminId = useStore((s) => s.adminId === true);
   if (room.mode === 'solo') return null;
-  const reason = spectateSwitchReason(room, facts, myId);
+  const reason = spectateSwitchReason(room, facts, myId, adminId);
   const compact = spectatorStripCompact(facts.spectators.length);
   const cap = spectatorSeatLimit(room?.maxSpectators);
   // an empty bar (no spectator yet: only the count and 转为观战) gives its line up on a short screen (room.css)
@@ -535,8 +540,11 @@ function SpectatorBar({ room, facts, myId, busy, onRemove, onSit, onSpectate }) 
     <span class="specbar__label"><${Icon} name="eye" />${t('观战席')}<b class="num">${facts.spectators.length}</b><span class="num t-dim">/${facts.maxSpectators}</span></span>
     ${facts.spectators.map((s) => html`<span key=${s.playerId} class=${`specbar__who${s.playerId === myId ? ' is-me' : ''}${s.connected === false ? ' is-offline' : ''}`}>
       ${s.connected === false ? html`<${Icon} name="wifiOff" />` : null}${s.name || t('博士')}${s.playerId === myId ? html`<span class="seat__you">${t('你')}</span>` : null}<${SeatTitle} title=${s.title} />
-      ${facts.isHost ? html`<${Button} variant="ghost" size="sm" square=${true} icon="close" loading=${busy === `rs${s.playerId}`}
-        onClick=${() => onRemove(s.playerId)} aria-label=${t('移出观战者 {name}', { name: s.name || '' })} title=${t('移出该观战者')} />` : null}
+      ${facts.isHost ? (s.admin === true
+        ? html`<${Button} variant="ghost" size="sm" square=${true} icon="close" disabled=${true}
+          aria-label=${t('管理员不能被移出房间')} title=${t('管理员不能被移出房间')} />`
+        : html`<${Button} variant="ghost" size="sm" square=${true} icon="close" loading=${busy === `rs${s.playerId}`}
+          onClick=${() => onRemove(s.playerId)} aria-label=${t('移出观战者 {name}', { name: s.name || '' })} title=${t('移出该观战者')} />`) : null}
     </span>`)}
     ${facts.spectating && facts.emptySeats > 0 ? html`<${Button} size="sm" icon="user" loading=${busy === 'sit'} onClick=${onSit}>${t('入座')}<//>` : null}
     ${facts.mine ? html`<${Button} variant="secondary" size="sm" icon="eye" disabled=${!!reason || !!busy} loading=${busy === 'spectate'}

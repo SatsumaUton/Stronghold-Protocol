@@ -210,6 +210,8 @@ export function roomDoc(room, matchRef, sessionOf) {
       playerId: s.playerId,
       name: s.name,
       connected: s.connected !== false,
+      // 管理员观战席：读档后仍然不能被房主移出（2026-12-12）。
+      ...(s.admin === true ? { admin: true } : {}),
       ...(s.accountId ? { accountId: String(s.accountId) } : {}),
       ...(s.tag ? { tag: String(s.tag) } : {}),
       ...(s.owner ? { owner: true } : {}),
@@ -585,7 +587,7 @@ function roomFrom(r, sessions, lobby, now) {
   });
   room.spectators = (Array.isArray(r.spectators) ? r.spectators : [])
     .filter((s) => plain(s) && sessions.get(s.playerId)?.roomCode === r.code && !room.seatOf(s.playerId))
-    .map((s) => ({ playerId: s.playerId, name: String(s.name || ''), connected: false, ...(s.owner ? { owner: true } : {}) }));
+    .map((s) => ({ playerId: s.playerId, name: String(s.name || ''), connected: false, ...(s.admin === true ? { admin: true } : {}), ...(s.owner ? { owner: true } : {}) }));
   // ★ 2026-11-29：座位可能全被判成 left（会话没回来）。只要房间里还有记事座位，就还得重建 ——
   //   它可能是「还在 24 小时保存窗口里」的深潜房，交给 Lobby.hasLiveHuman / releaseRestoredRooms 判定；
   //   以前这里 `!room.activeHumans().length` 直接 return null，那间房连重建的机会都没有。

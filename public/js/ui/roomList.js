@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { DIFFICULTY_COLORS, DIFFICULTY_NAMES, ROOM_LIST_MIN_CAPACITY, MAX_SPECTATORS } from '../../../shared/constants.js';
 import { html, Button, DifficultyIcon, Icon, Modal, Spinner } from './components.js';
 import { net } from '../net.js';
+import { useStore } from '../store.js';
 import { versionLabel } from '../versions.js';
 import { t } from '../../../shared/i18n.js';
 
@@ -52,7 +53,7 @@ export function expSummary(exp) {
   return bits.length ? bits.join(' · ') : t('标准规则');
 }
 
-function RoomRow({ row, disabled, onJoin, joinLabel = null, onSpectate = null }) {
+function RoomRow({ row, disabled, onJoin, joinLabel = null, onSpectate = null, isAdmin = false }) {
   const bots = row.filled - row.humans;
   // 深潜房不是同盟：观战的提示里要说「每次深潜」（维护者 2026-11-08）
   const dive = row.variant === 'deepecho';
@@ -60,7 +61,8 @@ function RoomRow({ row, disabled, onJoin, joinLabel = null, onSpectate = null })
   //   已开局的房不能再加入（服务器会回 ROOM_STARTED），所以「加入」按钮禁用、文案换成「已开始」；
   //   观战按钮保留 —— 模拟/深潜进行中都能进去看。观战席满了则说明原因。
   const started = row.started === true;
-  const specFull = started && Number.isFinite(row.maxSpectators) && Number(row.spectators) >= Number(row.maxSpectators);
+  // 管理员可以无视普通观战人数上限（2026-12-12）。
+  const specFull = !isAdmin && started && Number.isFinite(row.maxSpectators) && Number(row.spectators) >= Number(row.maxSpectators);
   return html`<li class="rlist__row" style=${`--d-color:${DIFFICULTY_COLORS[row.difficulty]}`} data-testid="room-row" data-code=${row.code} data-started=${started ? '1' : null}>
     <span class="rlist__diff">${row.variant === 'deepecho' ? html`<${Icon} name="target" />${t('深渊回响')}` : html`<${DifficultyIcon} difficulty=${row.difficulty} />${t(DIFFICULTY_NAMES[row.difficulty])}`}</span>
     <span class="rlist__who"><b class="selectable">${row.host}</b><small title=${expSummary(row.experimental)}>${expSummary(row.experimental)}</small></span>
@@ -90,6 +92,8 @@ function RoomRow({ row, disabled, onJoin, joinLabel = null, onSpectate = null })
  * @param {{ online: boolean, queued?: boolean, busy?: string | null, onJoin: (code: string) => void, onClose: () => void }} props
  */
 export function RoomListDialog({ online, queued = false, busy = null, onJoin, onClose, variant = null, onSpectate = null }) {
+  // 管理员可以无视普通观战人数上限（2026-12-12）。
+  const adminId = useStore((s) => s.adminId === true);
   const [rows, setRows] = useState(null);
   const [failed, setFailed] = useState(false);
   const inFlight = useRef(false);
@@ -125,7 +129,7 @@ export function RoomListDialog({ online, queued = false, busy = null, onJoin, on
     <p class="modal__text rlist__cross">${echo ? t('包括别的服务器上的深渊回响房：点「加入深潜」会自动连过去并进入房间。') : t('包括别的服务器上的同盟：点「加入」会自动连过去并进入房间。')}</p>
     ${failed ? html`<p class="rlist__note" role="status"><${Icon} name="warn" />${t('列表暂时无法更新，稍后自动重试')}</p>` : null}
     ${rows === null ? html`<p class="rlist__note" role="status"><${Spinner} size="sm" />${echo ? t('正在载入深潜列表…') : t('正在载入同盟列表…')}</p>`
-      : rows.length ? html`<ul class="rlist" data-testid="room-list">${rows.map((row) => html`<${RoomRow} key=${row.code} row=${row} disabled=${!online || queued || !!busy} onJoin=${onJoin} onSpectate=${onSpectate} joinLabel=${echo ? t('加入深潜') : null} />`)}</ul>`
+      : rows.length ? html`<ul class="rlist" data-testid="room-list">${rows.map((row) => html`<${RoomRow} key=${row.code} row=${row} disabled=${!online || queued || !!busy} onJoin=${onJoin} onSpectate=${onSpectate} joinLabel=${echo ? t('加入深潜') : null} isAdmin=${adminId} />`)}</ul>`
       : html`<p class="rlist__note" data-testid="room-list-empty">${echo ? t('暂时没有公开的深渊回响房') : t('暂时没有等待博士的公开同盟')}</p>`}
   <//>`;
 }

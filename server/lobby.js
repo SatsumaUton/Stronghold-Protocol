@@ -790,9 +790,8 @@ export class Room {
           // only a human seat with a non-empty map carries the key
           ...(!s.isBot && s.skins && Object.keys(s.skins).length ? { skins: s.skins } : {}) }
         : null)),
-      spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(s.title && typeof s.title === 'object' && s.title.name ? { title: s.title } : {}), ...(this.needsContent ? { content: /** @type {any} */ (s).content || 'loading' } : {}) })),
+      spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(s.admin === true ? { admin: true } : {}), ...(s.title && typeof s.title === 'object' && s.title.name ? { title: s.title } : {}), ...(this.needsContent ? { content: /** @type {any} */ (s).content || 'loading' } : {}) })),
       maxSpectators: this.spectatorLimit(),
-      spectators: this.spectators.map((s) => ({ playerId: s.playerId, name: s.name, connected: s.connected, ...(this.needsContent ? { content: /** @type {any} */ (s).content || 'loading' } : {}) })),
       // omitted at the default, so a default room's room.state stays identical (the client falls back to MAX_SPECTATORS)
       ...(this.maxSpectators !== MAX_SPECTATORS ? { maxSpectators: this.maxSpectators } : {}),
       ...(this.content ? { content: this.content.trusted ? {...this.content, trusted:{...this.content.trusted, consent:Object.fromEntries(this.seats.filter(x => x && !x.isBot).map(x => [x.seat,x.consentCs === this.content.cs]))}} : this.content } : {}),
@@ -1412,7 +1411,8 @@ export class Lobby {
     //   两次都把「没换码的 owner」/「没勾 tools.game 的 admin」显示成了「玩家」。
     const wantBadge = session.adminId === true;
     const wantTool = session.admin === true;
-    const seat0 = room.seatOf(session.playerId);
+    // 座位与观战席（含隐身观战）都记管理员身份：踢人判定和「管理员不能被移出」都读这个值。
+    const seat0 = room.seatOf(session.playerId) || room.watcherOf(session.playerId);
     if (seat0 && seat0.admin !== wantBadge) seat0.admin = wantBadge;
     if (room.match && room.match.players?.get) {
       const ps = room.match.players.get(session.playerId);
@@ -1994,6 +1994,11 @@ case 'room.list': return this.roomList(msg);
    *   session 为空时照样把人从房间里摘掉，只是没法给他发提示。
    */
   kickIdle(room, playerId, session, { reason = 'idle' } = {}) {
+    // 管理员不受任何「移出房间」惩罚（挂机 / 投票 / 消极游戏），2026-12-12 维护者要求。
+    if (this.isAdminMember(room, playerId)) {
+      this.log?.info?.(`[lobby] ${room.code} admin ${playerId} immune to kickIdle (${reason})`);
+      return;
+    }
     const replay = this.replayFor ? this.replayFor(room, playerId) : null;
     // ★ 2026-10-31 维护者要求：**被踢出的人不能自己加回来**。
     //   在房间上留一条「踢出记录」（按账号，不按 playerId —— 重连会换 playerId），
@@ -2557,7 +2562,9 @@ case 'room.list': return this.roomList(msg);
         this.log?.debug?.(`[lobby] ${room.code} 清掉 ${before - room.spectators.length} 条本账号旧观战席`);
       }
     }
-    if (!wantHidden && room.spectators.length >= room.spectatorLimit()) return fail(ERR.ROOM_FULL, 'no free spectator seat');
+    // 2026-12-12（维护者：管理员可以无视人数上限进行普通观战）：管理员观战不受观战席上限限制。
+    if (!wantHidden && session.adminId !== true && session.admin !== true
+      && room.spectators.length >= room.spectatorLimit()) return fail(ERR.ROOM_FULL, 'no free spectator seat');
     if (cur) {
       this.removeMember(cur, session.playerId, { reason: 'switch' });
       // 同 create：换去观战时，旧房若已没人（只剩 AI、没有对局在跑）就当场收掉，不留空壳房
@@ -2576,6 +2583,7 @@ case 'room.list': return this.roomList(msg);
       if (!room.hiddenSpectatorOf(session.playerId)) {
         room.hiddenSpectators.push({
           playerId: session.playerId, name: session.name, connected: session.connected,
+          ...(session.adminId === true ? { admin: true } : {}),
           ...(session.accountId ? { accountId: String(session.accountId) } : {}),
           ...(session.token ? { token: String(session.token) } : {}),
         });
@@ -2596,6 +2604,8 @@ case 'room.list': return this.roomList(msg);
       playerId: session.playerId,
       name: session.name,
       connected: session.connected,
+      // 管理员身份：观战席也不能被房主移出（2026-12-12）。
+      ...(session.adminId === true ? { admin: true } : {}),
       // 称号（维护者 2026-11-07）：观战席也显示，和座位卡同一套
       ...(session.title && typeof session.title === 'object' && session.title.name ? { title: session.title } : {}),
       ...(session.accountId ? { accountId: String(session.accountId) } : {}),
@@ -2614,7 +2624,9 @@ case 'room.list': return this.roomList(msg);
   becomeSpectator(room, session) {
     if (room.match) return fail(ERR.ROOM_STARTED);
     if (room.mode === 'solo') return fail(ERR.ROOM_FULL, 'solo room');
-    if (room.spectators.length >= (room.maxSpectators ?? MAX_SPECTATORS)) return fail(ERR.ROOM_FULL, 'no free spectator seat');
+    // 管理员可以无视普通观战人数上限（2026-12-12）。
+    if (session.adminId !== true && session.admin !== true
+      && room.spectators.length >= (room.maxSpectators ?? MAX_SPECTATORS)) return fail(ERR.ROOM_FULL, 'no free spectator seat');
     const seat = room.seatOf(session.playerId);
     if (!seat || seat.left || seat.isBot) return fail(ERR.NOT_IN_ROOM);
     // A disconnected seat is not a successor: the room would have nobody online who can start or vote.
@@ -2625,6 +2637,7 @@ case 'room.list': return this.roomList(msg);
     this._purgeIdentitySpectators(room, session);
     room.spectators.push({
       playerId: session.playerId, name: session.name, connected: session.connected,
+      ...(session.adminId === true ? { admin: true } : {}),
       ...(session.tag ? { tag: String(session.tag) } : {}),
       // Keep the content report so settingsCs still stamps a needsContent room's cs while they watch.
       content: seat.content ?? null, contentGen: seat.contentGen || 0,
@@ -2638,12 +2651,29 @@ case 'room.list': return this.roomList(msg);
     return OK;
   }
 
+  /**
+   * 管理员身份（账号角色 owner/admin）或管理员座位/观战席：不能被房主移出，也不能被投票移出。
+   * 会话还在时以会话为准，人不在（掉线 / AI 托管）才退回房间记录上的 admin 标记。
+   * @param {any} room @param {string} playerId
+   * @returns {boolean}
+   */
+  isAdminMember(room, playerId) {
+    const session = this.registry?.byId ? this.registry.byId(playerId) : null;
+    if (session && (session.adminId === true || session.admin === true)) return true;
+    const seat = room?.seatOf?.(playerId);
+    if (seat && seat.admin === true) return true;
+    const watcher = room?.watcherOf?.(playerId);
+    return !!(watcher && watcher.admin === true);
+  }
+
   /** room.removeSpectator (host, any time): the spectator gets room.closed {kicked} and its seat is freed. */
   removeSpectator(session, { playerId }) {
     const room = this.roomOf(session);
     if (!room) return fail(ERR.NOT_IN_ROOM);
     if (room.hostId !== session.playerId) return fail(ERR.NOT_HOST);
     if (!room.spectatorOf(playerId)) return fail(ERR.BAD_TARGET, 'not a spectator of this room');
+    // 观战席同样是「房间成员」：管理员不能被房主移出（2026-12-12）。
+    if (this.isAdminMember(room, playerId)) return fail(ERR.BAD_TARGET, 'admin-immune');
     const target = this.registry.byId(playerId);
     const wasHere = !!target && target.roomCode === room.code;
     const replay = this.replayFor(room, playerId);
@@ -3651,6 +3681,8 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     if (target.playerId !== playerId) return fail(ERR.BAD_TARGET, 'seat changed hands'); // the confirmed player left meanwhile
     if (target.isBot) return fail(ERR.BAD_TARGET, 'seat holds an AI (room.removeBot)');
     if (target.playerId === session.playerId) return fail(ERR.BAD_TARGET, 'cannot kick yourself');
+    // 2026-12-12（维护者：管理员不能被踢出房间）：身份门（adminId）或管理员座位都豁免。
+    if (this.isAdminMember(room, target.playerId)) return fail(ERR.BAD_TARGET, 'admin-immune');
     const kicked = this.registry.byId(target.playerId);
     const wasHere = !!kicked && kicked.roomCode === room.code;
     const replay = this.replayFor(room, target.playerId);

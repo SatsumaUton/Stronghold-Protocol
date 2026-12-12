@@ -90,8 +90,11 @@ export function SpectatorPill({ spectators, myId, isHost, onRemove }) {
           <${Icon} name=${s.connected === false ? 'wifiOff' : 'eye'} class="spec__ico" />
           <span class="spec__name">${s.name || t('博士')}</span>
           ${s.playerId === myId ? html`<span class="seat__you">${t('你')}</span>` : null}
-          ${isHost && onRemove ? html`<${Button} variant="ghost" size="sm" square=${true} icon="close" loading=${busy === s.playerId} data-testid="spectator-remove"
-            onClick=${() => remove(s.playerId)} aria-label=${t('移出观战者 {name}', { name: s.name || '' })} title=${t('移出该观战者')} />` : null}
+          ${isHost && onRemove ? (s.admin === true
+            ? html`<${Button} variant="ghost" size="sm" square=${true} icon="close" disabled=${true} data-testid="spectator-remove"
+              aria-label=${t('管理员不能被移出房间')} title=${t('管理员不能被移出房间')} />`
+            : html`<${Button} variant="ghost" size="sm" square=${true} icon="close" loading=${busy === s.playerId} data-testid="spectator-remove"
+              onClick=${() => remove(s.playerId)} aria-label=${t('移出观战者 {name}', { name: s.name || '' })} title=${t('移出该观战者')} />`) : null}
         </li>`)}
       </ul>
       <p class="spec__hint t-lo">${t('观战者不占博士席位，只能观看；创建者可以把观战者移出，被移出的人不再收到战场画面。')}</p>
