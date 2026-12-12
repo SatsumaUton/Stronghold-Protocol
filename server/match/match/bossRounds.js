@@ -124,7 +124,16 @@ export class MatchBoss {
       if (this.clientCombat) return { fieldId, kind: hidden ? 'hidden' : 'boss', players: g.map((p) => p.playerId), opts: bopts, battle: null, live: true };
       const battle = this.newBattle(bopts);
       try {
-        battle.on('enemyLeak', (ctx) => this._bossLeak(ctx && ctx.enemy), { priority: -1000, owner: 'match' });
+        battle.on('enemyLeak', (ctx) => {
+          const e = ctx && ctx.enemy;
+          this._bossLeak(e);
+          // 2026-12-12：单人 boss / 隐藏核心的首领走到红门 = 这一局直接判负（没有另一半场去清共享血池）。
+          // 客户端场由 attachLpMeter 记满 LP；这里是服务端自己跑的那一份，同一个口径。
+          if (e && e.isBoss && inputs.length === 1) {
+            const full = Number(inputs[0] && inputs[0].lpForBoss);
+            if (Number.isFinite(full) && full > 0) this._teamLpLoss(full);
+          }
+        }, { priority: -1000, owner: 'match' });
         // leader "扣除目标生命" effects (boss_7 Doom, 斥退 …: server/sim/content/bosses.js lpLoss) hit the team pool
         battle.on('lpLoss', (ctx) => this._teamLpLoss(ctx && ctx.amount), { priority: -1000, owner: 'match' });
       } catch (e) { this.reportError('boss leak hook', e); }
@@ -339,7 +348,16 @@ export class MatchBoss {
     f.credit = credit;
     f.lpCum = 0;
     try {
-      battle.on('enemyLeak', (ctx) => { const e = ctx && ctx.enemy; if (e) this._creditLp(f, Number.isFinite(e.lpr) && e.lpr >= 0 ? e.lpr : 1); }, { priority: -1000, owner: 'match' });
+      battle.on('enemyLeak', (ctx) => {
+        const e = ctx && ctx.enemy;
+        if (!e) return;
+        this._creditLp(f, Number.isFinite(e.lpr) && e.lpr >= 0 ? e.lpr : 1);
+        // 2026-12-12：单人 boss 首领走到红门 = 全队 LP 归零（与客户端场 attachLpMeter 同一口径）
+        if (e.isBoss && Array.isArray(f.players) && f.players.length === 1) {
+          const full = Number(f.spec && f.spec.players && f.spec.players[0] && f.spec.players[0].lpForBoss);
+          if (Number.isFinite(full) && full > 0) this._creditLp(f, full);
+        }
+      }, { priority: -1000, owner: 'match' });
       battle.on('lpLoss', (ctx) => this._creditLp(f, ctx && ctx.amount), { priority: -1000, owner: 'match' });
     } catch (e) { this.reportError('boss leak hook', e); }
     if (!this.pacer) this.pacer = new HeadlessPacer(this);

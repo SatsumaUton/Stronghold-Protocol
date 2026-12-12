@@ -10636,3 +10636,22 @@ R15 `hp=11.192754`）。
 **2026-12-12 现场操作**：把 WYGJ（玩家 AL，第 2 局、R22、`round-start` 检查点）复制给 GJEW / MACS / BURZ，座位分别改成 12 / 小烱 / 聆言。克隆体只带 `savedCheckpoint`（没有活着的 `match`），玩家进房点「开始」才恢复，避免离线时 AI 把存档继续打下去。三间房分别落在 node-12 / node-14 / node-15，原 node-11 / node-5 / node-26 上的空壳房已用管理员 `close` 关闭；CYYU 是玩家主动放弃，未复制。
 
 生效：`server/**` 字符 + 30 节点分发；只重启空闲节点（`matches=0 && sockets=0 && rooms=0`）。
+
+### 9.122 深渊回响：清完 / 走到红门后不立即结束（单人 boss 与不计入总数的部件，2026-12-12）
+
+维护者：「玩家反馈依然会出现怪以及全部打完或者走到红门的，但是没有立即结束的情况。只有一个玩家检查并修正」。
+
+**现场拆成两条**：
+
+1. **普通场**：计数怪已经全部打死 / 走到红门，但 `_checkEnd` 还要等 `_pending.length === 0` 且 `!_anyEnemyAlive()`。深潜普通场的出怪队列里可能有 `countInTotal:false` 的部件 / 无害单位（`waves.js`），它们不计入 HUD 总数；「空场提前补出」会把它们拉进场，站住不动就永远不结束（还会让玩家看到「又出现怪」）。
+2. **单人 boss / 隐藏核心**：首领走到红门后，场上的 `sharedBoss` 血池仍大于 0；`_checkEnd` 的 `poolHolds` 故意不让 boss 场因清空而结束（等另一半场清池）。但单人没有另一半场，客户端 LP 表只按首领的 `lpr` 扣，队伍 LP 没归零，`_checkFinalEnd` 一直等到加时扣血才结束。
+
+**修法**：
+
+- `server/sim/battle/lifecycle.js`：`echoSpawnCatchUp`（深潜普通场）下，用「计数的排队 / 存活」判断清场：`_pending.some(p => p.inTotal || p.tag === 'boss')`、`_anyCountedEnemyAlive()`；部件 / 无害单位既不拖住 `cleared`，也不会在清完后被当成必须处理的目标。普通 / 原版场仍用原来的 `_pending.length` / `_anyEnemyAlive()`。
+- `server/sim/spec.js` 的 `attachLpMeter()`：单人 boss / 隐藏核心的首领 `enemyLeak` 时把 LP 表直接记满本场开始时的队伍 LP（`lpForBoss`）；服务端 `b.progress.leaks` 收到后 `teamLp` 归零，`_checkFinalEnd` 同一轮判负。双人场仍只扣首领的 `lpr`。
+- `server/match/match/bossRounds.js`：服务端自己跑的那份 boss 场同样在单人首领漏怪时 `_teamLpLoss(lpForBoss)`，与客户端场同口径。
+
+**测试**：`test/sim/battle.test.js` 新增「不计入总数的部件不拖住 cleared」「单人首领漏怪 = 全队 LP；双人只扣 lpr」；`test/sim/battle.test.js` + `echoDive.integration.test.js` + `echo-solo-no-countdown` + `fa-hold` **125 通过 / 0 失败**。
+
+生效：`server/sim/**` 与 `server/match/**` 分发到 30 节点；客户端刷新页面加载新的 sim。正在进行的对局按启动时的代码跑完，下一场生效。

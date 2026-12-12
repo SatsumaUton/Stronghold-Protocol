@@ -7,7 +7,7 @@ import { makeBattle, chessRec, enemyRec, flatStage, hashOf, checkInvariants } fr
 import { UF, ANIM, BOND_LAYER_CAP } from '../../shared/constants.js';
 import { EV } from '../../shared/protocol.js';
 import { getDefaultSource, spawnsFromTemplate, hasGeneratedData } from '../../server/sim/simdata.js';
-import { LocalBossPool } from '../../server/sim/spec.js';
+import { LocalBossPool, attachLpMeter } from '../../server/sim/spec.js';
 
 const approx = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ ${b}`);
 const guard = (o = {}) => chessRec({ id: 't_guard', profession: 'WARRIOR', stats: { atk: 300, blockCnt: 2 }, skill: null, ...o });
@@ -311,6 +311,36 @@ test('boss field with a shared pool: an emptied field (leader leaked) keeps runn
   // without a shared pool (sandboxes, tools) a boss-kind battle still ends when it empties
   const h3 = mk(null);
   assert.equal(h3.runToEnd(120).reason, 'cleared');
+});
+
+// 2026-12-12（玩家：首领走到红门后没有立即结束；只有一个玩家）：
+// 单人 boss / 隐藏核心没有第二个场去把共享血池打空，首领漏过去就是这一局输了。
+// 客户端的 LP 表要记满「这一局开始时的队伍 LP」，match 的 _checkFinalEnd 才会在同一轮判负；
+// 双人场仍然只扣首领自己的 lpr，另一半还有机会打完。
+test('solo boss: a leader reaching the red gate costs the whole team LP; a pair field only its lpr', () => {
+  const bossDef = { enemies: { enemy_boss: enemyRec({ key: 'enemy_boss', rank: 'BOSS', hp: 999, speed: 4, lpr: 2 }) } };
+  const soloPool = new LocalBossPool(50000);
+  const solo = makeBattle({
+    kind: 'boss', sharedBoss: soloPool, defs: bossDef,
+    players: [{ playerId: 'P', side: 'L', units: [], lpForBoss: 5 }],
+    enemies: [{ key: 'enemy_boss', route: 0, tag: 'boss' }], content: 'none',
+  });
+  const soloMeter = attachLpMeter(solo.b);
+  assert.ok(solo.runUntil(() => solo.hooks.enemyLeak.length > 0, 60), 'the leader walks into the objective');
+  assert.equal(soloMeter.lp, 5, 'solo leader leak = the whole team LP (5), not just lpr=2');
+  assert.equal(solo.b.finished, false, 'the field itself still ends by the pool; the match ends via team LP');
+  soloMeter.detach();
+
+  const pairPool = new LocalBossPool(50000);
+  const pair = makeBattle({
+    kind: 'boss', sharedBoss: pairPool, defs: bossDef,
+    players: [{ playerId: 'P1', side: 'L', units: [], lpForBoss: 5 }, { playerId: 'P2', side: 'R', units: [], lpForBoss: 5 }],
+    enemies: [{ key: 'enemy_boss', route: 0, tag: 'boss' }], content: 'none',
+  });
+  const pairMeter = attachLpMeter(pair.b);
+  assert.ok(pair.runUntil(() => pair.hooks.enemyLeak.length > 0, 60), 'the leader leaks on one half');
+  assert.equal(pairMeter.lp, 2, 'a pair field only charges the leader lpr; the partner can still empty the pool');
+  pairMeter.detach();
 });
 
 test('Final Assault h07_04 (pair): 昆图斯 walking into the objective does not end the field while the pool is full', { skip: !hasGeneratedData() && 'no generated data' }, () => {
@@ -675,4 +705,16 @@ test('deep echo spawn queue: paced per tick and pulled forward when the field is
   const normal = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 60, count: 1 }], timeLimit: 120, content: 'none' });
   normal.step();
   assert.equal(normal.enemies().length, 0, 'without the deep-echo flag the time axis is unchanged');
+
+  // ④ 2026-12-12（玩家：全部打完 / 走到红门后不立即结束）：不计入总数的部件 / 无害单位不能拖住 cleared，
+  //    也不能在计数怪清完后被「提前补出」拉进场卡住。
+  const parts = makeBattle({
+    defs: { enemies: { enemy_walker: walker({ hp: 1 }), enemy_part: enemyRec({ key: 'enemy_part', hp: 1e9, speed: 0 }) } },
+    players: [{ playerId: 'P', side: 'L', units: [] }],
+    enemies: [{ key: 'enemy_walker', time: 0, count: 1 }, { key: 'enemy_part', time: 60, count: 1, tag: 'part' }],
+    flags: { maxAliveEnemies: 4, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none',
+  });
+  assert.ok(parts.runUntil(() => parts.hooks.enemyLeak.length > 0, 20), 'the counted walker leaks');
+  assert.ok(parts.runUntil(() => parts.b.finished, 10), 'an uncounted part must not hold the clear');
+  assert.equal(parts.result().reason, 'cleared');
 });

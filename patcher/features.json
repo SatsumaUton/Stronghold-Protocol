@@ -597,6 +597,7 @@
         "server/sim/battle/deploy.js",
         "server/sim/battle/echoRules.js",
         "server/sim/battle/hooks.js",
+        "server/sim/battle/lifecycle.js",
         "server/sim/battle/players.js",
         "server/sim/battle/spawns.js",
         "server/sim/content/bonds/addon/meta.js",

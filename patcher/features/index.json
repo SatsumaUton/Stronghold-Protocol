@@ -8198,7 +8198,7 @@
       {
         "path": "server/match/match/bossRounds.js",
         "baseExists": true,
-        "customBytes": 36478
+        "customBytes": 37423
       },
       {
         "path": "server/match/match/combat.js",
@@ -8424,6 +8424,11 @@
         "path": "server/sim/battle/hooks.js",
         "baseExists": true,
         "customBytes": 11324
+      },
+      {
+        "path": "server/sim/battle/lifecycle.js",
+        "baseExists": false,
+        "customBytes": 17435
       },
       {
         "path": "server/sim/battle/players.js",
