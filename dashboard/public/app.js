@@ -332,8 +332,10 @@ function updateRooms(r) {
   const echo = rooms.filter((x) => x.variant === 'deepecho').length;
   const queued = rooms.filter((x) => x.queued && !x.started).length;
   // 「深渊回响」单人房正被 24 小时保存的数量（维护者 2026-11-08）
-  const holds = rooms.filter((x) => x.soloHold).length;
-  count.textContent = rooms.length ? `${rooms.length} 个房间 / ${nodes.length} 个节点（单人 ${solo} · 同盟 ${coop}${echo ? ' · 深渊回响 ' + echo : ''} · 匹配中 ${queued}${holds ? ' · 保存中 ' + holds : ''}）` : '暂无房间';
+  // 2026-12-13：区分「对局还在、只是人掉线」（保存中）和「对局已经结束、只留 24 小时存档」（已保存）。
+  const holds = rooms.filter((x) => x.soloHold && x.started).length;
+  const saved = rooms.filter((x) => x.soloHold && !x.started).length;
+  count.textContent = rooms.length ? `${rooms.length} 个房间 / ${nodes.length} 个节点（单人 ${solo} · 同盟 ${coop}${echo ? ' · 深渊回响 ' + echo : ''} · 匹配中 ${queued}${holds ? ' · 保存中 ' + holds : ''}${saved ? ' · 已保存 ' + saved : ''}）` : '暂无房间';
   renderRoomsTable();
 }
 
@@ -348,10 +350,13 @@ function renderRoomsTable() {
   const start = (roomsPage - 1) * ROOMS_PAGE_SIZE;
   const pageRows = rooms.slice(start, start + ROOMS_PAGE_SIZE);
   body.innerHTML = pageRows.length ? pageRows.map((x) => {
-    // 状态列：「保存中」优先于「对局中」—— 单人深潜房没人玩时 room.match 还在（对局没结束），
-    // 但把它显示成「对局中」会让运维以为有人在打。维护者 2026-11-08 要的正是「看得出来它在被保存」。
-    const state = x.soloHold ? '保存中' : x.started ? '对局中' : (x.queued ? '匹配中' : '等待中');
-    const stateClass = x.soloHold ? ' is-hold' : x.started ? ' is-live' : (x.queued ? ' is-queued' : '');
+    // 状态列（2026-12-13 维护者：打完的房不应再显示「保存中」）：
+    //   对局还活着 + 单人离线   → 「保存中」（这一局还在，替他保留 24 小时）
+    //   对局已经结束、只留存档 → 「已保存」（可以恢复，但不是正在打的局）
+    const liveHold = !!(x.soloHold && x.started);
+    const savedHold = !!(x.soloHold && !x.started);
+    const state = liveHold ? '保存中' : savedHold ? '已保存' : x.started ? '对局中' : (x.queued ? '匹配中' : '等待中');
+    const stateClass = liveHold ? ' is-hold' : savedHold ? ' is-saved' : x.started ? ' is-live' : (x.queued ? ' is-queued' : '');
     const playerHtml = (x.players || []).map((p) => {
       // 身份标签：管理员/服主 > 游客 > 玩家
       const kind = p.admin ? { cls: 'is-admin', text: '管理员' } : p.guest ? { cls: 'is-guest', text: '游客' } : { cls: 'is-player', text: '玩家' };

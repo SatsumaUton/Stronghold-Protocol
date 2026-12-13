@@ -10898,3 +10898,24 @@ R15 `hp=11.192754`）。
 
 **生效**：`server/**` 已分发 30 节点（复检 0 处差异）；**由维护者自行重启节点**后生效。前端刷新即可。
 
+### 9.138 深潜保存房状态：结束的对局不再显示「保存中」（2026-12-13）
+
+维护者：有的房间对局已经结束，控制台仍然显示「保存中」。
+
+**原因**：`soloHold` 同时覆盖两种阶段（`server/persist/lobbyState.js` 的 `soloHoldDoc` =
+`soloHoldOf`（对局还活着、单人离线）|| `savedRunHoldOf`（对局已结束、只留 24 小时存档））。
+`dashboard/public/app.js` 与 `matchmaker/public/admin.html` 只看 `soloHold` 就标「保存中」，于是
+**已结束、只留存档**的房间也被显示成「正在保存」。
+
+**修复**：状态按 `soloHold && started` 区分：
+- 对局还活着 + 单人离线 → 「保存中」（紫色 `is-hold`）；
+- 对局已结束、只留 24 小时存档 → 「已保存」（冷灰蓝 `is-saved`）；
+- 顶部计数拆成「保存中 N / 已保存 N」。
+
+房间本身仍按 24 小时窗口保留（这是恢复功能，不是 bug）；只改控制台显示。
+
+**验证**：现场 `content/rooms.json` 里 8 间已结束存档房（JKGJ / ESFT / QJQX / SGAE / LVLD / KANA / TUEA / HHAW）
+从「保存中」变为「已保存」；2 间真正在对局中被保存的房（AHZL / CRDX）仍显示「保存中」。
+
+**生效**：`dashboard/public` 与 `matchmaker/public` 是静态文件，刷新控制台即可（无需重启）。补丁快照已同步。
+
