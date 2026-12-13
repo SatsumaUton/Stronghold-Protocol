@@ -582,10 +582,10 @@ function renderRescueTable(out = null) {
   if (state) {
     const at = rescueCache.at ? new Date(rescueCache.at).toLocaleTimeString('zh-CN', { hour12: false }) : '';
     state.textContent = rows.length
-      ? `${rows.length} 间保存中的单人深渊回响 · ${recoverable} 间可恢复${at ? ' · ' + at + ' 扫描' : ''}`
+      ? `${rows.length} 间已保存的单人深渊回响 · ${recoverable} 间可恢复${at ? ' · ' + at + ' 扫描' : ''}`
         + (hidden ? ` · 另隐去 ${hidden} 条其他墓碑` : '')
       : (rescueCache.at
-        ? (hidden ? `没有保存中的单人深渊回响房（已隐去 ${hidden} 条其他墓碑）` : '没有保存中的单人深渊回响房')
+        ? (hidden ? `没有已保存的单人深渊回响房（已隐去 ${hidden} 条其他墓碑）` : '没有已保存的单人深渊回响房')
         : '尚未扫描');
   }
   if (dot) {
@@ -597,7 +597,7 @@ function renderRescueTable(out = null) {
     if (hint) {
       hint.textContent = bad.length
         ? `有 ${bad.length} 台节点没回答（${bad.slice(0, 3).map((x) => 'node-' + x.n + ':' + x.error).join(' · ')}${bad.length > 3 ? ' …' : ''}）`
-        : '只列出「深渊回响」保存中的单人房（24 小时窗口）。恢复只写回存档，需重启对应节点后生效。';
+        : '只列出「深渊回响」已保存的单人房（24 小时窗口）。恢复只写回存档，需重启对应节点后生效。';
     }
   }
   body.innerHTML = rows.length ? rows.map((t) => {
@@ -625,7 +625,7 @@ function renderRescueTable(out = null) {
       + '<td>' + (t.hasCheckpoint ? '有' : '<span class="rescue-empty">无</span>') + '</td>'
       + '<td>' + verdict + '</td>'
       + '<td>' + btn + '</td></tr>';
-  }).join('') : '<tr><td colspan="9" class="rescue-empty">没有保存中的单人深渊回响房。窗口内的保存房都还活着，或已经被自动救回。</td></tr>';
+  }).join('') : '<tr><td colspan="9" class="rescue-empty">没有已保存的单人深渊回响房。窗口内的保存房都还活着，或已经被自动救回。</td></tr>';
   body.querySelectorAll('[data-restore]').forEach((b) => {
     b.onclick = () => rescueSavedRoom(b.dataset.restore, Number(b.dataset.node), { btn: b });
   });
