@@ -9,17 +9,26 @@ import { toast, toastError } from './toasts.js';
 import { t } from '../../../shared/i18n.js';
 import { diveReviveGone, isDivePub } from './diveWords.js';
 
-function reasonText(reason, dive = false) {
-  return ({
-    disabled: t('本局未开启复活'),
-    'no-helper': t('本轮没有可以救援的存活队友'),
-    'donor-lp': t('存活队友的生命值都不足 11，无法支付救援'),
-    'window-expired': t('本次 15 秒救援窗口已结束，死亡已经结算'),
-    'window-closed': t('救援阶段已经结束，死亡已经结算'),
-    'already-used': t('该队友本局复活次数已经用完'),
-    left: t('队友已经主动退出'),
-    'match-ended': diveReviveGone(dive),
-  })[reason] || t('当前无法救援');
+/**
+ * What the revive slot of a dead teammate's row shows.
+ *
+ * - `action`: the death is still pending — the row owns the (disabled or usable) revive button;
+ * - `closed`: the death is already settled and the settle screen is still up — only a status line, no button;
+ * - `hidden`: nothing (the row's own 「已淘汰」 status is enough once the next round starts).
+ *
+ * ★ 2026-12-13（维护者：「已经过了被复活的时间，就应该显示不能被复活的状态」）：以前只要复活功能开着，
+ *   已结算的死者行上就会一直挂着一个禁用的「复活」按钮和最后一次的失败原因（例如「存活队友的生命值都
+ *   不足 11」）。窗口早就关了，那个按钮再也不可能点，原因也只是一次历史结算；现在结算完就不再画按钮。
+ * @param {any} pub m.public
+ * @param {string} myId
+ * @param {any} target m.public.players[] entry
+ * @returns {'action' | 'closed' | 'hidden'}
+ */
+export function reviveRowState(pub, myId, target) {
+  if (!pub?.revival?.enabled || !target || target.playerId === myId || target.alive !== false) return 'hidden';
+  if (target.pendingDeath === true) return 'action';
+  // 死亡已经结算：只在结算界面里说明「无法复活」；进入下一回合后不再占一行。
+  return pub.phase === PHASE.SETTLE ? 'closed' : 'hidden';
 }
 
 /** A UI hint only: the authority rechecks every predicate. */
@@ -33,8 +42,15 @@ export function revivalReason(pub, myId, targetId, online = true, now = serverNo
   if (target.left) return t('队友已经主动退出');
   // 深潜（unlimited）不设次数限制：救过的人再倒还能救
   if (target.revived && !rule.unlimited) return t('该队友本局复活次数已经用完');
-  if (!target.pendingDeath) return reasonText(target.revivalUnavailableReason, isDivePub(pub));
-  if (pub.phase !== PHASE.SETTLE || !rule.windowOpen || !(rule.deadline > now)) return t('等待联防结算后的救援窗口');
+  if (!target.pendingDeath) {
+    // 已经结算的死亡：只保留「本局已结束」这类仍然成立的状态，不再把死亡当回合的
+    // 「队友都不足 11」当成当前提示（维护者 2026-12-13：窗口过后必须显示不能复活）。
+    if (target.revivalUnavailableReason === 'match-ended') return diveReviveGone(isDivePub(pub));
+    return t('死亡已经结算，无法复活');
+  }
+  if (pub.phase !== PHASE.SETTLE) return t('等待联防结算后的救援窗口');
+  // SETTLE 里 pendingDeath 只在窗口开着时存在：窗口字段先关掉 / 倒计时先走完都说明窗口已经结束。
+  if (!rule.windowOpen || !(rule.deadline > now)) return t('本次 15 秒救援窗口已结束，死亡已经结算');
   if (!me?.alive || me.left || me.isBot) return t('只有存活玩家可以提供救援');
   if (!(me.lp >= 11)) return t('至少需要 11 点生命值（支付 10 点）');
   // 救援资格由服务端计算：维护者 2026-12-04 放宽成「任一存活队友可救」（普通房与深潜同一套）。
@@ -58,8 +74,16 @@ export function ReviveAction({ pub, myId, target, compact = false }) {
   const inFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
-  if (!pub?.revival?.enabled || target.alive !== false || target.playerId === myId) return null;
+  const row = reviveRowState(pub, myId, target);
+  if (row === 'hidden') return null;
   const reason = revivalReason(pub, myId, target.playerId, online);
+  // ★ 2026-12-13：死亡已结算（救援窗口已过 / 本轮根本没开窗）→ 不再画一个永远点不了的复活按钮，
+  //   只用一行状态说明「无法复活」。下一回合这一行会彻底消失，由状态列的「已淘汰」接手。
+  if (row === 'closed') {
+    return html`<div class="team-rescue-action team-rescue-action--closed">
+      <span class="team-rescue-status">${reason || t('死亡已经结算，无法复活')}</span>
+    </div>`;
+  }
   // 深潜不限次数：救过的人再倒，按钮仍然是「复活 · −10」
   const used = target.revived && !pub.revival.unlimited;
   const revive = async () => {

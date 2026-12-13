@@ -3118,6 +3118,7 @@
   "本轮没有可以救援的存活队友": "No living teammate can be revived this round",
   "存活队友的生命值都不足 11，无法支付救援": "No living teammate has 11 life to pay for a rescue",
   "本次 15 秒救援窗口已结束，死亡已经结算": "The 15-second rescue window has closed and the death has settled",
+  "死亡已经结算，无法复活": "The death has settled — this teammate can no longer be revived",
   "救援阶段已经结束，死亡已经结算": "The rescue phase is over and the death has settled",
   "该队友本局复活次数已经用完": "That teammate has no revivals left this match",
   "队友已经主动退出": "The teammate has left",

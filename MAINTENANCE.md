@@ -10931,3 +10931,35 @@ R15 `hp=11.192754`）。
 
 **生效**：`server/**` 已分发，**等待重启**后生效；控制台静态页刷新即可。
 
+### 9.140 救援窗口过后不再显示复活按钮 / 旧失败原因（2026-12-13）
+
+维护者：已经过了被复活的时间，就应该显示「不能被复活」的状态；但现在复活按钮和
+「存活队友的生命值都不足 11，无法支付救援」的提示依然挂着。
+
+**根因**：`public/js/ui/revival.js` 的 `ReviveAction` 只判断「本局开了复活 + 队友已死」。
+死亡结算后（`pendingDeath` 变回 `false`）它仍然渲染一个永远点不了的禁用按钮，而且
+`revivalReason()` 直接把服务端记下的 `revivalUnavailableReason`（死亡当回合的 `donor-lp`）
+当作**当前**提示。窗口早已关闭，那句话不再是当前状态。
+
+**修复**：
+- 新增 `reviveRowState(pub, myId, target)`，把死者行分成三种：
+  `action`（`pendingDeath === true`，仍归救援按钮）、`closed`（已结算且还在 SETTLE，只显示一行状态）、
+  `hidden`（下一回合起整块消失，由状态列的「已淘汰」接手）。
+- `ReviveAction` 在 `closed` 分支只渲染 `.team-rescue-status` 一行「死亡已经结算，无法复活」，
+  不再画禁用按钮；`revivalReason()` 对已结算死亡不再回放 `donor-lp` / `no-helper` 等当回合原因，
+  只保留仍成立的状态（主动退出、次数用完、`match-ended` → 深潜「本局深潜已经结束，无法救援」）。
+- `pendingDeath` 仍为真但窗口字段已关 / 倒计时已走完时，提示改为
+  「本次 15 秒救援窗口已结束，死亡已经结算」，不再说「等待联防结算后的救援窗口」。
+- 矮屏（`max-height: 620px`）不再为这条状态行多占高度（`.team-rescue-action--closed` 隐藏）。
+- 新增 msgid「死亡已经结算，无法复活」（en / ja / ko / zh-TW）。
+
+**测试**：新增 `test/ui/revive-expired-state.test.js` 9 条（窗口已关 / 倒计时走完 / 按钮可用 /
+结算后不回放 `donor-lp` / 下一回合整块消失 / 本局结束 / 主动退出 / 次数用完 / 组件与四语包）；
+连同 `test/match/revive-flow.test.js`、`test/ui/team-panel-vs-corner.test.js` 共 32 通过；
+`node tools/i18n.mjs check --all --strict` 四个语言包 100 %，0 missing；
+`node patcher/check-coverage.mjs` 未进补丁 0。
+
+**生效**：纯前端（`public/js/ui/revival.js`、`public/css/screens/game.css`、四语包）已分发 30 节点
+（`public/css`、`public/i18n` 是共享 junction，复制到 `shared/public/*`；`public/js` 逐节点分发），
+复检 0 处差异，玩家**刷新页面**即可；无需重启节点。补丁快照（公开与私有）已同步。
+
