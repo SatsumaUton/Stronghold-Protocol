@@ -148,6 +148,9 @@ export function savedRunHoldOf(room, fallbackSec = SOLO_HOLD_FALLBACK_SEC, now =
   // ★ 2026-12-10：没开过局的深潜房（确认本局信息 / 策略 / 自选编 / 敌情）不产生 24 小时保存，
   //   否则在备战界面点「保存并退出」就会留下一个挡住建房的假存档。见 diveStarted。
   if (!diveStarted(room)) return null;
+  // ★ 2026-12-13（维护者：已经结束的对局不需要再保存 24 小时）：只有「对局还活着」或
+  //   「确实留下了续玩检查点（崩溃 / 重启打断）」的房保留窗口；正常结算 / 主动放弃的房退回普通 TTL。
+  if (!room.match && !(room.savedCheckpoint && typeof room.savedCheckpoint.id === 'string')) return null;
   const seats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
   if (seats.length === 0) return null;
   if (seats.length > 1) return null;                  // 多人局没有「保存单人房」

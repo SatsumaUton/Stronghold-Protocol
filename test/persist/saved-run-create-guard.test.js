@@ -15,6 +15,9 @@
 //   报已有保存房间）：只有**真的开过第一回合**的深潜才算保存房（`soloHold.js` 的 `diveStarted`）。
 //   备战阶段的房（确认本局信息 / 策略 / 自选编 / 敌情）没有 hold，建房时按空房直接收掉 ——
 //   所以那间房既不会假装「有存档」，也不会把玩家永远挡在门外。
+// ★ 2026-12-13（维护者：已经结束的对局不需要保存 24 小时，只有对局中的才需要）：
+//   正常结算 / 主动放弃的房不再进入 24 小时窗口（savedRunHoldOf 只认活着的对局或续玩检查点）；
+//   下面的 savedRoom 代表「崩溃 / 重启打断、留下了检查点」的存档房。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -37,6 +40,8 @@ function savedRoom(now, { code = 'WKMN', accountId = 1527, leftHoursAgo = 1, lef
     lastHumanLeftAt: now - leftHoursAgo * HOUR,
     // ★ 2026-12-10：只有**真的开过第一回合**的深潜才有 24 小时保存（见 soloHold.js diveStarted）。
     lastSummary: { roundsPassed: 44 },
+    // ★ 2026-12-13：已经结束的对局不再自动保存；这里代表「崩溃 / 重启打断、留下了续玩检查点」的存档房。
+    savedCheckpoint: { id: 'cp_' + code, round: 44 },
     seats: [{
       seat: 0, playerId: 'p_12', name: '12', isBot: false, accountId,
       left: true, connected: false,
@@ -58,6 +63,7 @@ function savedRoom(now, { code = 'WKMN', accountId = 1527, leftHoursAgo = 1, lef
 function savingBriefingRoom(now, opts = {}) {
   const room = savedRoom(now, { ...opts, leftHoursAgo: 0 });
   room.match = { phase: 'PREP' };
+  room.savedCheckpoint = null;           // 备战阶段没有续玩检查点
   room.lastSummary = null;              // 一局都没打，没有结算
   room.createdAt = now - 2 * HOUR;
   room.lastMatchEndAt = 0;
@@ -99,6 +105,15 @@ test('savedSoloRoomOf：按账号找到正在保存的单人深潜房', () => {
   assert.ok(hit.hold.until > now, '窗口还没到');
   assert.equal(lobby.savedSoloRoomOf({ accountId: 9999 }), null, '别人的账号不算');
   assert.equal(lobby.savedSoloRoomOf({ accountId: null }), null, '游客没有存档');
+});
+
+test('★ 2026-12-13：正常结束、没有续玩检查点的房不再保存 24 小时', () => {
+  const now = Date.now();
+  const room = savedRoom(now);
+  room.savedCheckpoint = null;   // 正常结算：onMatchEnd 已经清掉检查点
+  assert.equal(savedRunHoldOf(room, undefined, now), null, '没有检查点就不进 24 小时窗口');
+  const lobby = makeLobby(now, [room]);
+  assert.equal(lobby.savedSoloRoomOf({ accountId: 1527 }), null, '也不会挡住建房');
 });
 
 test('savedSoloRoomOf：备战 / 确认本局信息阶段的房**不算**保存房（一层都没打）', () => {

@@ -68,6 +68,8 @@ function savedRoomDoc({ code = 'WKMN', accountId = 'acc_12', since = T0, leftRea
     version: undefined, capacity: 4, experimental: null, source: 'private',
     hostId: 'p_12', matchCount: 1, liveRound: 3, livePhase: 'PREP', matchLive: false,
     soloHold: { since, until: since + 24 * HOUR, windowMs: 24 * HOUR, name: '12', playerId: 'p_12' },
+    // 2026-12-13：正常结束的局不再自动保存；这个 fixture 是崩溃/重启打断、留下续玩检查点的存档房。
+    savedCheckpoint: { id: 'L.WKMN.1.abc', seed: 1, matchNo: 1, round: 3, phase: 'PREP', reason: 'host-stopped', at: since, playerId: 'p_12', accountId },
     seats: [
       { seat: 0, playerId: 'p_12', name: '12', isBot: false, accountId, connected: false, left: false, ready: false,
         ...(leftReason ? { left: true, leftReason } : {}) },
@@ -84,6 +86,8 @@ function savedRoomLive(now, { code = 'WKMN', accountId = 'acc_12', leftHoursAgo 
     createdAt: now - leftHoursAgo * HOUR, lastMatchEndAt: now - leftHoursAgo * HOUR, lastHumanLeftAt: now - leftHoursAgo * HOUR,
     // ★ 2026-12-10：保存只认开过第一回合的深潜（见 soloHold.js diveStarted）。
     lastSummary: { roundsPassed: 44 },
+    // 2026-12-13：保存只认活局或续玩检查点；这个 fixture 是崩溃 / 重启打断的存档房。
+    savedCheckpoint: { id: 'cp_' + code, round: 44 },
     seats: [{ seat: 0, playerId: 'p_12', name: '12', isBot: false, accountId,
       left: !!leftReason, connected: false, ...(leftReason ? { leftReason } : {}) }, null, null, null],
     spectators: [],
@@ -167,8 +171,9 @@ test('A①：保存中的单人深潜房，startGrace 不挂宽限期定时器',
   seat.connected = false;
   seat.disconnectedAt = T0;
   room.lastHumanLeftAt = T0;
-  room.match = null;                        // 最常见的保存形态（对局已结束）
+  room.match = null;                        // 崩溃 / 重启打断后的形态
   room.runStarted = true;                   // ★ 2026-12-10：真的开过第一回合（stub 没有 m.public）
+  room.savedCheckpoint = { id: 'cp_' + room.code, round: 1 };
 
   assert.ok(savedRunHoldOf(room, undefined, now), '前提：此刻在 24 小时窗口里');
   lobby.startGrace(room, seat);
@@ -213,6 +218,7 @@ test('A③：removeMember(timeout) 不许清掉保存中的单人深潜座位（
   room.lastHumanLeftAt = T0;
   room.runStarted = true;             // ★ 2026-12-10：保存中的深潜（stub 没有 m.public）
   room.match = null;
+  room.savedCheckpoint = { id: 'cp_' + room.code, round: 3 };
   const code = room.code;
 
   lobby.removeMember(room, seat.playerId, { reason: 'timeout' });
@@ -353,6 +359,7 @@ test('C②：真实的「误删」→ 重启救回：disposeRoom 的墓碑被读
   room.lastHumanLeftAt = T0;
   room.runStarted = true;             // 真的开过第一回合（真实服务端由 m.public 置位）
   room.match = null;
+  room.savedCheckpoint = { id: 'L.' + room.code + '.1.x', seed: 1, matchNo: 1, round: 3, phase: 'PREP', reason: 'host-stopped', at: T0, playerId: host.playerId, accountId: 'acc_12' };
   const persister1 = new LobbyPersister({ store, registry, lobby, now: () => t });
   await persister1.flush('tick');
   const code = room.code;

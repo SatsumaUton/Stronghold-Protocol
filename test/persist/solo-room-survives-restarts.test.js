@@ -5,7 +5,7 @@
 // 每一种都必须让 `hasLiveHuman()` 说「还有人（在保存窗口里）」：
 //
 //   ① 重启后会话全丢（registry 是内存的），座位被标成 left、activeHumans 为空；
-//   ② 对局已结束（onMatchEnd 把 room.match 置空）——保存房最常见的形态；
+//   ② 对局被打断（onMatchEnd 把 room.match 置空，但留下了续玩检查点）；
 //   ③ 反序列化出来的房间（roomFrom / fallbackRoom），字段是读档重建的；
 //   ④ 多次重启期间窗口一直有效，不能被每轮重启往后推或提前砍掉。
 //
@@ -42,6 +42,8 @@ function savedSoloRoom(now) {
   // ★ 2026-12-10：24 小时保存只认可**真的开过第一回合**的深潜（真实服务端在第一帧 m.public 置
   //   `runStarted`；这里没有对局，直接标上 —— 它本来就是「玩到一半掉线」的房）。
   room.runStarted = true;
+  // ★ 2026-12-13：正常结束的局不再保存；这里代表崩溃 / 重启打断、留下续玩检查点的存档房。
+  room.savedCheckpoint = { id: 'cp_' + room.code, round: 1 };
   return { lobby, registry, room, seat };
 }
 

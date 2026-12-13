@@ -16,7 +16,8 @@
 //      24 小时窗口根本没参与判定。
 //   结果：单人深潜房在对局结束后 15 分钟内被回收，重启后自然「保存的单人房间没有了」。
 //
-// 修法：`server/soloHold.js` 的 `savedRunHoldOf` —— 同一条判据但**不要求 match 存在**，
+// 2026-12-13 维护者：**已经结束的对局不再保存 24 小时**，只有活着的对局 / 留下续玩检查点的房才保存。
+// 修法：`server/soloHold.js` 的 `savedRunHoldOf` —— 不要求 match，但要求 `savedCheckpoint`，
 //   `Lobby.savedRunHold` 包一层，`hasLiveHuman` 与 `sweepOldRooms` 都问它。
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -35,6 +36,8 @@ function finishedSoloRoom(now, { leftHoursAgo = 1, leftReason = null, variant = 
     match: null,                       // ★ 关键：对局结束了
     // ★ 2026-12-10：这一间打到过 44 层（hasLiveHuman / 24 小时窗口只认真的开过局的深潜）。
     lastSummary: { roundsPassed: 44 },
+    // ★ 2026-12-13：正常结束的局不再保存；这个 fixture 代表崩溃 / 重启打断、留下续玩检查点的存档房。
+    savedCheckpoint: { id: 'cp_WKMN', round: 44 },
     createdAt: now - leftHoursAgo * HOUR,
     lastMatchEndAt: now - leftHoursAgo * HOUR,
     lastHumanLeftAt: leftHoursAgo > 0 ? now - leftHoursAgo * HOUR : 0,
@@ -66,6 +69,14 @@ function sweep(lobby) {
   return disposed;
 }
 
+test('★ 2026-12-13：正常结束、没有续玩检查点的房不再保存 24 小时', () => {
+  const now = Date.now();
+  const room = finishedSoloRoom(now);
+  room.savedCheckpoint = null;
+  assert.equal(savedRunHoldOf(room, undefined, now), null, '正常结算的房不再进 24 小时窗口');
+  assert.equal(makeLobby(now).hasLiveHuman(room), false, '也不能再靠窗口判成「有人」');
+});
+
 test('前提：soloHoldOf 在对局结束后返回 null（这是问题的起点）', () => {
   const now = Date.now();
   const room = finishedSoloRoom(now);
@@ -78,6 +89,7 @@ test('没开过第一回合的深潜房不算保存（备战阶段不产生假 h
   const now = Date.now();
   const brief = finishedSoloRoom(now);
   brief.lastSummary = null;
+  brief.savedCheckpoint = null;
   assert.equal(savedRunHoldOf(brief, undefined, now), null, '一层都没打 → 没有 24 小时保存');
   assert.equal(makeLobby(now).hasLiveHuman(brief), false, '也不该靠窗口判成「有人」');
 });

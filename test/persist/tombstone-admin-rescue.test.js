@@ -72,6 +72,9 @@ function savedRoomDoc({ code = 'WKMN', accountId = 'acc_12', since = T0, leftRea
     code, mode: 'coop', variant: 'deepecho', difficulty: 'NORMAL', createdAt: since, lastMatchEndAt: since, lastHumanLeftAt: since,
     capacity: 4, experimental: null, source: 'private', hostId: 'p_12', matchCount: 1, liveRound: 3, livePhase: 'PREP', matchLive: false,
     soloHold: { since, until: since + 24 * HOUR, windowMs: 24 * HOUR, name: '12', playerId: 'p_12' },
+    // 2026-12-13：已结束的对局不再自动保存；墓碑房代表崩溃/重启打断、留下续玩检查点的存档房，
+    // 房间文档必须带上检查点引用（roomDoc 在真实存档里本来就会写）。
+    savedCheckpoint: { id: 'L.WKMN.1.abc', seed: 7, matchNo: 1, round: 3, phase: 'PREP', reason: 'host-stopped', at: since, playerId: 'p_12', accountId },
     seats: [
       { seat: 0, playerId: 'p_12', name: '12', isBot: false, accountId, connected: false, left: !!leftReason, ready: false,
         ...(leftReason ? { leftReason } : {}) },

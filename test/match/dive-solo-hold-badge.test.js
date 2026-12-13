@@ -60,10 +60,10 @@ test('深潜单人房 + 那个人不在线 → 有保存标记，窗口是 24 �
 test('保存标记带上回合：活着的对局用 liveRound，已结束的用 lastSummary.roundsPassed', () => {
   const live = soloHoldDoc(room({ room: { liveRound: 14 } }), () => session());
   assert.equal(live.round, 14, '活着的对局用 liveRound');
-  const ended = soloHoldDoc(room({ room: { match: null, liveRound: 0, lastSummary: { roundsPassed: 44 } } }), () => session());
+  const ended = soloHoldDoc(room({ room: { match: null, liveRound: 0, lastSummary: { roundsPassed: 44 }, savedCheckpoint: { id: 'cp_2', round: 44 } } }), () => session());
   assert.equal(ended.round, 44, '对局结束的保存房用 lastSummary.roundsPassed');
   const unknown = soloHoldDoc(room({ room: { match: null, liveRound: 0 } }), () => session());
-  assert.equal(unknown.round, undefined, '连上一局都不知道时不写 round（不瞎报）');
+  assert.equal(unknown, null, '没有活局 / 检查点时不保存（不瞎报 round）');
 });
 
 test('有人在玩 / 两个真人 / 不是深潜 / 没开局 → 都没有标记', () => {
@@ -81,12 +81,12 @@ test('有人在玩 / 两个真人 / 不是深潜 / 没开局 → 都没有标记
   // 单人模拟（mode: 'solo'）也不是深潜
   assert.equal(soloHoldDoc(room({ room: { variant: 'deepecho', mode: 'solo' } }), () => session()), null, 'mode 必须是 coop');
 
-  // 这一局已经结束（没有 match）：★ 2026-11-30 起**仍然算保存**。
-  //   维护者：「修正会因为更新重启导致玩家保存的单人房间被销毁的问题」——对局结束后 `room.match` 被置空，
-  //   旧判据当场失效，于是刚打完的那一局 15 分钟内就被当空房回收（WKMN，玩家「12」，深度 44）。
-  //   现在由 `savedRunHoldOf` 接手：不要求 match，只要「深潜 + 1 个真人 + 不是自己放弃 + 窗口没过」。
-  //   反例（不该有标记）见 test/persist/solo-hold-after-match.test.js 与 saved-run-create-guard.test.js。
-  assert.ok(soloHoldDoc(room({ room: { match: null } }), () => session()), '对局已结束但仍在保存窗口里 → 仍要标');
+  // ★ 2026-12-13（维护者：已经结束的对局不需要保存 24 小时，只有对局中的才需要）：
+  //   正常结束的房（没有 match、也没有续玩检查点）不再标「保存中」；
+  //   崩溃 / 重启打断、确实留有检查点的存档房仍然保留 24 小时窗口。
+  assert.equal(soloHoldDoc(room({ room: { match: null } }), () => session()), null, '正常结束的房不再标保存');
+  assert.ok(soloHoldDoc(room({ room: { match: null, savedCheckpoint: { id: 'cp_1', round: 44 } } }), () => session()),
+    '有续玩检查点的存档房仍然标');
 
   // ★ 2026-12-10（维护者：在「确认本局信息」界面点「保存并退出」，大厅没有恢复对局、再建房又被挡）：
   //   备战阶段（INFO_CHECK / 策略 / 自选编 / 敌情）第一回合还没开始，没有任何进度可存 ——
@@ -147,30 +147,32 @@ test('matchmaker：roomInfo 透传并清洗 soloHold（缺字段 → 整条省�
   assert.match(mm, /until <= since\) return null/, '时间戳不合法就当没有');
 });
 
-test('节点控制台：状态写「保存中」，房间号后面挂「已保存 · 剩 N 小时」', () => {
+test('节点控制台：状态区分「保存中 / 已保存」，房间号后面挂「已保存 · 剩 N 小时」', () => {
   const app = read('dashboard/public/app.js');
-  assert.match(app, /const state = x\.soloHold \? '保存中' : x\.started \? '对局中'/, '状态列优先显示保存中');
+  assert.match(app, /const state = liveHold \? '保存中' : savedHold \? '已保存' : x\.started \? '对局中'/, '状态列区分活局保存与已结束存档');
   assert.match(app, /function soloHoldBadge\(hold\)/, '有角标函数');
   assert.match(app, /'已保存 · 剩 ' \+ hours \+ ' 小时'/, '文案带剩余小时');
   assert.match(app, /Math\.ceil\(left \/ 3600000\)/, '小时向上取整（剩 30 分钟不写成 0 小时）');
   assert.match(app, /class="room-hold' \+ \(hold\.expired \? ' is-expired' : ''\)/, '过期的标红');
   assert.match(app, /const holdBadge = hold \?/, '渲染到行里');
-  assert.match(app, /const holds = rooms\.filter\(\(x\) => x\.soloHold\)\.length;/, '统计里计数');
+  assert.match(app, /const holds = rooms\.filter\(\(x\) => x\.soloHold && x\.started\)\.length;/, '统计里只把活局算「保存中」');
   const html = read('dashboard/public/index.html');
   assert.match(html, /#rooms-bar \.room-state\.is-hold:before\{background:#b79cff/, '状态点紫色');
+  assert.match(html, /#rooms-bar \.room-state\.is-saved:before\{background:#8fa3c8/, '已结束存档用冷灰蓝');
   assert.match(html, /#rooms-bar \.room-hold\{/, '角标样式');
   assert.match(html, /#rooms-bar \.room-hold\.is-expired\{/, '过期样式');
 });
 
 test('管理后台：同一套标记与文案', () => {
   const admin = read('matchmaker/public/admin.html');
-  assert.match(admin, /const state = r\.soloHold \? '保存中' : r\.started \? '对局中'/, '状态列同理');
+  assert.match(admin, /const state = liveHold \? '保存中' : savedHold \? '已保存' : r\.started \? '对局中'/, '状态列同理');
   assert.match(admin, /function soloHoldBadge\(hold\)/, '有角标函数');
   assert.match(admin, /'已保存 · 剩 ' \+ hours \+ ' 小时'/, '文案一致');
   assert.match(admin, /room-hold' \+ \(hold\.expired \? ' is-expired' : ''\)/, '过期标红');
   assert.match(admin, /esc\(r\.code\) \+ '<\/span>' \+ capBadge \+ adminBadge \+ holdBadge/, '挂在房间号后面');
-  assert.match(admin, /保存中 ' \+ rooms\.filter\(\(x\) => x\.soloHold\)\.length/, '统计里计数');
+  assert.match(admin, /已保存 ' \+ savedHolds/, '统计里拆分已保存');
   assert.match(admin, /#roomBody \.room-state\.is-hold:before\{background:#b79cff/, '状态点紫色');
+  assert.match(admin, /#roomBody \.room-state\.is-saved:before\{background:#8fa3c8/, '已结束存档用冷灰蓝');
   assert.match(admin, /#roomBody \.room-hold\{/, '角标样式');
   assert.match(admin, /#roomBody \.room-hold\.is-expired\{/, '过期样式');
 });
