@@ -10890,6 +10890,7 @@ R15 `hp=11.192754`）。
   - 常量：`ECHO_BOSS_HP_RATIO_STEP = 1.0012542`、`ECHO_BOSS_HP_RATIO_CAP = 500`、`ECHO_BOSS_HIT_LIMIT_HITS = 15`；`ECHO_STAT_SAFETY_MAX` 1e10 → 1e13。
 - `server/match/match/echoPhase.js`
   - `_echoHitLimitMul()`：限伤按 **boss 自己的血池** 计算 —— 单次有效命中最多约 boss 总血量的 1/15（约 15 次满额命中）。R15 隐藏核心仍按官方 300000。
+  - 深渊回响的限伤改为**封顶**（spec flag `hitLimitClamp`）：超过限伤的一击不再整次取消，而是按限伤值结算（伤害数字 / 统计同样按封顶值）；官方模式仍是整次取消。HUD 文案随 `pub.echo.deepecho` 切换。
 
 **测试**：`test/match/echo.test.js`、`echoFlow`、`echoDive.integration`、`echoWaves`、`echo-spec-rules` 共 149 通过；新增「基础 8× + 逐层匀速增长 + 约 R1000 到 500× 封顶」用例。
 

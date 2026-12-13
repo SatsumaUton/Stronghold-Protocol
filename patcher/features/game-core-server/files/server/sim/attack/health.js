@@ -15,14 +15,20 @@ import { mitigate } from './calculation.js';
  * Battle.dealHPLose, except the 胄 drone link's pool share: `noHitLimit`, DESIGN §25.13.4); element 损伤 (gauge fill,
  * 'element') removes no HP and is never checked. Deterministic (Math.ceil of the same double on every engine).
  */
-export function leaderHitCancelled(battle, target, amount) {
+export function leaderHitLimit(battle, target) {
   // A room's experimental `disableHitLimit` reaches every copy of the battle as `flags.hitLimitOff`: the limit is then
   // not checked at all (shared/constants.js BOSS_HIT_LIMIT).
-  if (!(BOSS_HIT_LIMIT > 0) || battle.flags?.hitLimitOff === true || !target || !target.isBoss || (battle.kind !== 'boss' && battle.kind !== 'hidden')) return false;
+  if (!(BOSS_HIT_LIMIT > 0) || battle.flags?.hitLimitOff === true || !target || !target.isBoss || (battle.kind !== 'boss' && battle.kind !== 'hidden')) return Infinity;
   // 「深渊回响」：限伤跟着深度缩放（`flags.hitLimitMul`，缺省 1 = 官方行为逐字节不变）。
-  // 不这么做的话，敌人血量在无尽里涨到几十倍之后，这道「防一击必杀」的护栏会变成隐形的降伤墙 ——
-  // 玩家叠满也打不动，而它本来只是为了防止一刀秒 boss。
-  const limit = BOSS_HIT_LIMIT * (Number.isFinite(battle.flags?.hitLimitMul) ? battle.flags.hitLimitMul : 1);
+  return BOSS_HIT_LIMIT * (Number.isFinite(battle.flags?.hitLimitMul) ? battle.flags.hitLimitMul : 1);
+}
+
+export function leaderHitCancelled(battle, target, amount) {
+  // 「深渊回响」：限伤改为「封顶」而不是整次取消 —— 超限的一击仍会打在 boss 上，最多打掉 limit 点
+  // （applyHpDecrease 负责截断）。官方模式没有这个 flag，仍然整次取消。
+  if (battle.flags?.hitLimitClamp === true) return false;
+  const limit = leaderHitLimit(battle, target);
+  if (!Number.isFinite(limit)) return false;
   if (!(Math.ceil(amount) >= limit)) return false;
   battle.fx('hitCap', { x: target.x, y: target.y, id: target.id, n: Math.ceil(amount) });
   return true;
@@ -62,6 +68,15 @@ export function applyHpDecrease(battle, ctx, amount, mark) {
   if (kind === 'damage' && amount > 0) {
     const flags = target.s.flags;
     if (flags.hitCount || flags.hitCountArts) hpAmount = flags.hitCount || dmg.type === 'arts' || dmg.type === 'true' ? 1 : 0;
+  }
+  // 「深渊回响」：限伤改为封顶。超过 limit 的一击不取消，而是按 limit 结算（含 `dmg` 数字与统计）。
+  if (battle.flags?.hitLimitClamp === true && hpAmount > 0) {
+    const limit = leaderHitLimit(battle, target);
+    if (Number.isFinite(limit) && hpAmount > limit) {
+      hpAmount = limit;
+      amount = limit;
+      battle.fx('hitCap', { x: target.x, y: target.y, id: target.id, n: Math.ceil(limit), clamp: true });
+    }
   }
   let dealt;
   const hs = source; // the source hooks see (无来源: none; `credit` keeps it)

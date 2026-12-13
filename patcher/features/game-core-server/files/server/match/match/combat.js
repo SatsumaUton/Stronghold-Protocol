@@ -71,6 +71,8 @@ export class MatchCombat {
       ...(this.echoVariant === 'deepecho'
         ? {
           hitLimitMul: this._echoHitLimitMul(),
+          // 深渊回响：超限伤害按限伤值结算（封顶），不是整次取消。
+          hitLimitClamp: true,
           maxAliveEnemies: this._echoMaxAliveEnemies(),
           // 2026-12-12（玩家：出怪一多手机就卡 / 清完场却要等计时）：
           // 深潜普通场把出怪队列当「预备队」——每个 tick 最多放 1 只（30 Hz = 30/s），

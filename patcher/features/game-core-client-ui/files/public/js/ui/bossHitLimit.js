@@ -1,7 +1,9 @@
 // The boss round's single-hit damage cap ("限伤"): a small floating notice on the field while the round
 // is a Final Assault / Hidden Core (or, in 深渊回响, a boss / hidden-core round), so players see the
-// threshold before a very large hit is cancelled. The rule itself is unchanged: a hit whose final damage
-// is >= the limit deals 0 — see shared/constants.js BOSS_HIT_LIMIT and docs/research/11-limits-official.md §2.
+// threshold before a very large hit is cancelled. Official modes keep the rule unchanged: a hit whose final
+// damage is >= the limit deals 0 — see shared/constants.js BOSS_HIT_LIMIT and docs/research/11-limits-official.md §2.
+// 深渊回响 overrides that with a clamp: an over-limit hit still lands for exactly the limit
+// (spec flag `hitLimitClamp`; server/sim/attack/health.js).
 //
 // Deep dive sends its own effective limit in `m.public.echo.hitLimit` (0 = the admin disabled it);
 // other modes use BOSS_HIT_LIMIT. Normal rounds get no notice.
@@ -59,6 +61,7 @@ export function BossHitLimit({ pub, phase }) {
   if (phase === PHASE.SETTLE || phase === PHASE.RESULT) return null;
   if (closed === round) return null;
   const off = limit <= 0;
+  const deep = pub?.echo?.deepecho === true;
   return html`<div class=${`bhlimit${off ? ' is-off' : ''}`} role="status" aria-live="polite" data-testid="boss-hit-limit">
     <span class="bhlimit__ico" aria-hidden="true"><${Icon} name="shield" /></span>
     <span class="bhlimit__body">
@@ -68,7 +71,9 @@ export function BossHitLimit({ pub, phase }) {
         : html`<b class="bhlimit__v num">${exactHitLimit(limit)}</b>`}
       <span class="bhlimit__n">${off
         ? t('本回合不做单次伤害上限限制。')
-        : t('单次伤害达到或超过这个数值会被取消，不是只扣到上限。')}</span>
+        : deep
+          ? t('单次伤害超过这个数值时，会按这个数值结算（封顶），不会整次取消。')
+          : t('单次伤害达到或超过这个数值会被取消，不是只扣到上限。')}</span>
     </span>
     <button type="button" class="bhlimit__x" aria-label=${t('关闭限伤提示')} title=${t('关闭限伤提示')}
       onClick=${() => setClosed(round)}><${Icon} name="close" /></button>
