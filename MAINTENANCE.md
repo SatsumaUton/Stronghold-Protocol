@@ -10993,3 +10993,22 @@ R15 隐藏核心保持官方口径。
 **生效**：`server/**` 已分发 30 节点（每节点 `echo.js` / `echoPhase.js` 两个文件，复检 0 处差异），
 **由维护者自行重启节点**后生效；纯服务端改动，前端无需刷新也能拿到新的 `pub.echo.hitLimit`。
 
+### 9.142 删除排行榜上武桐「800000 层的炎」记录（2026-12-13）
+
+维护者：删除排行榜上 800000 层的炎、第三期下半版本中武桐的排行榜记录。
+
+**定位**：`sp:shared:dive:board:ABYSS:act3autochess@V3_1_1` 第 7 名，
+member `01797103274786:HTXV:1:3313499180`，深度 156；
+明细 `maxLayers = 800000`、`cores = ["炎"]`、`players = ["武桐_Uton#5440"]`、`accountId = 1`。
+MySQL 永久留档 `dive_board` 有同一行（`players = 武桐_Uton#5440`，`depth = 156`）。
+
+**处理**：
+- Redis：`ZREM` 榜单 member、`HDEL sp:shared:dive:entry` 同 member（榜 100 → 99 条）。
+- MySQL：`DELETE FROM dive_board WHERE member_hash = sha256(member)`，删除 1 行。
+- 备份：`backups/dive-board-delete-2026-12-13/HTXV-800000-炎.json`
+  （含原 ZSCORE、完整明细与留档行，可直接回填）。
+- 只删这一条；武桐在第三期下半的其它记录（ABYSS 第 8 / 11 / 18 / 60 / 72 名、
+  HARD 第 44 名）保留。
+
+**生效**：排行榜直接读共用 Redis，30 个节点立刻一致，**无需重启**；纯数据操作，无代码 / 补丁变更。
+
