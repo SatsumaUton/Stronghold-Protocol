@@ -108,6 +108,15 @@ describe('enemy preview pen: layout', () => {
     for (const f of up.figures) if (f.enemyKey === 'u') assert.ok(f.row >= 17, `upper-gate overflow stays in rows 17–18: ${f.row}`);
   });
 
+  test('deep echo swarm: the hard cap also thins elite groups (prep must not build thousands of figures)', () => {
+    // 231 层的 2260 只连续精英以前会被全量铺进预览笔，准备阶段直接卡死；现在最多 MAX_PREVIEW 个。
+    const swarm = Array.from({ length: 90 }, (_, i) => E(`el${i}`, 25, 'lower', i, { elite: true }));
+    const pen = layoutPen(swarm, { stage });
+    assert.ok(pen.figures.length <= MAX_PREVIEW + 5, `preview figures ${pen.figures.length}`);
+    // 预览只是采样，HUD 仍显示准确总数；不再为了 90 个精英组各留一个而把画面撑爆。
+    assert.ok(pen.figures.length >= 40, `preview should still show a meaningful sample: ${pen.figures.length}`);
+  });
+
   test('garbage in: ignored entries, empty list, signature follows the content', () => {
     assert.deepEqual(layoutPen(null).figures, []);
     assert.deepEqual(layoutPen([null, 1, { count: 3 }, { enemyKey: '' }]).figures, []);

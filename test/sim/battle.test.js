@@ -7,7 +7,7 @@ import { makeBattle, chessRec, enemyRec, flatStage, hashOf, checkInvariants } fr
 import { UF, ANIM, BOND_LAYER_CAP } from '../../shared/constants.js';
 import { EV } from '../../shared/protocol.js';
 import { getDefaultSource, spawnsFromTemplate, hasGeneratedData } from '../../server/sim/simdata.js';
-import { LocalBossPool } from '../../server/sim/spec.js';
+import { LocalBossPool, attachLpMeter } from '../../server/sim/spec.js';
 
 const approx = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} ≈ ${b}`);
 const guard = (o = {}) => chessRec({ id: 't_guard', profession: 'WARRIOR', stats: { atk: 300, blockCnt: 2 }, skill: null, ...o });
@@ -313,6 +313,36 @@ test('boss field with a shared pool: an emptied field (leader leaked) keeps runn
   assert.equal(h3.runToEnd(120).reason, 'cleared');
 });
 
+// 2026-12-12（玩家：首领走到红门后没有立即结束；只有一个玩家）：
+// 单人 boss / 隐藏核心没有第二个场去把共享血池打空，首领漏过去就是这一局输了。
+// 客户端的 LP 表要记满「这一局开始时的队伍 LP」，match 的 _checkFinalEnd 才会在同一轮判负；
+// 双人场仍然只扣首领自己的 lpr，另一半还有机会打完。
+test('solo boss: a leader reaching the red gate costs the whole team LP; a pair field only its lpr', () => {
+  const bossDef = { enemies: { enemy_boss: enemyRec({ key: 'enemy_boss', rank: 'BOSS', hp: 999, speed: 4, lpr: 2 }) } };
+  const soloPool = new LocalBossPool(50000);
+  const solo = makeBattle({
+    kind: 'boss', sharedBoss: soloPool, defs: bossDef,
+    players: [{ playerId: 'P', side: 'L', units: [], lpForBoss: 5 }],
+    enemies: [{ key: 'enemy_boss', route: 0, tag: 'boss' }], content: 'none',
+  });
+  const soloMeter = attachLpMeter(solo.b);
+  assert.ok(solo.runUntil(() => solo.hooks.enemyLeak.length > 0, 60), 'the leader walks into the objective');
+  assert.equal(soloMeter.lp, 5, 'solo leader leak = the whole team LP (5), not just lpr=2');
+  assert.equal(solo.b.finished, false, 'the field itself still ends by the pool; the match ends via team LP');
+  soloMeter.detach();
+
+  const pairPool = new LocalBossPool(50000);
+  const pair = makeBattle({
+    kind: 'boss', sharedBoss: pairPool, defs: bossDef,
+    players: [{ playerId: 'P1', side: 'L', units: [], lpForBoss: 5 }, { playerId: 'P2', side: 'R', units: [], lpForBoss: 5 }],
+    enemies: [{ key: 'enemy_boss', route: 0, tag: 'boss' }], content: 'none',
+  });
+  const pairMeter = attachLpMeter(pair.b);
+  assert.ok(pair.runUntil(() => pair.hooks.enemyLeak.length > 0, 60), 'the leader leaks on one half');
+  assert.equal(pairMeter.lp, 2, 'a pair field only charges the leader lpr; the partner can still empty the pool');
+  pairMeter.detach();
+});
+
 test('Final Assault h07_04 (pair): 昆图斯 walking into the objective does not end the field while the pool is full', { skip: !hasGeneratedData() && 'no generated data' }, () => {
   // Regression: the official pair route of the leader has no wait step; with nobody blocking him he leaked at ~180 s
   // and the field used to finish 'cleared' at once, ending the Final Assault as a defeat with team LP left.
@@ -376,8 +406,9 @@ test('snapshot / event wire format (DESIGN §8.2)', () => {
   for (const ev of allEv) assert.ok(kinds.has(ev[0]), `known event ${ev[0]}`);
   const spawn = allEv.find((e) => e[0] === 'spawn');
   // 16 keys: the attack interval the renderer paces the attack clip with (render/attackRate.js) joined the record
-  assert.deepEqual(Object.keys(spawn[1]).filter((k) => spawn[1][k] !== undefined).slice(0, 16).sort(),
-    ['atkInterval', 'avatar', 'defId', 'dir', 'facing', 'golden', 'id', 'kind', 'maxHp', 'name', 'ownerId', 'side', 'spine', 'tier', 'x', 'y'].sort());
+  // 17 keys: 悬赏目标的 ounty（战斗里画金币标记）也进了 UnitInfo
+  assert.deepEqual(Object.keys(spawn[1]).filter((k) => spawn[1][k] !== undefined).slice(0, 17).sort(),
+    ['atkInterval', 'avatar', 'bounty', 'defId', 'dir', 'facing', 'golden', 'id', 'kind', 'maxHp', 'name', 'ownerId', 'side', 'spine', 'tier', 'x', 'y'].sort());
   assert.ok(['UP', 'RIGHT', 'DOWN', 'LEFT'].includes(spawn[1].dir), 'UnitInfo.dir is a direction');
   const atk = allEv.find((e) => e[0] === 'atk');
   assert.equal(atk.length, 4);
@@ -612,4 +643,93 @@ test('temporary layer ledgers isolate players with the same bond id', () => {
   assert.deepEqual(h.b.tempLayersSnapshot(), { p1: { yanShip: 7 }, p2: { yanShip: 24 } });
   assert.equal(h.b.result().perPlayer.p1.tempLayerGains.yanShip, 7);
   assert.equal(h.b.result().perPlayer.p2.tempLayerGains.yanShip, 24);
+});
+
+test('per-battle caps: a spec may lift its own alive/time caps above the engine defaults', () => {
+  const defs = { enemies: { enemy_walker: walker() } };
+  // 601 live enemies in one battle: allowed only when the spec carries the echo-only flag.
+  // Two actions (each ≤ the engine's per-action 600) reach 601: the lifted live cap lets every one stay alive.
+  const lifted = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 300 }, { key: 'enemy_walker', time: 0, count: 301 }], flags: { maxAliveEnemies: 601, maxBattleTime: 5000 }, timeLimit: 1, content: 'none' });
+  lifted.step();
+  assert.equal(lifted.b.maxAliveEnemies, 601);
+  assert.equal(lifted.b.maxBattleTime, 5000);
+  assert.equal(lifted.b.total, 601, 'the HUD total counts every scheduled enemy');
+  assert.equal(lifted.enemies().length, 601, 'no spawn is refused at 601 with the lifted cap');
+
+  const normal = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 601 }], timeLimit: 1, content: 'none' });
+  normal.step();
+  assert.equal(normal.b.maxAliveEnemies, 600, 'without the flag the engine default is unchanged');
+  assert.equal(normal.b.maxBattleTime, 3600, 'the default battle time cap is unchanged');
+  assert.equal(normal.enemies().length, 600, 'the 601st living enemy is still refused');
+
+  // A lifted live cap throttles the queue instead of dropping spawns: kill one, the next one leaves the queue.
+  const queued = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 0, count: 4 }], flags: { maxAliveEnemies: 2 }, timeLimit: 10, content: 'none' });
+  queued.step();
+  assert.equal(queued.b.total, 4, 'the HUD total still counts all four');
+  assert.equal(queued.b.aliveEnemies().length, 2, 'only two are alive');
+  queued.b.dealDamage(null, queued.b.aliveEnemies()[0], { amount: 1e9, type: 'true' });
+  queued.step();
+  assert.equal(queued.b.aliveEnemies().length, 2, 'the queued enemy takes the freed slot');
+});
+
+// 2026-12-12（玩家：深渊回响出怪一多手机就卡 / 怪清完却要等计时）：
+// 深潜普通场把出怪队列当预备队：每个 tick 最多 2 只（不把积压一次性倒出来）；
+// 场面清空时把下一批提前放出来，而不是空等 120 秒窗口。
+test('deep echo spawn queue: paced per tick and pulled forward when the field is empty', () => {
+  const defs = { enemies: { enemy_walker: walker({ hp: 1 }) } };
+  // ① pacing: 10 due spawns at once → only 2 per tick, not all in one frame.
+  const burst = makeBattle({
+    defs, enemies: [{ key: 'enemy_walker', time: 0, count: 10 }],
+    flags: { maxAliveEnemies: 10, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none',
+  });
+  burst.step();
+  assert.equal(burst.enemies().length, 2, 'at most echoSpawnsPerTick per tick');
+  burst.step();
+  assert.equal(burst.enemies().length, 4, 'the backlog drains 2 per tick');
+
+  // ② catch-up: a queued spawn scheduled at 60 s is released at once when the field is empty.
+  const late = makeBattle({
+    defs, enemies: [{ key: 'enemy_walker', time: 60, count: 4 }],
+    flags: { maxAliveEnemies: 4, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none',
+  });
+  late.step();
+  assert.equal(late.enemies().length, 2, 'empty field pulls the 60 s spawns to now');
+  for (let i = 0; i < 200 && !late.b.finished; i++) {
+    for (const e of late.b.aliveEnemies()) late.b.dealDamage(null, e, { amount: 1e9, type: 'true' });
+    late.step();
+  }
+  assert.equal(late.b.finished, true, 'the battle ends after the last queued enemy dies, not at the time limit');
+  assert.equal(late.result().reason, 'cleared');
+
+  // ③ normal battles keep the official schedule: a 60 s spawn is not pulled forward.
+  const normal = makeBattle({ defs, enemies: [{ key: 'enemy_walker', time: 60, count: 1 }], timeLimit: 120, content: 'none' });
+  normal.step();
+  assert.equal(normal.enemies().length, 0, 'without the deep-echo flag the time axis is unchanged');
+
+  // ④ 2026-12-12（玩家：全部打完 / 走到红门后不立即结束）：不计入总数的部件 / 无害单位不能拖住 cleared，
+  //    也不能在计数怪清完后被「提前补出」拉进场卡住。
+  const parts = makeBattle({
+    defs: { enemies: { enemy_walker: walker({ hp: 1 }), enemy_part: enemyRec({ key: 'enemy_part', hp: 1e9, speed: 0 }) } },
+    players: [{ playerId: 'P', side: 'L', units: [] }],
+    enemies: [{ key: 'enemy_walker', time: 0, count: 1 }, { key: 'enemy_part', time: 60, count: 1, tag: 'part' }],
+    flags: { maxAliveEnemies: 4, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none',
+  });
+  assert.ok(parts.runUntil(() => parts.hooks.enemyLeak.length > 0, 20), 'the counted walker leaks');
+  assert.ok(parts.runUntil(() => parts.b.finished, 10), 'an uncounted part must not hold the clear');
+  assert.equal(parts.result().reason, 'cleared');
+
+  // ⑤ 2026-12-12（玩家：「还有不出怪的情况」）：运行时召唤物/分裂子体不能占满排程序怪的名额。
+  const starved = makeBattle({
+    defs: { enemies: { enemy_walker: walker({ hp: 1 }), enemy_part: enemyRec({ key: 'enemy_part', hp: 1e9, speed: 0 }) } },
+    players: [{ playerId: 'P', side: 'L', units: [] }],
+    enemies: [{ key: 'enemy_walker', time: 0, count: 5 }],
+    flags: { maxAliveEnemies: 5, echoSpawnCatchUp: true, echoSpawnsPerTick: 2 }, timeLimit: 120, content: 'none', autoFinish: false,
+    setup: (b) => b.on('battleStart', () => {
+      for (let i = 0; i < 5; i++) b.spawnEnemy('enemy_part', { tag: 'part', pos: [3, 5 + i] });
+    }),
+  });
+  starved.step();
+  const scheduled = starved.b.aliveEnemies().filter((e) => e.inTotal);
+  assert.ok(scheduled.length >= 2, `the scheduled wave must spawn despite 5 runtime parts (got ${scheduled.length})`);
+  assert.equal(starved.b.aliveEnemies().filter((e) => !e.inTotal).length, 5, 'the runtime parts are still there');
 });

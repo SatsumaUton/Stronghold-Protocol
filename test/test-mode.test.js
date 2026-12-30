@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTestModeEnv, testModeGate, interfacesArePrivate, TEST_MODE_PUBLIC_HINT, TEST_MODE_FORCE_HINT } from '../server/testMode.js';
-import { parseTestArgs } from '../shared/testMode.js';
+import { parseTestArgs, TEST_LAYERS_MAX } from '../shared/testMode.js';
 import { validateC2S } from '../shared/protocol.js';
 import { Lobby } from '../server/lobby.js';
 import { SessionRegistry } from '../server/net.js';
@@ -95,6 +95,29 @@ test('parseTestArgs refuses the wrong type, unknown keys and out-of-range values
   assert.deepEqual(parseTestArgs('funds', { amount: 0 }), { args: { amount: 0 } });
 });
 
+test('g.test 的 targetId 只接受合法的玩家 id（管理员指定目标）', () => {
+  assert.deepEqual(parseTestArgs('funds', { amount: 1, targetId: 'p_1' }), { args: { amount: 1, targetId: 'p_1' } });
+  assert.equal(parseTestArgs('funds', { amount: 1, targetId: 'bad id' }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('funds', { amount: 1, targetId: 42 }).error, 'BAD_TARGET');
+});
+
+test('g.test 悬赏：管理面板发 id+enemyKey+count 必须能过解析层（2026-12-08）', () => {
+  // 维护者：观战管理员点悬赏（以及坐在座位上的管理员改自己）都提示「指令参数不对」。
+  // 面板 argsForRow 实际发的是 `{ id, enemyKey, count }`；解析层以前只放行 enemyKey，
+  // `id` 被判成未知字段 → 请求根本到不了 _applyTest → BAD_MSG。这里把整条形状钉住。
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1', enemyKey: 'e1' }), { args: { enemyKey: 'e1' } });
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1' }), { args: { enemyKey: 'e1' } }, '旧客户端只发 id 也要认');
+  assert.deepEqual(parseTestArgs('bounty', { enemyKey: 'e1', count: 5 }), { args: { enemyKey: 'e1', count: 5 } });
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1', enemyKey: 'e1', count: 3 }),
+    { args: { enemyKey: 'e1', count: 3 } }, '面板发的一整套字段');
+  assert.deepEqual(parseTestArgs('bounty', { id: 'e1', enemyKey: 'e1', count: 3, targetId: 'p_1' }),
+    { args: { enemyKey: 'e1', count: 3, targetId: 'p_1' } }, '观战管理员改别人要带 targetId');
+  assert.equal(parseTestArgs('bounty', { count: 3 }).error, 'BAD_TARGET', '没有任何目标怪 id');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', count: 0 }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', count: 100 }).error, 'BAD_TARGET');
+  assert.equal(parseTestArgs('bounty', { enemyKey: 'e1', extra: 1 }).error, 'BAD_MSG');
+});
+
 test('validateC2S accepts only a literal test:true and a known g.test command', () => {
   assert.equal(validateC2S({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL' }), null);
   assert.equal(validateC2S({ t: 'room.create', mode: 'solo', difficulty: 'NORMAL', test: true }), null);
@@ -118,6 +141,11 @@ function openLobby(t, extra = {}) {
   const player = (name) => {
     const s = registry.create(name);
     s.connected = true;
+    // 本服规则（比上游晚加的）：游客不能建房 / 开始，所以测试会话要带账号身份。
+    // 不加这两行，`lobby.create` 会先撞上游客门（BAD_MSG「游客不能创建同盟模拟房间」），
+    // 这 5 条用例就永远测不到 test-mode 自己的门 —— 与 test-mode 本身无关。
+    s.accountId = `acc_${s.playerId}`;
+    s.guest = false;
     s.messages = [];
     s.ws = { readyState: 1, bufferedAmount: 0, send: (txt) => s.messages.push(JSON.parse(txt)) };
     return s;
@@ -360,10 +388,18 @@ test('bond activation, layers and strategy changes use the real calculator and u
   assert.equal(h.p.privateView().bonds.find((b) => b.bondId === id).active, true);
   ok(h.cmd('bond', { id, count, layers: 3 }));
   assert.equal(h.p.layers[id], 3);
-  const down = h.cmd('bond', { id, count: 0, layers: 2 });
-  assert.equal(down.error, 'BAD_TARGET');
-  assert.equal(down.detail, 'layers');
-  assert.equal(h.p.bondCountBonus[id], count);
+  // 管理员工具的一键列表只发 id：省略 layers 表示「再加一层」，而不是整条指令失败。
+  ok(h.cmd('bond', { id, count: 3 }));
+  assert.equal(h.p.layers[id], 4);
+  // ★ 2026-12-10（维护者：管理员工具的盟约层数只能增加不能减少）：
+  //   绝对值可以下调：4 → 2 直接设成 2，count 同时生效，视图立刻跟着改；0 清空。
+  ok(h.cmd('bond', { id, count: 0, layers: 2 }));
+  assert.equal(h.p.layers[id], 2);
+  assert.equal(h.p.bondCountBonus[id], 0);
+  assert.equal(h.p.privateView().bonds.find((b) => b.bondId === id).layers, 2);
+  ok(h.cmd('bond', { id, layers: 0 }));
+  assert.equal(h.p.layers[id] || 0, 0);
+  assert.equal(h.p.privateView().bonds.find((b) => b.bondId === id)?.layers ?? 0, 0);
   const strategy = h.m.gd.bandIds().find(id => id !== h.p.bandId && h.m.gd.bandAllowed(id));
   ok(h.cmd('strategy', { id: strategy, resetLp: true }));
   assert.equal(h.p.bandId, strategy); assert.equal(h.p.lp, h.m.gd.startLp(strategy));
@@ -447,6 +483,11 @@ test('audit rows use one number, the actor name, a clock and the translated reas
   assert.match(explainTestDetail('layers'), /层数不能减少/);
   assert.match(explainTestDetail('timers'), /作战进行中不能开关计时/);
   assert.match(explainTestDetail('bond'), /盟约/);
+  // 盟约指令以前几种失败都不带原因：控制台上只剩一句「无效的目标」，维护者不知道该改哪儿。
+  assert.match(explainTestDetail('no-such-bond'), /没有这个盟约/);
+  assert.match(explainTestDetail('cap|{"cur":0,"want":2000,"max":999}'), /999/);
+  assert.match(explainTestDetail('cap|{"cur":0,"want":2000,"max":999}'), /2000/);
+  assert.match(explainTestDetail('add|{"cur":0,"want":3,"got":1}'), /只加到 1 层/);
   assert.equal(explainTestDetail(''), '');
   assert.equal(formatAuditLine(log[1], '凯尔希'), '2 凯尔希 00:00:07 funds 成功');
   const bad = formatAuditLine(log[0], '凯尔希');
@@ -667,6 +708,10 @@ test('strict catalogue rejects every malformed command before mutation, includin
     lp: { value: 1 }, hp: { value: 1 }, teamLp: { value: 1 }, round: { round: 1 }, phase: { name: 'prep' },
     shop: { slots: [{ kind: 'chess', id: 'x' }] }, timers: { on: false }, bond: { id: 'x', layers: 0, count: 3 },
     strategy: { id: 'x' }, level: {}, bounty: { enemyKey: 'x' }, choice: { idx: 0 },
+    // 「深渊回响」专用（维护者 2026-11-17）
+    echoBlessing: { id: 'bigfund' }, echoCurse: { id: 'erosion' }, echoWord: { ids: ['harden'] },
+    echoProjection: { id: 'siracusaShip' }, echoAltar: { id: 'buff' },
+    echoCrystal: { value: 1 }, echoRune: { id: 'frost' }, echoPanel: { kind: 'choice' },
   };
   for (const cmd of TEST_COMMANDS) {
     assert.ok(parseTestArgs(cmd, valid[cmd]).args, cmd);
@@ -675,6 +720,16 @@ test('strict catalogue rejects every malformed command before mutation, includin
   for (const id of ['constructor', '__proto__', '../file', 'file:///tmp/a', 'x'.repeat(65)]) assert.equal(parseTestArgs('chess', { id }).error, 'BAD_TARGET');
   for (const amount of [NaN, Infinity, -1, 1.5, '3', 100000]) assert.equal(parseTestArgs('funds', { amount }).error, 'BAD_TARGET');
   assert.equal(parseTestArgs('bond', { id: 'x', layers: 0, count: 100 }).error, 'BAD_TARGET');
+  // layers 可以省略（管理员工具那种一键列表不知道当前层数）：省略时由对局补成「现在 +1」。
+  assert.deepEqual(parseTestArgs('bond', { id: 'x' }), { args: { id: 'x' } });
+  assert.deepEqual(parseTestArgs('bond', { id: 'x', count: 3 }), { args: { id: 'x', count: 3 } });
+  // 给数字时仍然按绝对值校验，非法值一个都不放过。
+  // TEST_LAYERS_MAX 现在是 BOND_LAYER_SAFE_MAX(1e9)：普通房的 999 上限由 Match._testBond 拒（带 cap detail），
+  // 解析层只拦非法类型与超过安全值的数。
+  for (const layers of [-1, 1.5, '2', TEST_LAYERS_MAX + 1]) {
+    assert.equal(parseTestArgs('bond', { id: 'x', layers }).error, 'BAD_TARGET', String(layers));
+  }
+  assert.equal(parseTestArgs('bond', {}).error, 'BAD_TARGET');
 });
 
 test('co-op band timer is held and cannot fire a stale draft callback after a phase jump', (t) => {
@@ -937,6 +992,28 @@ test('spectators share the rate bucket; oversized args never reach the journal',
   assert.equal(guardTestMessage({ t: 'g.test', cmd: 'chess', args: { id: huge } }).oversize, 'BAD_TARGET');
   assert.equal(m.testReplayable, true);
   assert.equal(m.publicView().testReplayable, undefined);
+});
+
+test('观战位管理员：只能改房间内其他玩家，不能改自己、也不能省略目标', (t) => {
+  const h = fixture(t, { mode: 'coop', humans: 2, spectators: ['watch'], test: false });
+  const a = h.ps('p_0'), b = h.ps('p_1');
+  h.m.setAdmin('watch', true, true);
+  // 观战替身没有可操作的「自己」：玩家作用类命令必须显式选目标
+  assert.deepEqual(h.m.handle('watch', { t: 'g.test', cmd: 'funds', args: { amount: 50 } }), { error: 'BAD_TARGET', detail: 'target_required' });
+  // 观战替身不是玩家：targetId 指向自己也会被当作不存在（不会再改到自己）
+  assert.deepEqual(h.m.handle('watch', { t: 'g.test', cmd: 'funds', args: { amount: 50, targetId: 'watch' } }), { error: 'BAD_TARGET', detail: 'target_missing' });
+  const before0 = a.funds;
+  assert.deepEqual(h.m.handle('watch', { t: 'g.test', cmd: 'funds', args: { amount: 50, targetId: 'p_1' } }), { ok: true });
+  assert.equal(b.funds, 50, '目标玩家被修改');
+  assert.equal(a.funds, before0, '其他玩家不受影响');
+  // 座位上的管理员不传 targetId 仍默认操作自己（原行为）
+  h.m.setAdmin('p_0', true, true);
+  assert.deepEqual(h.m.handle('p_0', { t: 'g.test', cmd: 'funds', args: { amount: 7 } }), { ok: true });
+  assert.equal(a.funds, 7);
+  // 座位上的管理员选择其他玩家时也能改（不是只能自改；日志里没写不等于没做）
+  assert.deepEqual(h.m.handle('p_0', { t: 'g.test', cmd: 'funds', args: { amount: 33, targetId: 'p_1' } }), { ok: true });
+  assert.equal(b.funds, 33, '座位管理员可以改其他玩家');
+  assert.equal(a.funds, 7, '自己的资金不变');
 });
 
 test('a full input journal is marked not replayable instead of truncated', (t) => {

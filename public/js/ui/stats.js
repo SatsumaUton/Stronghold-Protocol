@@ -54,6 +54,7 @@
 // saveStats / their helpers.
 
 import { PHASE } from '../../../shared/constants.js';
+import { MAX_PLAYER_CAPACITY } from '../../../shared/playerCapacity.js';
 import { sanitizeName } from './playerName.js';
 import { DEFAULT_VERSION, versionById } from '../../../shared/versions.js';
 
@@ -137,7 +138,10 @@ const bool = (v, d = false) => (typeof v === 'boolean' ? v : d);
 const str = (v, max = 64) => (typeof v === 'string' && v.length ? v.slice(0, max) : null);
 
 // per-record bounds (an imported file is foreign data: nothing a row holds may grow without limit)
-const MAX_PLAYERS = 6; // the game seats 4
+// ⚠ 2026-10-27: 本服有 5–20 人实验房（shared/playerCapacity.js MAX_PLAYER_CAPACITY），
+// 这里原本写死 6（「the game seats 4」），是对局记录只显示前 6 名成员的根因。
+// 截断发生在 normalizeRecord，读写都会走 —— 也就是说超额玩家【连存都没存进去】，改显示层没用。
+const MAX_PLAYERS = MAX_PLAYER_CAPACITY; // 20；与上游官方模式的 4 座兼容（4 ≤ 20）
 const MAX_LINEUP = 12;
 const MAX_ITEMS = 4;
 const MAX_BONDS = 24;
@@ -285,6 +289,10 @@ export function normalizeRecord(raw) {
     vs: vsOf(r.vs),
     // the room's gameplay plugins (see the header): its content set, null for the original game
     content: contentOf(r.content),
+    // 「深渊回响」/ 赛事房：记录里带上 variant，对局记录才能显示成对应标记而不是普通同盟
+    ...(r.variant === 'deepecho' || r.variant === 'tournament' ? { variant: r.variant } : {}),
+    // 深潜打到的层数（结算界面回看时用来显示「深度 N」）
+    ...(r.variant === 'deepecho' && Number.isFinite(r.echoDepth) ? { echoDepth: int(r.echoDepth, 0) } : {}),
     // the official version it played (see the header): a registry id other than 第二期下半, else left out
     ...(versionOf(r.version) ? { version: versionOf(r.version) } : {}),
     players,
@@ -397,7 +405,10 @@ export function peekStatsRecords() {
 // ---- compaction + the storage budget ---------------------------------------------------------------------------
 
 const COMPACT_FRAME = ['id', 'v', 't', 'end', 'victory', 'roundsPassed', 'lastRound', 'hiddenReached', 'hiddenCleared', 'reason', 'modeId',
-  'difficulty', 'roomMode', 'durationMs', 'selfId', 'vs', 'content', 'version', 'test', 'testActions'];
+  'difficulty', 'roomMode', 'durationMs', 'selfId', 'vs', 'content', 'version', 'test', 'testActions',
+  // 「深渊回响」：深度是成绩，也是大厅「我的最佳」的数据源（bestEchoDepth）。
+  // 不进这一份的话，30 局以后老的深潜记录被压成 compact 就**丢了深度** —— 玩家的最佳成绩会莫名其妙变小。
+  'variant', 'echoDepth'];
 
 /**
  * The compact form of a record: the frame and the player's OWN row without lineup, bonds and name — everything the
@@ -460,6 +471,40 @@ export function highestBondRecord(records) {
 }
 
 /**
+ * 「深渊回响」的个人最佳深度 —— **从对局记录里算**（记录的 `echoDepth`），不另存一份。
+ *
+ * 以前大厅那个「本机最佳」读的是 localStorage 的 `sp.echo.best`，可那个键**没有任何活着的写入者**：
+ * 唯一的写入点在 `screens/echoLobby.js`（一个没人 import 的旧大厅），而且写的是
+ * `depth: readBest()?.depth ?? 0` —— 把旧值原样写回，永远涨不上去。于是它始终是「—」或 0。
+ *
+ * 记录里的深度本来就跟账号走：`stats` 是账号云同步的一个域（`matchmaker/account.cjs` 的 DOMAINS，
+ * 前端 `account-title.js` 的 PREF_MAP `stats: 'sp.pref.stats'`），所以用它算出来的就是**账号级**的
+ * 最佳成绩 —— 换设备、清缓存、换个浏览器登录同一个账号，数字都不变。
+ *
+ * 深度取整；「测试模式」的局不算（它们不进统计）。中途退出的局**算**：深度是真实到达过的，
+ * 与「结算」与否无关。没有深潜记录时返回 null（界面上显示「—」，不是 0）。
+ * @param {any[]} records
+ * @returns {number|null}
+ */
+/**
+ * 「我的最佳」深度，**按版本**统计（维护者 2026-11-21：切换榜单版本后最佳记录也要跟着变）。
+ * @param {any[]} records 对局记录
+ * @param {string} [version] 只统计该版本（记录没写 version 的算默认版本）
+ */
+export function bestEchoDepth(records, version = DEFAULT_VERSION) {
+  let best = 0;
+  for (const rec of Array.isArray(records) ? records : []) {
+    if (!rec || rec.variant !== 'deepecho' || rec.test === true) continue;
+    // ★ 2026-11-21：版本过滤（旧记录没有 version 字段 = 默认版本）
+    if ((rec.version || DEFAULT_VERSION) !== version) continue;
+    if (Number.isInteger(selfRowOf(rec)?.aiTakeoverRound)) continue;
+    const d = Math.floor(Number(rec.echoDepth));
+    if (Number.isFinite(d) && d > best) best = d;
+  }
+  return best > 0 ? best : null;
+}
+
+/**
  * Persist the envelope. Never overwrites an envelope of a newer build. Compacts and trims to the budget first; a write
  * the browser refuses (quota — other keys share it) is retried with half the history, down to a handful of records.
  * @param {{ v: number, records: any[], newer?: boolean }} stats
@@ -499,9 +544,10 @@ export function roomModeOf(modeId, roomMode) {
  * without players (the error-path settlement) or matches the local player did not take part in (spectator
  * seats get every result pushed too — eliminated players, who ARE in players[], keep recording).
  * @param {any} res raw m.result payload
- * @param {{ myId?: string|null, roomMode?: string|null, vs?: string|null, content?: any, version?: string|null, now?: number }} ctx
+ * @param {{ myId?: string|null, roomMode?: string|null, vs?: string|null, content?: any, version?: string|null, variant?: string|null, now?: number }} ctx
  *   vs: the room's visual set (room.state.content.vs); content: room.state.content (its content set when it played
- *   gameplay plugins); version: the official version it played (null / 第二期下半: left out) — see the header
+ *   gameplay plugins); version: the official version it played (null / 第二期下半: left out); variant: room.state.variant
+ *   (deepecho / tournament fallback when the result payload predates the variant marker) — see the header
  * @returns {any|null}
  */
 export function buildRecord(res, ctx = {}) {
@@ -510,6 +556,8 @@ export function buildRecord(res, ctx = {}) {
   const myId = str(ctx.myId);
   const selfRow = r.players.find((p) => isObj(p) && p.playerId === myId);
   if (!selfRow) return null; // spectator / observer: not my match
+  const variant = r.variant === 'deepecho' || r.variant === 'tournament' ? r.variant
+    : (ctx.variant === 'deepecho' || ctx.variant === 'tournament' ? ctx.variant : null);
   return normalizeRecord({
     v: STATS_VERSION,
     t: int(ctx.now, 0),
@@ -533,7 +581,12 @@ export function buildRecord(res, ctx = {}) {
     selfId: myId,
     vs: vsOf(ctx.vs),
     content: contentOf(ctx.content),
-    version: ctx.version ?? null,
+    // 官方版本（0.4.2：第三期下半起深渊回响也能打别的规程版本）：记录对局真正打的版本，
+    // 非默认版本才写进记录；第二期下半（默认）留空。以前深潜一律按第二期下半记，V3_1/V3_1_1 的
+    // 深潜成绩会进错榜、统计与「我的最佳」也按错的版本过滤。
+    version: versionOf(ctx.version) ? ctx.version : null,
+    variant,
+    echoDepth: num(r.echoDepth),
     players: r.players,
   });
 }
@@ -546,7 +599,8 @@ export function buildRecord(res, ctx = {}) {
  * (the server tells the others at the settlement, a leaver nothing).
  * @returns {{ active: boolean, test: boolean, startedAt: number, sawStart: boolean, aliveRound: number|null }}
  */
-export const createLiveMatch = () => ({ active: false, test: false, startedAt: 0, sawStart: false, aliveRound: null });
+// cheat：本局开了「作弊控制台」（m.public.experimental.cheatConsole）—— 与 test 一样**不写记录**
+export const createLiveMatch = () => ({ active: false, test: false, cheat: false, startedAt: 0, sawStart: false, aliveRound: null });
 
 /** The module's own tracker (fed by installStatsRecorder, read by recordQuit). */
 export const liveMatch = createLiveMatch();
@@ -563,6 +617,7 @@ export function observeMatch(live, state, now = Date.now()) {
   if (!inMatch) {
     live.active = false;
     if (!pub && state?.room?.test !== true) live.test = false;
+    if (!pub) live.cheat = false;
     return live;
   }
   const round = Number(pub.round) || 0;
@@ -572,8 +627,10 @@ export function observeMatch(live, state, now = Date.now()) {
     live.sawStart = round <= 1;
     live.aliveRound = null;
     live.test = false;
+    live.cheat = false;
   }
   live.test ||= pub.test === true || state.room?.test === true;
+  live.cheat ||= pub.experimental?.cheatConsole === true;
   const me = Array.isArray(pub.players) ? pub.players.find((p) => isObj(p) && p.playerId === state.me?.playerId) : null;
   if (me && me.alive !== false) live.aliveRound = Math.max(live.aliveRound ?? 0, round);
   return live;
@@ -608,7 +665,8 @@ export function buildQuitRecord(state, ctx = {}) {
   const now = int(ctx.now, Date.now());
   const pub = state?.match?.public;
   const myId = str(state?.me?.playerId);
-  if (pub?.test === true || state.room?.test === true || live.test === true || !pub || !myId || state.match.result || !live.active) return null;
+  if (pub?.test === true || state.room?.test === true || live.test === true || live.cheat === true
+    || pub?.experimental?.cheatConsole === true || !pub || !myId || state.match.result || !live.active) return null;
   const row = Array.isArray(pub.players) ? pub.players.find((p) => isObj(p) && p.playerId === myId) : null;
   if (!row) return null; // a spectator seat is no player of the match
   const alive = row.alive !== false;
@@ -640,7 +698,10 @@ export function buildQuitRecord(state, ctx = {}) {
     vs: vsOf(state.room?.content?.vs),
     content: contentOf(state.room?.content),
     // the room's version, else the frames' (m.public `version`; absent = 第二期下半, as versions.js matchFrameVersion)
-    version: state.room ? state.room.version ?? null : str(pub.version) ?? null,
+    // 0.4.2：深潜退出记录也按房间版本记（V3_1 / V3_1_1 的深潜与普通对局同样分版统计）
+    version: versionOf(state.room ? state.room.version ?? null : str(pub.version) ?? null),
+    ...(state.room?.variant === 'tournament' ? { variant: 'tournament' } : {}),
+    ...(state.room?.variant === 'deepecho' || pub.echo?.deepecho ? { variant: 'deepecho', echoDepth: num(pub.echo?.depth) } : {}),
     players: [{
       playerId: myId, seat: row.seat, name: row.name, isBot: false, left: true, alive, victory: false, roundsPassed,
       ...(Number.isInteger(row.aiTakeoverRound) ? { aiTakeoverRound: row.aiTakeoverRound } : {}),
@@ -677,6 +738,13 @@ export function recordToResult(rec) {
     players: r.players,
   };
   if (Number.isFinite(r.lastRound)) res.lastRound = r.lastRound;
+  // 「深渊回响」/ 赛事房：回看结算时保留深潜主题与赛事房标记
+  if (r.variant === 'deepecho') {
+    res.variant = 'deepecho';
+    if (Number.isFinite(r.echoDepth)) res.echoDepth = r.echoDepth;
+  } else if (r.variant === 'tournament') {
+    res.variant = 'tournament';
+  }
   if (r.test === true) res.test = true;
   if (Number.isInteger(r.testActions)) res.testActions = r.testActions;
   return res;
@@ -713,7 +781,8 @@ function storeRecord(rec) {
  * @returns {any|null}
  */
 export function recordResult(res, ctx = {}) {
-  if (liveMatch.test === true) return null;
+  // 测试局与作弊局都不写记录（维护者 2026-11-17：作弊局不记入对局记录）
+  if (liveMatch.test === true || liveMatch.cheat === true) return null;
   return storeRecord(buildRecord(res, ctx));
 }
 
@@ -836,7 +905,7 @@ export function roundsOf(rec) {
 export function countsTowardStats(rec) {
   if (!isObj(rec)) return false;
   // Legacy test records never count. There is no switch that counts it (DESIGN §34.8).
-  if (rec.test === true || Number.isInteger(selfRowOf(rec)?.aiTakeoverRound)) return false;
+  if (rec.test === true || rec.cheat === true || Number.isInteger(selfRowOf(rec)?.aiTakeoverRound)) return false;
   if (rec.end !== 'quit') return true;
   const self = selfRowOf(rec);
   if (!self) return false;

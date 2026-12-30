@@ -803,7 +803,9 @@ export const retryContentSet = () => { if (lobbyPreview.get().status === 'failed
  * set the page holds, or null (the original content: the runner loads /data/ itself).
  */
 export const simContent = () => (held && held.canSim !== false ? { scripts:held.scripts || [], hashInput:held.index, nativeVerified:held.nativeVerified,
-  cs: held.cs, data: Object.fromEntries(held.values), bounds: held.bounds ?? null, ...(held.version ? { version: held.version } : {}) } : null);
+  cs: held.cs, data: Object.fromEntries(held.values), bounds: held.bounds ?? null, ...(held.version ? { version: held.version } : {}),
+  // 2026-12-27：非默认版本的深潜战斗也要能查到跨版本战场记录（data/echo-stages.json 是顶层公共文件，不进版本 cs）
+  ...(held.version ? { echoStages: dataStore.getRaw('echoStages') || dataStore.get('echoStages') || null } : {}) } : null);
 
 /**
  * The content set `cs` once this page holds it — at once when it does, when its download is done when it is the one
@@ -879,6 +881,43 @@ export function installContentSet({ store = appStore, data = dataStore, net = ap
     Promise.resolve(net.request('room.contentReady', ok ? { cs } : { cs, ok: false }))
       .catch((err) => console.warn('[content] room.contentReady', err?.code || err))
       .finally(() => { if (telling === cs) telling = null; });
+    armResend(cs, ok);
+  };
+
+  /**
+   * 「告诉房间我们这份内容加载完了」的重发（维护者 2026-11-17）。
+   *
+   * 为什么需要：room.contentReady 只在两个时机发出（刚加载完 / 座位从 ready 变回 loading）。
+   * 只要那一次请求丢了（重连瞬间的 OFFLINE、服务端重启时断开的 socket），或者页面比 room.state
+   * 更早拿到版本集，座位就会永远停在 loading —— 房间一直显示「版本数据载入中」，开不了局。
+   * 这里在几秒后检查一次座位：还不是 ready 就重发，同一 cs 最多 5 次，座位 ready 或换了 cs 立刻停。
+   */
+  const RESEND_MS = 4000, RESEND_MAX = 5;
+  let resendTimer = null, resendCount = 0, resendCs = null, resendOk = true;
+  const armResend = (cs, ok) => {
+    if (resendCs !== cs) { resendCs = cs; resendCount = 0; }
+    resendOk = ok;
+    if (resendCount >= RESEND_MAX) return;
+    if (resendTimer != null) return;
+    resendTimer = setTimeout(() => {
+      resendTimer = null;
+      const cur = store.get();
+      const seat = mySeat(cur);
+      // 已经不在这个房间 / 换了内容 / 座位已经就绪：停。
+      // ⚠ 判据用房间 content 的 cs（与 tell 一致）：roomCs() 只认「非官方插件集」
+      //   （content.vanilla === false），版本房的 vanilla 是 true，用它会恒为 null、永远不再重发。
+      if (!seat || cur?.room?.content?.cs !== cs) { resendCount = 0; return; }
+      // 座位已被服务端标定（ready 或 failed）就说明消息到了：不再打扰服务端。
+    // 原来是「只和本次 ok 对应的状态比」，座位先被别的路径标成 ready 时仍会继续重发。
+    if (seat.content === 'ready' || seat.content === 'failed') { resendCount = 0; return; }
+      resendCount++;
+      tell(cs, resendOk);
+    }, RESEND_MS);
+    resendTimer?.unref?.();
+  };
+  const stopResend = () => {
+    if (resendTimer != null) { clearTimeout(resendTimer); resendTimer = null; }
+    resendCount = 0; resendCs = null;
   };
   const idle = { cs: null, kind: null, version: null, status: 'idle', loaded: 0, total: 0, error: null, kitted: null };
   const drop = () => {
@@ -1032,7 +1071,7 @@ export function installContentSet({ store = appStore, data = dataStore, net = ap
   const offPreview = lobbyPreview.subscribe(() => sync(store.get()));
   sync(store.get());
   if (typeof window !== 'undefined') globalThis.__SP_CONTENT__ = contentHooks();
-  return () => { off(); offPreview(); drop(); retryHook = null; };
+  return () => { off(); drop(); stopResend(); retryHook = null; };
 }
 
 /**

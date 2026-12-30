@@ -11,13 +11,13 @@
 // fonts glyph by glyph. Particle holders are not drawn. Looping tweens (alpha, rotation, anchored position, size)
 // become CSS animations, which stop under prefers-reduced-motion and the 主题动画 setting.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../../vendor/hooks.module.v2.js';
 import { html } from '../components.js';
 import { importedPrefabDoc, officialAssetUrl, officialThemeById, themeCharacterKey } from '../../../../shared/uiTheme.js';
 import { importedThemeDocumentBlob } from '../../uiTheme.js';
-import { layoutPrefab, applySliders } from './layout.js';
-import { createPose, applyStatuses, clipPose } from './anim.js';
-import { parseHex, mixColor } from './color.js';
+import { applySliders, layoutPrefab } from './layout.js';
+import { applyStatuses, clipPose, createPose } from './anim.js';
+import { mixColor, parseHex } from './color.js';
 import { runClips } from './player.js';
 import { mountThemeCharacter } from '../themeCharacter.js';
 
@@ -174,6 +174,13 @@ function packEntry(url) {
   packCache.set(url, entry);
   return entry;
 }
+
+
+/**
+ * The cache entry of a prefabs.json URL, made on first use: an imported official pack's document is already parsed
+ * (shared/uiTheme.js importedPrefabDoc — a `blob:` URL is not fetched: connect-src 'self'); a served one is fetched.
+ * @param {string} url
+ */
 
 /**
  * The installed official pack's prefabs.json (tools/local-extract), loaded once per pack. Null for the default pack

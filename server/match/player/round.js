@@ -74,7 +74,7 @@ export class PlayerRound {
   // `effects` are kept: a 信标 gift still pending is delivered to the teammate at the next round start (builtin_gift is
   // flagged afterElimination — GitHub #86); nothing else of an eliminated player is dispatched.
   eliminate(round) {
-    delete this.tempLayers;
+    this.pendingDeath = false;
     this.alive = false;
     this.ready = false;
     this.eliminatedRound = round;
@@ -113,9 +113,48 @@ export class PlayerRound {
       for (const ledger of [this.layers, this.pendingLayerGains, this.tempLayers]) if (ledger) delete ledger[id];
     }
     this.bonds = computeBonds(this.gd, this);
+    this._trackBondPeak();
     syncCommand(this);
     this.dirty();
     this._reportActiveBonds(before, this.bonds);
+  }
+
+  /**
+   * 记录「这一局用过的最多盟约 / 最高层数」（维护者 2026-11-05：深潜排行榜上一律显示「无核心 · 最高 0 层」）。
+   *
+   * 为什么必须单独记峰值：团灭时每个座位都会走 `eliminate()`，它把棋盘 / 手牌全部退回卡池，
+   * 于是 `this.bonds` 里所有 count 归零 —— 结算时再去读 `bonds` 就只剩 0。
+   * 这里在每次 recompute 之后把峰值往上记（只增不减），结算 / 排行榜读 `bondPeak`。
+   *
+   * 2026-11-07 晚（玩家反馈「没有激活的盟约也会出现在排行榜上」）：
+   *   * `cores` 只记**已激活**（`active === true`）的核心盟约 —— 只放了一两个干员、没激活的不算；
+   *   * `top` / `topLayers` 记**已激活核心盟约里层数最高的那一个**，排行榜只显示它
+   *     （以前把用过的核心全列出来，看起来像「这局同时走了四条核心」）。
+   */
+  _trackBondPeak() {
+    if (!this.bondPeak || typeof this.bondPeak !== 'object') this.bondPeak = { cores: [], bonds: 0, maxLayers: 0, top: null, topLayers: 0 };
+    const peak = this.bondPeak;
+    if (!Array.isArray(peak.cores)) peak.cores = [];
+    if (peak.top !== null && typeof peak.top !== 'string') peak.top = null;
+    if (!Number.isFinite(Number(peak.topLayers))) peak.topLayers = 0;
+    const live = Object.entries(this.bonds || {}).filter(([, r]) => r && Number(r.count) > 0);
+    if (live.length > (Number(peak.bonds) || 0)) peak.bonds = live.length;
+    for (const [id, rec] of live) {
+      const bond = typeof this.gd.bond === 'function' ? this.gd.bond(id) : null;
+      if (bond && bond.isCore === true && rec && rec.active === true && !peak.cores.includes(id)) peak.cores.push(id);
+      const n = Math.max(0, Math.floor(Number(this.layers && this.layers[id]) || 0));
+      if (n > (Number(peak.maxLayers) || 0)) peak.maxLayers = n;
+      // 最高的一个**已激活**核心盟约：层数优先，同层比人数，再同则按 bondOrder 靠前的
+      if (!(bond && bond.isCore === true && rec && rec.active === true)) continue;
+      const top = peak.top ? (typeof this.gd.bond === 'function' ? this.gd.bond(peak.top) : null) : null;
+      const count = Math.max(0, Math.floor(Number(rec.count) || 0));
+      const topCount = peak.top && this.bonds && this.bonds[peak.top] ? Math.max(0, Math.floor(Number(this.bonds[peak.top].count) || 0)) : 0;
+      const better = !peak.top || n > (Number(peak.topLayers) || 0)
+        || (n === (Number(peak.topLayers) || 0) && count > topCount)
+        || (n === (Number(peak.topLayers) || 0) && count === topCount
+          && (Number(bond.bondOrder) || 0) < (Number(top && top.bondOrder) || 0));
+      if (better) { peak.top = id; peak.topLayers = n; }
+    }
   }
 
   /**
@@ -148,7 +187,23 @@ export class PlayerRound {
    * in-battle gains of this round's finished normal battle (bondsMeta.bondsWithGains). The 联防 field fights with them too
    * (battleInput `reached`); no other rule reads them.
    */
-  bondsView() { return bondsWithGains(this.bonds, this.pendingLayerGains, this.gd); }
+  /**
+   * 盟约视图（客户端 / 详情面板用）。
+   *
+   * 「盟约投影」（维护者 2026-11-05；2026-11-07 晚改）：投影的那条核心盟约在 computeBonds 里就已经按
+   * **原版人数**算好（场上一名干员算一个成员，同名只算一个），所以这里只补一个 `projected` 标记给界面。
+   * 以前这里强制 count=6 / active / tier=3 —— 维护者 2026-11-07 晚：投影不能绕过激活人数要求，
+   * 场上不到 3 名干员依然不能激活。
+   */
+  bondsView() {
+    // 维护者 2026-11-06：深潜取消 999 层上限（`layerCapOff`），所以这里的「本回合战斗叠层」也必须按不封顶合并，
+    // 否则 999 层之后打再多层，视图里也只 +1 → 看起来像「叠层效果失效」。
+    const view = bondsWithGains(this.bonds, this.pendingLayerGains, this.m && this.m.layerCapOff === true, this.gd);
+    const proj = this.m && typeof this.m.echoProjectionBond === 'function' ? this.m.echoProjectionBond(this) : null;
+    const cur = proj && view && view[proj.bondId] ? view[proj.bondId] : null;
+    if (!cur) return view;
+    return { ...view, [proj.bondId]: { ...cur, projected: true } };
+  }
 
   /**
    * `reached`: the bonds carry the layers this round's own combat reached (bondsView: the pending in-battle gains, capped
@@ -206,8 +261,15 @@ export class PlayerRound {
       side,
       colOffset,
       units,
+      // 「盟约投影」：投影那条盟约的**人数 / 激活 / 档位**已经由 computeBonds 按原版规则算进 this.bonds
+      // （场上一名干员算一个成员，同名只算一个），这里只把 `projectedBond` 交给 sim —— sim 的 unitBonds
+      // 让所有己方干员都算该盟约成员，于是它像「变形同构体」一样触发叠层 / 效果（维护者 2026-11-07 晚）。
       ...commandBattleInput(this, units),
       bonds: bondSnapshot(reached ? this.bondsView() : this.bonds),
+      projectedBond: (() => {
+        const proj = this.m && typeof this.m.echoProjectionBond === 'function' ? this.m.echoProjectionBond(this) : null;
+        return proj ? proj.bondId : undefined;
+      })(),
       bandId: this.bandId,
       ...(bandProgress ? { bandProgress } : {}),
       playerEffects: this.effects.filter((e) => e.battle !== false).map((e) => ({

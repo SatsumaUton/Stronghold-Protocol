@@ -18,6 +18,8 @@ const read = (n) => JSON.parse(fs.readFileSync(new URL(`data/${n}.json`, ROOT), 
 function pageFiles() {
   const have = {};
   for (const n of SIM_DATA_FILES) if (n !== 'waves') have[n] = read(n);
+  // 2026-12-27：跨版本战场记录（/data/echo-stages.json）也是战斗模拟的公共数据文件
+  have.echoStages = read('echo-stages');
   return have;
 }
 
@@ -46,7 +48,7 @@ test('a file the page already parsed is adopted, not fetched again', async () =>
 test('without a reuse hook every file is fetched (the studio, a plain page)', async () => {
   const { fetched, fetchFn } = recorder();
   const sim = await loadBrowserSim({ base, fetchFn });
-  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES].sort());
+  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES, 'echo-stages'].sort());
   assert.ok(sim.raw.chess && typeof sim.raw.chess === 'object');
 });
 
@@ -54,7 +56,7 @@ test('a store that already holds a content set is never adopted for the original
   const have = pageFiles();
   const { fetched, fetchFn } = recorder();
   const sim = await loadBrowserSim({ base, fetchFn, reuse: (n) => have[n] ?? null, reuseOwner: () => 'cs_plugin1' });
-  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES].sort(), 'every file is fetched instead');
+  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES, 'echo-stages'].sort(), 'every file is fetched instead');
   assert.notEqual(sim.raw.chess, have.chess, 'nothing from the content set reached the simulation');
   assert.ok(!Object.isFrozen(have.chess), 'and the store was left alone');
 });
@@ -68,7 +70,7 @@ test('a content set adopted while the load is in flight is never handed to the o
     return have[n] ?? null;
   };
   const sim = await loadBrowserSim({ base, fetchFn, reuse, reuseOwner: () => owner });
-  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES].sort(), 'the loader fell back to fetching every file');
+  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES, 'echo-stages'].sort(), 'the loader fell back to fetching every file');
   assert.notEqual(sim.raw.chess, have.chess, 'no borrowed object reached the simulation');
   assert.ok(!Object.isFrozen(have.chess), 'and the page copy was left alone');
 });
@@ -113,7 +115,7 @@ test('a missing file still goes through the retry of the fetch path', async () =
   const sim = await loadBrowserSim({ base, fetchFn, reuse: (n) => have[n] ?? null, reuseOwner: () => null });
   assert.equal(wavesCalls, 2, 'the second attempt fetched it again');
   assert.deepEqual(sim.raw.waves, read('waves'), 'and the retry produced the data');
-  assert.deepEqual(asked.filter((n) => n !== 'waves'), [], 'nothing the page held was requested');
+  assert.deepEqual(asked.filter((n) => n !== 'waves' && n !== 'echo-stages'), [], 'nothing the page held was requested');
 });
 
 test('an explicit content set uses its own files and never the reuse hook', async () => {
@@ -134,6 +136,6 @@ test('a reuse hook without an ownership check is ignored', async () => {
   const have = pageFiles();
   const { fetched, fetchFn } = recorder();
   const sim = await loadBrowserSim({ base, fetchFn, reuse: () => { throw new Error('unowned reuse'); } });
-  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES].sort());
+  assert.deepEqual([...fetched].sort(), [...SIM_DATA_FILES, 'echo-stages'].sort());
   assert.notEqual(sim.raw.chess, have.chess);
 });

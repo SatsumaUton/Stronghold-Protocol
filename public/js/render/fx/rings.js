@@ -60,7 +60,7 @@ export class FxRings {
    * feet, a shockwave and a hex ring on the ground, rising motes — then the active aura (_aura) until it ends.
    */
   skill(view, on) {
-    if (!view) return;
+    if (!view || view.prep) return;
     if (!on) { this._aura(view, false); return; }
     const z = (view.z || 0) + (view.hover || 0);
     const g = this._proj(view.x, view.y, z, this._g);
@@ -82,6 +82,7 @@ export class FxRings {
    * — a standing glow would read as a buff that never changes. The activation burst (skill()) is the same for all.
    */
   _aura(view, on) {
+    if (view?.prep) return;
     if (on && view.info?.ammoSkill) return;
     const P = this.P;
     let a = this.auras.get(view.id);

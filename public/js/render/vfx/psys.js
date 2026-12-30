@@ -367,10 +367,16 @@ export class PSys {
     if (frame) this.setFrame(frame);
     this.prevPos = null;
     if (this.def.prewarm && this.emitting) {
-      // as if one full loop had already run (Unity: the start delay does not apply with prewarm)
+      // as if one full loop had already run (Unity: the start delay does not apply with prewarm).
+      // Official ambient prefabs often set lengthInSec 99–999 while their particles live only a few seconds:
+      // steady state is reached within a few lifetimes, so warming the whole loop would burn tens of thousands of
+      // steps on the first play (up to ~80 ms hitch: demkni / ghost_skill_02 / utage etc.). Long-lived particles
+      // (e.g. halo_beidong's 999 s halo) still warm the full loop.
       const d = this.def.duration;
+      const life = Math.max(0, this.def.startLifetime.peak || 0);
+      const warm = d > 60 && life <= 10 ? Math.min(d, Math.max(30, life * 4)) : d;
       let t = 0;
-      while (t < d - 1e-6) { const s = Math.min(MAX_STEP, d - t); this._step(s, true); t += s; }
+      while (t < warm - 1e-6) { const s = Math.min(MAX_STEP, warm - t); this._step(s, true); t += s; }
       this.prevPos = null;
     }
   }
@@ -501,7 +507,11 @@ export class PSys {
       this.accDist -= nd;
     }
     const total = n + nd;
-    for (let i = 0; i < total; i++) {
+    // A prefab may use an enormous rate with maxNumParticles = 1 as a "spawn one" trick (魔王追悼's flower emitters:
+    // rateOverTime 1e7, max 1). Spawning stops at the capacity anyway, so never walk the doomed rest of the count —
+    // the first `lim` particles keep the same age/spread fractions as before.
+    const lim = Math.min(total, this._room());
+    for (let i = 0; i < lim; i++) {
       // spread over the step: the i-th of n is (n − i) / n of the step old, placed along the emitter's motion
       const f = (i + 1) / total;
       this._spawn(tau, (1 - f) * span, f, 0, 0, null);
@@ -519,7 +529,8 @@ export class PSys {
         if (tf < la - 1e-9 && !(la === 0 && tf <= 1e-9)) continue; // passed while not emitting (a late start)
         if (B.prob < 1 && this.rng.next() >= B.prob) continue;
         const c = Math.round(B.count.at(Math.min(1, tf / D), this.rng.next()) * this.emissionScale);
-        for (let i = 0; i < c; i++) this._spawn(tau, Math.max(0, lb - tf), 1, i, c, null);
+        const lim = Math.min(c, this._room());
+        for (let i = 0; i < lim; i++) this._spawn(tau, Math.max(0, lb - tf), 1, i, c, null);
       }
     }
   }
@@ -529,7 +540,13 @@ export class PSys {
    * rot, life } of the parent.
    */
   _emitAt(count, x, y, z, inherit) {
-    for (let i = 0; i < count; i++) this._spawn(Math.min(1, this.time / this.def.duration), 0, 1, i, count, inherit, x, y, z);
+    const lim = Math.min(count, this._room());
+    for (let i = 0; i < lim; i++) this._spawn(Math.min(1, this.time / this.def.duration), 0, 1, i, count, inherit, x, y, z);
+  }
+
+  /** Free particle slots under both this system's maxParticles and SYSTEM_CAP. */
+  _room() {
+    return Math.max(0, Math.min(this.def.maxParticles, SYSTEM_CAP) - this.count);
   }
 
   /** Sub-emitter trigger from a parent particle (death / birth): bursts of this system at the point. */

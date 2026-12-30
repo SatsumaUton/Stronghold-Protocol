@@ -58,13 +58,15 @@ export class PlayerAcquire {
    * merges immediately when it completes a set, otherwise stows it (hand, overflow temp). Fires onGain (for the
    * elite when a merge happened, research 01 §7 "1+1+2"). Returns the owned piece (the elite after a merge) or null.
    * @param {string} chessId
-   * @param {{ source?: string, toTemp?: boolean, fromPool?: boolean, silent?: boolean }} [opts]
+   * @param {{ source?: string, toTemp?: boolean, fromPool?: boolean, silent?: boolean, allowExcluded?: boolean }} [opts]
+   *   `allowExcluded`（维护者 2026-11-18）：游戏内管理员工具可以发出**本局被置灰**的干员（规程的禁用干员）。
+   *   只有管理员指令这一条路会传它 —— 购买、奖励、效果仍按本局规则拒绝。
    */
-  acquireChess(chessId, { source = 'grant', toTemp = false, fromPool = true, silent = false } = {}) {
+  acquireChess(chessId, { source = 'grant', toTemp = false, fromPool = true, silent = false, allowExcluded = false } = {}) {
     const rec = this.gd.chess(chessId);
     // a DIY slot is only ever this player's own 自选 piece: a slot it has not filled has no body (甄选干员) to gain
     // nothing is gained while solo 规程's core group can still change (the briefing: a switch rebuilds the pool)
-    if (!rec || (rec.isDiy && !rec.diyFor) || this.m.bondChoiceOpen?.() || this.m.chessExcluded(rec)) return null;
+    if (!rec || (rec.isDiy && !rec.diyFor) || this.m.bondChoiceOpen?.() || (!allowExcluded && this.m.chessExcluded(rec))) return null;
     const base = this.gd.baseIdOf(chessId);
     const need = rec.isGolden ? this.gd.goldenCopies : 1;
     // the shared pool, or this player's stock of a slotted 自选 piece (player/diy.js poolOf)
@@ -89,7 +91,7 @@ export class PlayerAcquire {
 
   /**
    * Merge `need` normal copies of `baseId` (the incoming, not yet stowed piece first, then temp, hand, board) into
-   * the elite — PRTS 卫戍协议/帮助 §干员的获得与精锐化: "发送1名【精锐】状态的该干员至手牌区（若消耗已部署至作战区的干员，
+   * the elite — PRTS 卫戍协议/帮助 §干员的获得与精锐』"发 1 名【精锐】状态的该干员至手牌区（若消耗已部署至作战区的干员，
    * 则发送至作战区对应位置）" (the user's playtest #6 follow-up confirms it). The tile (`mergeTile`): when a consumed copy
    * stood on the board the elite takes its tile and facing — of several, the one that deploys first (the left board
    * column first, top to bottom within a column — Battle.start's order) [ASSUMED]. The incoming copy is never deployed (a 突变细胞 transformation
@@ -167,8 +169,7 @@ export class PlayerAcquire {
   }
 
   /**
-   * Transformation (突变细胞 "战斗结束后，装备者替换为高一阶的随机干员"; PRTS 卫戍协议：盟约 下半/PRTS盟约记录 备注 "生效时，原
-   * 干员销毁，获得一名高一阶的随机初始干员（最高六阶）"): a destroy followed by a gain. The carrier is destroyed wherever it
+   * Transformation (突变细胞 "战斗结束后，装备者替换为高一阶的随机干员"; PRTS 卫戍协议：盟约下半/PRTS盟约记录 备注 "生效时，该干员销毁，获得一名高一阶的随机初始干员（最高六阶）"): a destroy followed by a gain. The carrier is destroyed wherever it
    * stands — a board tile is freed (the deploy count drops), its summons are removed, its pool copies return. Its
    * equipment, the cell included, comes off first (PRTS 卫戍协议/帮助 "在失去该干员（干员出售、销毁、合并等）…时自动卸除"): to
    * the hand, overflowing into temp, auto-merging like any gain. Then `newId` is gained like any other gained operator
@@ -207,7 +208,7 @@ export class PlayerAcquire {
     if (!rec || rec.isGolden) return false;
     const gid = rec.upgradeChessId || rec.goldenId;
     if (!gid || !this.gd.item(gid)) return false;
-    if (this.m.itemPool.left(piece.id) < 1) return false;
+    if (this.itemPool.left(piece.id) < 1) return false;
     piece.id = gid;
     this.recompute();
     return true;
@@ -216,10 +217,9 @@ export class PlayerAcquire {
   /**
    * Queue a reward offer: `count` DIFFERENT chess of tier min(level + offset, maxTier) at price 0 (pick 1). Each is a
    * copy-weighted roll from the shared pool excluding the ones already drawn; a tier left without another chess tops
-   * up from the tier below (user playtest #6 item 19: the official promotion reward never offers one operator twice —
-   * the user's first-hand report; the normal shop's slots may repeat). The offer reserves no copies (the pick takes one).
+   * up from the tier below (user playtest #6 item 19: the official promotion reward never offers one operator twice —   * the user's first-hand report; the normal shop's slots may repeat). The offer reserves no copies (the pick takes one).
    * The player's slotted 自选 pieces of the reward tier join the draw (player/diy.js diyStockEntries: copies left, then
-   * the roll's tier — not the ordinary shop's shopLevel gate). 卫戍协议/帮助 干员晋升 names one temporary refresh one tier
+   * the roll's tier — not the ordinary shop's shopLevel gate). Stronghold-Protocol/帮助 干员晋升 names one temporary refresh one tier
    * above the 调度中心 and no separate pool; the owner decided on 2026-10-12 that the refresh includes 自选 of the newly
    * reached tier. 0.2.0 had [ASSUMED] the shop-level gate on this refresh too (DESIGN §25); §30.23 reverses that.
    * An offer built from explicit `ids` does not roll. Like every queued offer it lapses, unpicked, at the end of the
@@ -235,7 +235,7 @@ export class PlayerAcquire {
       const fresh = (id) => !list.includes(id);
       for (let i = 0; i < ro.count; i++) { // loop-cap: rewardOffer().count ≤ MAX_OFFER_SLOTS
         let id = null;
-        for (let tt = t; tt >= 1 && !id; tt--) id = this.m.pool.roll(this.m.rngShop, { tier: tt, filter: fresh, extra: this.diyStockEntries() });
+        for (let tt = t; tt >= 1 && !id; tt--) id = this.pool.roll(this.m.rngShop, { tier: tt, filter: fresh, extra: this.diyStockEntries() });
         if (id) list.push(id);
       }
     }
@@ -252,7 +252,7 @@ export class PlayerAcquire {
    * 'item' under its `label` (the effect's name; player report #6 after 0.1.0). It lapses like pushRewardOffer's (`due`).
    */
   pushItemOffer(ids, { source = 'effect', tier = null, label = null, picks = null } = {}) {
-    const list = [...new Set(Array.isArray(ids) ? ids : [])].filter((id) => this.gd.item(id) && this.m.itemPool.canGain(id)).slice(0, MAX_OFFER_SLOTS);
+    const list = [...new Set(Array.isArray(ids) ? ids : [])].filter((id) => this.gd.item(id) && this.itemPool.canGain(id)).slice(0, MAX_OFFER_SLOTS);
     if (!list.length) return null;
     const offer = { tier: Number.isInteger(tier) ? tier : null, source, label: typeof label === 'string' && label ? label : null, slots: list.map((id) => ({ kind: 'item', id, price: 0, sold: false })), due: this._tempDueNow() };
     if (Number.isInteger(picks) && picks > 1) offer.picks = Math.min(picks, offer.slots.length);
@@ -300,16 +300,18 @@ export class PlayerAcquire {
    * is actually kept, record the copies that did not fit (`need` minus `left` before the gain). A failed stow or
    * merge records nothing. Fixed gift families stay unlimited without a debt entry. Every other grant still refuses.
    */
-  acquireItem(itemId, { source = 'grant', toTemp = false, silent = false, deferMerge = false, requirePool = true, displayed = false } = {}) {
+  acquireItem(itemId, { source = 'grant', toTemp = false, silent = false, deferMerge = false, requirePool = true, displayed = false, overdraw = false } = {}) {
     const rec = this.gd.item(itemId);
     if (!rec) return null;
     // Only the fixed operator-gift families can overdraw. Several unrelated strategy grants also pass
     // requirePool:false; they must retain their stock limit (for example commercial packaging).
     const unlimitedGift = !requirePool && this.gd.isUnlimitedGiftItem(itemId);
-    const pool = this.m.itemPool;
+    const pool = this.itemPool;
     const leftBefore = pool.left(itemId);
     const need = pool.need(itemId);
-    if (!unlimitedGift && !displayed && !pool.canGain(itemId)) {
+    // `overdraw`（维护者 2026-11-07）：**按层/按里程碑必得**的效果（维多利亚每 25 层一件维式重锤）
+    // 不能因为装备库存抽完就停 —— 官方那条是无条件给的。超出的部分记 debt，与 `displayed` 同一条路径。
+    if (!unlimitedGift && !displayed && !overdraw && !pool.canGain(itemId)) {
       this.m.toast(this, 'warn', '装备库存不足，未获得该装备');
       return null;
     }
@@ -331,7 +333,7 @@ export class PlayerAcquire {
     } else if (!fusion) {
       this.stow(piece, { allowTemp: true, toTemp });
     }
-    if (displayed && !unlimitedGift) {
+    if ((displayed || overdraw) && !unlimitedGift) {
       const shortfall = leftBefore === Infinity ? 0 : Math.max(0, need - leftBefore);
       if (shortfall > 0) pool.owe(itemId, shortfall);
     }

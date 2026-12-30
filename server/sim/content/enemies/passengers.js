@@ -5,15 +5,16 @@
 // 0.1 floor (移动速度存在 0.1 数值下限). Unload scatters inside a 0.4-side square (±0.2) and replaces the
 // passenger's route with the carrier's remaining route.
 // “越长尘”: cap Bus.max_cnt (4). Unload is the centre of the carrier's tile.
-// bus.half_cnt (木驮兽 blackboard 2) is the PRTS model swap (已载客 ≥2, and again at the cap). The client draws
-// the default skin (docs/ASSETS.md); no snapshot field selects a Spine skin, so the key is not applied.
+// 木驮兽 bus.half_cnt (blackboard 2) is the PRTS model swap (已载客 ≥2: skin Half; at the cap 5: skin Full, shared/protocol.js
+// form → render/units.js FORMS.enemy_10159_mntrjn → UnitView/SpineActor.setSkin, snapshot unitInfo.form for late views).
+// “越长尘” has no model-swap key or alternate Spine skin: its only skeleton skin is default.
 // Shipped stages have no 云梯 (data/stages.json, data/waves.json). “首次到达云梯时释放” and the permanent
 // pickup disable after that first ladder are not implemented; nothing is invented in their place.
 // Removal (kill or leak, both emit `death`) unloads. Timeout does not emit `death`: each living unit, hidden
 // passengers included, is counted once by Battle._timeout and is not unloaded into a second leak.
 
 import { hypot } from '../../detmath.js';
-import { canCast, T } from './helpers.js';
+import { canCast, setForm, T } from './helpers.js';
 
 const BOARD_RADIUS = 0.5;
 /** Half-width of the camel's 0.4-side unload square. `rng.range` is [a, b), so the far edge is not a possible value. */
@@ -87,6 +88,12 @@ function unload(b, e, a) {
 export function passengerBus(ab, camel = false) {
   const max = T(ab, camel ? 'bus.max_cnt' : 'Bus.max_cnt', 'bus.max_cnt', 'Bus.max_cnt') ?? (camel ? 5 : 4);
   const speed = T(ab, 'bus.move_speed') ?? -0.2;
+  const half = camel ? (T(ab, 'bus.half_cnt') ?? Math.ceil(max / 2)) : null;
+  const formOf = (n) => {
+    if (!camel || !(n > 0) || !(half > 0)) return null;
+    if (n >= max) return 'full';
+    return n >= half ? 'half' : null;
+  };
   return {
     camel,
     passengers: [],
@@ -132,6 +139,10 @@ export function passengerBus(ab, camel = false) {
           key: 'ab:busSpeed', persist: true,
           mods: { moveMul: Math.max(0, 1 + speed * a.seats) },
         });
+      }
+      if (camel) {
+        const form = formOf(a.passengers.length);
+        if (e.form !== form) setForm(b, e, form);
       }
     },
     death(c, b, e, a) { unload(b, e, a); },

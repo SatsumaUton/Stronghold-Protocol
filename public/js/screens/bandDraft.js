@@ -34,16 +34,20 @@
 // [ASSUMED] the corner badge, the count and the name card's trophy medal read this browser's records (ui/stats.js,
 // read once after the screen is up) in place of the event's account data — there are no accounts here.
 
-import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button, Icon, useTicker, secondsLeft } from '../ui/components.js';
 import { useGameData, BandIcon, RichText, PlayerAvatar, Sprite, Img } from '../ui/gameComponents.js';
 import { StepHeader, ExitModal } from '../ui/matchChrome.js';
 import { MatchInfoDialog, matchInfoModel, MatchBondDialog, regulationCoreAbsent } from '../ui/matchInfo.js';
-import { MatchEnemies } from '../ui/matchEnemies.js';
+import { MatchEnemies, stagePoolLine } from '../ui/matchEnemies.js';
+import { StageMiniMap } from '../ui/stagePreview.js';
+import { shownVersion, seasonOf, REGULATION_SEASON } from '../versions.js';
+import { plannableBonds, bondPlanOpen, bondPlanHolders, BondPlanTag, BondPlanPicker } from '../ui/bondPlan.js';
 import { actions, act } from '../ui/gameActions.js';
-import { normalizeDraft, sortedPlayers, pregameStepCount, pregameStepIndex } from '../ui/gameLogic.js';
+import { normalizeDraft, sortedPlayers, draftMyTurn, pregameStepCount, pregameStepIndex } from '../ui/gameLogic.js';
 import { useStore } from '../store.js';
 import { data, useData } from '../data.js';
+import { ECHO_STAGES_FILE, echoStagePool } from '../ui/echoStages.js';
 import { audio } from '../audio.js';
 import { TurnBanner, TURN_BANNER_LATE_MS } from '../ui/turnBanner.js';
 import { onBootArt, preloadBootArt } from '../ui/protocolBoot.js';
@@ -58,6 +62,7 @@ import { chessPortraitUrl, medalIconUrl } from '../ui/assetUrls.js';
 import { aggregateStats, peekStatsRecords, strategyBadgeIds, trophyMedalOf } from '../ui/stats.js';
 import { modeOffBonds, bandOffBonds, bandOffLine } from '../ui/gameLogic.js';
 import { t, tParts, tName, N_ } from '../../../shared/i18n.js';
+import { diveEntering, diveWonTimes, isDivePub } from '../ui/diveWords.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
@@ -85,11 +90,19 @@ export function BandOffNote({ names = [] }) {
  * @param {any[]} bands
  * @param {string|null} modeType 'SINGLE'|'MULTI'
  * @param {string|null} [modeId] the room's mode
+ * @param {string[]} [bannedBands] bandIds disabled for this match (m.public bannedBands: 赛事房禁用策略)
  */
-export function allowedBands(bands, modeType, modeId = null) {
+export function allowedBands(bands, modeType, disableDuckLord = false, modeId = null, bannedBands = []) {
+  // 0.4.2 合并兼容：上游签名是 (bands, modeType, modeId)（r98-band-modes 等测试按三参调用），
+  // 本服第三参是布尔 disableDuckLord。第三参为字符串时按上游语义当作 modeId（本服调用传的是布尔）。
+  if (typeof disableDuckLord === 'string') { modeId = disableDuckLord; disableDuckLord = false; }
   const sid = (b) => (Number.isFinite(b.sortId) ? b.sortId : 99);
+  const banned = new Set(Array.isArray(bannedBands) ? bannedBands : []);
   return (Array.isArray(bands) ? bands : [])
-    .filter((b) => b && (!modeType || !Array.isArray(b.modeTypeList) || b.modeTypeList.includes(modeType))
+    // 「禁用鸭爵策略」（5–20 人大厅的实验选项）在这里把鸭爵从候选里去掉——
+    // 服务端 gd.disableDuckLord 已经生效，前端也必须一致，否则玩家还能看到并选中一个服务端会拒的策略。
+    .filter((b) => b && !banned.has(b.bandId) && !(disableDuckLord === true && b.bandId === 'band_ducklord')
+      && (!modeType || !Array.isArray(b.modeTypeList) || b.modeTypeList.includes(modeType))
       && !(modeId && Array.isArray(b.inactiveModeIds) && b.inactiveModeIds.includes(modeId)))
     .sort((a, b) => sid(a) - sid(b) || (a.bandId < b.bandId ? -1 : a.bandId > b.bandId ? 1 : 0));
 }
@@ -129,6 +142,24 @@ export function teammateBands(picks, myId) {
 }
 
 /**
+ * 房主给 AI 队友预留的策略（m.public draft.reserved: bandId → 那个 AI 的 playerId），
+ * 只保留「那个 AI 还没拿走」的那些，且永远不包含预留给自己的。
+ * @param {any} rawDraft m.public draft
+ * @param {Map<string, string>} picks normalizeDraft(...).picks
+ * @param {string} myId
+ * @returns {Map<string, string>} bandId → playerId
+ */
+export function reservedBands(rawDraft, picks, myId) {
+  const out = new Map();
+  const r = rawDraft && typeof rawDraft.reserved === 'object' && rawDraft.reserved ? rawDraft.reserved : {};
+  for (const [bid, pid] of Object.entries(r)) {
+    if (typeof pid !== 'string' || pid === myId || (picks instanceof Map && picks.has(pid))) continue;
+    out.set(bid, pid);
+  }
+  return out;
+}
+
+/**
  * The band the detail pane shows (= the highlighted band a turn that runs out takes): the current one, else my pick,
  * else the band a timeout would give me (timeoutBand: 「华法琳」 while free, else the first free one). When it is my
  * turn and the shown band was taken meanwhile (队友已选), that default instead (confirm would be disabled).
@@ -160,13 +191,28 @@ export function autoPickBand(sel, { bands, taken, myPick = null, defaultId = DEF
 /**
  * The tip under the co-op draft order: the one skip, the turn clock and what a turn that runs out assigns me (the
  * highlighted band while free — autoPickBand). Untimed drafts (a single human) name no clock.
- * @param {{ timed: boolean, turnSeconds?: number|null, autoName?: string|null, selected?: boolean }} o
+ *
+ * 并发草稿（5–20 人大厅勾了「允许重复策略」，draft.concurrent）说不得这两件事：
+ *   - 没有「跳过」—— canSkip 在并发时恒为 false（见下面 canSkip 的条件），提示却写着可以跳过；
+ *   - 超时不会固定选华法琳 —— 并发 + 允许重复时 taken 被置空，autoPickBand 优先给当前高亮的策略。
+ * 所以并发时改用另一套话术，只讲「同时选、可重复、超时按当前高亮」。
+ * @param {{ timed: boolean, turnSeconds?: number|null, autoName?: string|null, selected?: boolean,
+ *   concurrent?: boolean }} o
  *   selected: the auto pick is the highlighted band (not the default standing in for a band a teammate holds)
+ *   concurrent: 并发草稿（5–20 人大厅 allowRepeat）
  */
-export function draftTip({ timed, turnSeconds = null, autoName = null, selected = true }) {
-  const skip = t('联合模拟在选择策略时可以进行一次跳过');
-  if (!timed) return t('{skip}；本局不限时', { skip });
+export function draftTip({ timed, turnSeconds = null, autoName = null, selected = true, concurrent = false, dive = false }) {
   const clock = Number(turnSeconds) > 0 ? t('每位博士有 {n} 秒', { n: Math.round(turnSeconds) }) : t('每位博士限时决策');
+  if (concurrent) {
+    // 并发：每人同时选一次，可重复；超时按当前高亮
+    const head = t('所有博士同时选择，可重复选择，每人只能选择一次');
+    if (!timed) return t('{head}；本局不限时', { head });
+    if (!autoName) return t('{head}；{clock}', { head, clock });
+    return t('{head}；{clock}，超时将自动选择当前选中的「{autoName}」', { head, clock, autoName });
+  }
+  // 深潜房里不叫「联合模拟」（维护者 2026-11-08）
+  const skip = dive ? t('深渊回响在选择策略时可以进行一次跳过') : t('联合模拟在选择策略时可以进行一次跳过');
+  if (!timed) return t('{skip}；本局不限时', { skip });
   if (!autoName) return t('{skip}；{clock}', { skip, clock });
   return selected ? t('{skip}；{clock}，超时将自动选择当前选中的「{autoName}」', { skip, clock, autoName })
     : t('{skip}；{clock}，超时将自动选择「{autoName}」', { skip, clock, autoName });
@@ -250,6 +296,7 @@ function OrderRow({ p, i, picked, cur, self, arts, medal, gd, onPeek }) {
         <b class="dorder__name">${medal ? html`<${Img} src=${medal} class="dorder__medal" />` : null}<span>${p.name || t('博士')}</span>${p.isBot ? html`<span class="dorder__ai">AI</span>` : null}</b>
         <span class="dorder__state">${picked ? html`<span class="t-mint">${pband?.name || t('已选择')}</span>`
           : cur ? html`<span class="t-gold">${t('决策中')}</span>` : html`<span class="t-dim">${t('等待中')}</span>`}</span>
+        ${typeof p.bondPlan === 'string' ? html`<${BondPlanTag} bondId=${p.bondPlan} gd=${gd} class="dorder__plan" />` : null}
       </div>
     </div>
     ${picked ? html`<button type="button" class="dorder__box is-band" onClick=${() => onPeek(picked)} title=${t('查看「{name}」', { name: pband?.name || '' })}>
@@ -278,25 +325,58 @@ export function BandDraftScreen({ held = null } = {}) {
   const [exit, setExit] = useState(false);
   const [skipped, setSkipped] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [planOpen, setPlanOpen] = useState(false);   // 预约盟约选择框（ui/bondPlan.js）
+  const [planBusy, setPlanBusy] = useState(false);
   const [bondId, setBondId] = useState(null);
   useEffect(() => { setBondId(null); }, [infoOpen]);
 
   const mode = gd.config?.modes?.[pub?.modeId];
   const offBonds = modeOffBonds(mode); // the bonds this mode never activates (标准: 10 of 23)
   const solo = roomSolo || mode?.type === 'SINGLE' || String(pub?.modeId || '').includes('single');
-  const bands = useMemo(() => allowedBands(gd.list('bands'), mode?.type || (solo ? 'SINGLE' : 'MULTI'), pub?.modeId || null),
-    [gd.ready, mode?.type, solo, pub?.modeId, data.locale(), data.contentId()]);
+  // 「禁用鸭爵策略」：只在 5–20 人大厅房生效（服务端 gd.disableDuckLord 同一条件）
+  const disableDuckLord = !solo && pub?.playerCapacity > 4 && pub?.experimental?.disableDuckLord === true;
+  // 赛事房禁用策略（后台统一设置）：服务端 gd.bandAllowed 会拒绝，前端也不能让玩家选中。
+  const bannedBands = Array.isArray(pub?.bannedBands) ? pub.bannedBands : null;
+  const bannedKey = bannedBands ? bannedBands.join('\u0000') : '';
+  const bands = useMemo(() => allowedBands(gd.list('bands'), mode?.type || (solo ? 'SINGLE' : 'MULTI'), disableDuckLord, pub?.modeId || null, bannedBands || []), [gd.ready, mode?.type, solo, disableDuckLord, pub?.modeId, bannedKey, data.locale(), data.contentId()]);
+  // 本局的战场（左栏小地图，ui/stagePreview.js）与它的池说明
+  const stage = pub?.stageId ? gd.stage(pub.stageId) : null;
+  // 规程（第三期）在选策略这一步不再画战场小地图（维护者 2026-11-15）：
+  // 新版把战场信息放在「本局信息」里，这一块留着只是占位、还容易让人以为要按它选。
+  const draftVersion = useStore(shownVersion);
+  const hideDraftMap = seasonOf(draftVersion) === REGULATION_SEASON;
+  // 深渊回响的战场池按难度分（data/echo-stages.json 的 pools），张数不等于当前版本 config 的
+  // stages 长度（决斗/深渊只有 7 张，实际 16 张）—— 这里用深潜自己的池子，维护者 2026-11-16。
+  useData(ECHO_STAGES_FILE);
+  const echoMatch = useStore((s) => !!(s.room && s.room.variant === 'deepecho'));
+  const echoPool = echoMatch ? echoStagePool(pub?.modeId) : null;
+  const stagePool = stagePoolLine(mode, echoPool ? echoPool.length : undefined);
   const players = sortedPlayers(pub);
   const draft = normalizeDraft(pub?.draft, players);
   const myPick = draft.picks.get(myId) || priv?.bandId || null;
   const inOrder = solo || draft.order.includes(myId);
-  const myTurn = !myPick && (solo || draft.turnPid === myId);
+  // 预约盟约（ui/bondPlan.js）：我自己的预约、能不能改、以及**本版本**可预约的核心盟约。
+  // planBonds 必须从 gd 现算 —— gd 是按房间版本加载的，第一期 6 个、第二期 8 个。
+  const myPlan = players.find((p) => p.playerId === myId)?.bondPlan ?? null;
+  const canPlan = !solo && draft.order.includes(myId) && bondPlanOpen(pub);
+  const planBonds = useMemo(() => plannableBonds(gd.list('bonds')),
+    [gd.ready, data.locale(), data.contentId(), pub?.modeId]);
+  // 轮到谁：并发草稿（5–20 人大厅 allowRepeat）里人人同时选、尚无选择就是「轮到我」，
+  // 顺序草稿才看 turnPid。以前这里直接判 draft.turnPid === myId，
+  // 并发时服务端 draftTurn() 返回 null，于是永远不「轮到我」、玩家根本选不了。
+  const myTurn = !myPick && draftMyTurn(draft, myId, solo);
   const skipsLeft = draft.skipsLeft.has(myId) ? draft.skipsLeft.get(myId) : (skipped ? 0 : 1);
   // the last doctor still to pick cannot skip (no one to pass the turn to)
-  const canSkip = !solo && myTurn && skipsLeft > 0 && draft.order.filter((pid) => !draft.picks.has(pid)).length > 1;
-  const taken = solo ? new Map() : teammateBands(draft.picks, myId);
+  // 并发草稿（5–20 人大厅）没有「跳过」：所有人同时选，没有人排在后面等你让位
+  const canSkip = !solo && !draft.concurrent && myTurn && skipsLeft > 0 && draft.order.filter((pid) => !draft.picks.has(pid)).length > 1;
+  // 并发 + 允许重复时，别人的选择不构成「队友已选」
+  const taken = solo || (draft.concurrent && draft.allowRepeat) ? new Map() : teammateBands(draft.picks, myId);
+  // 房主给 AI 座位指定、而那个 AI 还没选走的策略：对玩家来说同样是「选不了」，
+  // 但要和「队友已选」区分开，所以单独记一份并进 taken。
+  const reserved = solo || draft.allowRepeat ? new Map() : reservedBands(pub?.draft, draft.picks, myId);
+  for (const [bid, pid] of reserved) if (!taken.has(bid)) taken.set(bid, [pid]);
   const pickers = new Map(); // bandId → players
-  for (const [pid, bid] of draft.picks) {
+  for (const [pid, bid] of [...draft.picks, ...[...reserved].map(([bid, pid]) => [pid, bid])]) {
     const p = players.find((x) => x.playerId === pid);
     if (!pickers.has(bid)) pickers.set(bid, []);
     pickers.get(bid).push(p || { playerId: pid, name: '?' });
@@ -364,6 +444,14 @@ export function BandDraftScreen({ held = null } = {}) {
   };
   const pickTile = (id) => { setSel(id); setOpen(true); setPeek(null); audio.sfx('tab', { volume: 0.5 }); };
   const peekBand = (id) => { setPeek(id); setOpen(true); audio.sfx('tab', { volume: 0.5 }); };
+  // 预约盟约：服务端 g.bondPlan（intents.js planBond）。纯沟通，失败就不关框，让玩家重试。
+  const pickPlan = async (bondId) => {
+    if (planBusy) return;
+    setPlanBusy(true);
+    const ok = await act('g.bondPlan', { bondId }, { sfx: 'confirm' });
+    setPlanBusy(false);
+    if (ok) setPlanOpen(false);
+  };
   const turnName = players.find((p) => p.playerId === draft.turnPid)?.name;
   useTicker(clock ? 250 : 0);
   const turnSecs = clock ? secondsLeft(clock.deadline) : null;
@@ -422,7 +510,7 @@ export function BandDraftScreen({ held = null } = {}) {
   const shownBand = peek ? gd.band(peek) : band;
   const rows = solo ? players.filter((p) => p.playerId === myId) : draft.order.map((pid) => players.find((p) => p.playerId === pid)).filter(Boolean);
 
-  const head = allPicked ? html`<div class="dturn is-done"><span class="dturn__txt"><b>${t('策略选择完成')}</b><span>${t('正在进入模拟…')}</span></span><${Icon} name="hourglass" class="dturn__glass" /></div>`
+  const head = allPicked ? html`<div class="dturn is-done"><span class="dturn__txt"><b>${t('策略选择完成')}</b><span>${diveEntering(isDivePub(pub))}</span></span><${Icon} name="hourglass" class="dturn__glass" /></div>`
     : myTurn ? html`<div class="dturn is-turn">
         <span class="dturn__go"><${Sprite} k="bandChoose/youturn_finger" class="dturn__finger" fallback=${html`<${Icon} name="chevronLeft" class="dturn__finger" />`} />
           <b>${t('请选择策略')}</b></span>
@@ -444,17 +532,28 @@ export function BandDraftScreen({ held = null } = {}) {
         title=${t('本局信息')}><${Icon} name="search" /><span>${t('本局信息')}</span></button>`}
       status=${head} />
     <main class="draft__main">
-      <aside class="draft-order">
+      <aside class=${cx('draft-order', draft.concurrent && 'is-wide')}>
         <div class="draft-order__deco" aria-hidden="true"><i></i><i></i><span>STRONGHOLD PROTOCOL<br />${solo ? 'SINGLE OPERATOR' : 'COLLABORATIVE SYSTEM'}</span></div>
+        ${stage && !hideDraftMap ? html`<div class="draft-map" data-testid="draft-map" title=${stage.name}>
+          <${StageMiniMap} stage=${stage} />
+          <div class="draft-map__text">
+            <span class="draft-tag">BATTLEFIELD</span>
+            <b>${stage.name}</b>
+            ${stagePool ? html`<small>${stagePool}</small>` : null}
+          </div>
+        </div>` : null}
         <div class="draft-order__rows">
           ${rows.map((p, i) => {
             const picked = draft.picks.get(p.playerId) || (p.playerId === myId ? myPick : p.bandId) || null;
-            const cur = !picked && !allPicked && (solo || draft.turnPid === p.playerId);
+            // 并发草稿里所有还没选的人都算「当前」（没有先后）
+            const cur = !picked && !allPicked && (solo || draft.concurrent || draft.turnPid === p.playerId);
             return html`<${OrderRow} key=${p.playerId} p=${p} i=${i} picked=${picked} cur=${cur} self=${p.playerId === myId}
               arts=${artOf(p)} medal=${p.playerId === myId ? myMedal : null} gd=${gd} onPeek=${peekBand} />`;
           })}
         </div>
-        ${!solo ? html`<p class="draft-order__tip" data-testid="draft-tip">${draftTip({ timed, turnSeconds: turnLen, autoName: myPick ? null : autoName, selected: open && autoId === sel })}</p>` : null}
+        ${canPlan ? html`<${Button} variant="secondary" icon="users" block=${true} class="draft-order__plan" data-testid="bond-plan-open"
+          aria-haspopup="dialog" onClick=${() => setPlanOpen(true)}>${myPlan ? t('预选盟约：{name}', { name: gd.bond(myPlan)?.name || myPlan }) : t('预选盟约')}<//>` : null}
+        ${!solo ? html`<p class="draft-order__tip" data-testid="draft-tip">${draftTip({ timed, turnSeconds: turnLen, autoName: myPick ? null : autoName, selected: open && autoId === sel, concurrent: draft.concurrent, dive: isDivePub(pub) })}</p>` : null}
       </aside>
       <i class="draft__link" aria-hidden="true"></i>
 
@@ -478,11 +577,13 @@ export function BandDraftScreen({ held = null } = {}) {
             const head = sec && bands[i - 1]?.bandType !== b.bandType
               ? [html`<div key=${`sec-${b.bandType}`} class="draft-grid__sec" role="presentation" data-testid=${`band-section-${sec.id}`}><${Icon} name=${sec.icon} /><span>${t(sec.name)}</span></div>`] : [];
             const isTaken = taken.has(b.bandId);
+            // 这个策略是「房主指定给某个 AI、而它还没选走」的（不是被队友选走的）
+            const isReserved = isTaken && reserved.has(b.bandId) && !draft.picks.has(reserved.get(b.bandId));
             const offNames = bandOffBonds(b, offBonds).map((id) => gd.bond(id)?.name || id); // 本局禁用 (still selectable)
             const on = view === 'detail' && !peek && sel === b.bandId;
             const badged = local.badges.has(b.bandId); // (the count is the detail pane's 已通过模拟 N 次)
-            return [...head, html`<button key=${b.bandId} type="button" role="option" aria-selected=${on ? 'true' : 'false'} data-band=${b.bandId}
-                aria-disabled=${isTaken ? 'true' : 'false'} title=${isTaken ? t('已被选择') : offNames.length ? bandOffLine(offNames) : b.name}
+                return [...head, html`<button key=${b.bandId} type="button" role="option" aria-selected=${on ? 'true' : 'false'} data-band=${b.bandId}
+                    aria-disabled=${isTaken ? 'true' : 'false'} title=${isReserved ? t('已指定给 AI 队友') : isTaken ? t('已被选择') : offNames.length ? bandOffLine(offNames) : b.name}
                 class=${cx('dband', on && 'is-sel', myPick === b.bandId && 'is-mine', isTaken && 'is-taken', offNames.length && 'is-off')} style=${`--n:${Math.min(i, 15)}`}
                 onClick=${() => pickTile(b.bandId)}>
               <span class="dband__frame"><${BandIcon} bandId=${b.bandId} size="lg" /></span>
@@ -490,7 +591,7 @@ export function BandDraftScreen({ held = null } = {}) {
               ${badged ? html`<span class="dband__badge" data-testid="band-badge" aria-hidden="true">
                 <${Sprite} k="statistics/strategyBadge" class="dband__badge-art" fallback=${html`<span class="dband__medal"><${Icon} name="rook" /></span>`} /></span>` : null}
               <${BandOffTag} names=${offNames} />
-              ${isTaken ? html`<span class="dband__taken">${t('已被选择')}</span>` : null}
+              ${isTaken ? html`<span class="dband__taken">${isReserved ? t('AI 已指定') : t('已被选择')}</span>` : null}
               ${on ? html`<span class="dband__selmark" aria-hidden="true">SELECTED</span>` : null}
             </button>`];
           })}
@@ -498,7 +599,7 @@ export function BandDraftScreen({ held = null } = {}) {
         ${view === 'detail' && shownBand ? html`<aside class="draft-detail" key="detail">
           <div class="draft-detail__body" key=${shownBand.bandId}>
             <div class="draft-detail__art"><${BandIcon} bandId=${shownBand.bandId} size="xl" /></div>
-            ${local.won[shownBand.bandId] ? html`<span class="draft-detail__medal">${t('已通过模拟{n}次', { n: local.won[shownBand.bandId] })}</span>` : null}
+            ${local.won[shownBand.bandId] ? html`<span class="draft-detail__medal">${diveWonTimes(isDivePub(pub), local.won[shownBand.bandId])}</span>` : null}
             <div class="draft-detail__hp">${t('初始生命值')}<b class="num">${shownBand.totalHp ?? '--'}</b></div>
             <span class="draft-tag">STRATEGY</span>
             <h2 class="draft-detail__name">${shownBand.name}</h2>
@@ -517,13 +618,16 @@ export function BandDraftScreen({ held = null } = {}) {
           </div>
         </aside>` : null}`}
     </main>
-    <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
-    <${MatchInfoDialog} open=${infoOpen} onClose=${() => setInfoOpen(false)} model=${info} onBond=${setBondId}
-      enemies=${infoOpen ? html`<${MatchEnemies} pub=${pub} gd=${gd} idScope="minfo" />` : null}
+    ${exit ? html`<${ExitModal} open=${true} onClose=${() => setExit(false)} solo=${solo} />` : null}
+        <${MatchInfoDialog} open=${infoOpen} onClose=${() => setInfoOpen(false)} model=${info} onBond=${setBondId}
+          enemies=${infoOpen && !pub?.echo ? html`<${MatchEnemies} pub=${pub} gd=${gd} idScope="minfo" />` : null}
       status=${infoStatus ? html`<span class=${cx('minfo-dlg__turn', `is-${infoStatus.tone}`)}>
         <${Icon} name=${infoStatus.tone === 'mint' ? 'check' : 'hourglass'} />${infoStatus.text}${infoStatus.secs != null ? html`<b class="num">${infoStatus.secs}s</b>` : null}
       </span>` : null} />
-    <${MatchBondDialog} dimUnowned=${false} bondId=${infoOpen ? bondId : null} onClose=${() => setBondId(null)} priv=${priv} banned=${info?.banned} off=${!!info?.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)} />
+        <${MatchBondDialog} dimUnowned=${false} bondId=${infoOpen ? bondId : null} onClose=${() => setBondId(null)} priv=${priv} banned=${info?.banned} off=${!!info?.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)}
+          echo=${pub?.echo || null} meId=${myId} />
+        <${BondPlanPicker} open=${planOpen && canPlan} onClose=${() => setPlanOpen(false)} bonds=${planBonds} value=${myPlan}
+          holders=${bondPlanHolders(players, myId)} off=${offBonds} busy=${planBusy} onPick=${pickPlan} />
     ${turnBanner ? html`<${TurnBanner} key=${turnBanner} onDone=${() => setTurnBanner(0)} />` : null}
   </div>`;
 }

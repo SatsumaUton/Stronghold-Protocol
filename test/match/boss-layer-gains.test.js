@@ -50,6 +50,18 @@ test('only the regulation profile enables boss and hidden layer gains', () => {
   }
 });
 
+test('深渊回响选择规程版本时，boss / 隐藏关仍允许战斗内叠层', () => {
+  // 深潜的 boss 返场和 14/15 回合都走同一个 bossLayerGainsEnabled(gd)，版本是房间选的规程。
+  for (const id of ['act3autochess@V3_1', 'act3autochess@V3_1_1']) {
+    const data = getVersionData(id, { log: QUIET });
+    assert.equal(data.config.finalAssault.layerGainsEnabled, true, `${id} 规程应允许 boss 叠层`);
+    assert.equal(bossLayerGainsEnabled(new GameData(data, 'mode_multi_hard')), true, id);
+  }
+  // 深潜选盟约版本时仍然不叠（官方规则）。
+  const covenant = getVersionData('act2autochess@V2_1', { log: QUIET });
+  assert.equal(bossLayerGainsEnabled(new GameData(covenant, 'mode_multi_hard')), false);
+});
+
 test('commitBattleLayerGains clamps at 999 and drops an unknown bond', () => {
   const gd = new GameData(RAW, 'mode_multi_hard');
   const ps = { layers: { yanShip: 998 } };

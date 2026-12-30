@@ -53,7 +53,8 @@ import { BounceFx } from './bouncefx.js';
 import { RadianFx } from './radianfx.js';
 import { YuWall, YU_WALL_SOURCE } from './yuwall.js';
 import { formModes } from './talents.js';
-import { shotOf } from './skills.js';
+import { shotOf, projectileOwnRangeKeys } from './skills.js';
+import { skinEffectFor } from './skinfx.js';
 import { UF } from '../../../../shared/constants.js';
 
 /** Battle seconds a non-oneshot cast effect lasts without its end event. */
@@ -300,10 +301,16 @@ export class FxWiring {
     this.skills = new SkillFx(this);
     this.talents = new TalentFx(this);
     this.funnels = new FunnelFx(this);
+    // 0.4.1 的四个特效通道（合并时构造器这一块被丢掉了，sync/release/clear 却在调用它们，
+    // 于是 `this.cannons.sync is not a function` → 260 条 render 测试全红）
     this.cannons = new CannonFx(this);
     this.orbits = new OrbitFx(this);     // 魔王's RotateAround 微尘 (render/vfx/orbitfx.js)
     this.bounces = new BounceFx(this);   // 真言 S3's BouncedAdvancedMovement (render/vfx/bouncefx.js)
     this.radian = new RadianFx(this);    // 赛柯's strike / volley (render/vfx/radianfx.js)
+    // ★ 2026-11-18：诊断钩子必须在**构造函数**里装 —— 放进 begin() 末尾时，ofx.active 为 false
+    //   会让 begin() 第一行就 return，钩子根本不存在（玩家执行时 got
+    //   __SP_FX_DEBUG__ is not defined）。而这个未定义本身就是诊断信息：官方特效没开/不可用。
+    this._installDebug();
   }
 
   get index() { return this.idx; }
@@ -311,6 +318,10 @@ export class FxWiring {
   /** index.json, once. */
   async ready() {
     if (!this.idx) this.idx = await this.ofx.lib.index();
+    // 皮肤专属特效的替换表（data/skin-fx.json）：没有这个文件时保持 null，playOn 走基础特效。
+    if (!this.skinFx && typeof this.ofx.lib.skinFx === 'function') {
+      try { this.skinFx = await this.ofx.lib.skinFx(); } catch { this.skinFx = null; }
+    }
     return !!this.idx;
   }
 
@@ -371,6 +382,21 @@ export class FxWiring {
   skinOf(u) { return u && u.skin && this.idx ? this.idx.skins[u.skin] || null : null; }
 
   /**
+   * The effect key a view's skin replaces (data/skin-fx.json): the owner view `owner` is the unit whose skin prefab
+   * supplies the replacement (the caster / attacker, even when the effect is placed on a target), token views use the
+   * token map with the operator map as fallback. Returns `key` unchanged when the skin has no variant or it is not
+   * available in the effect manifest.
+   */
+  skinKey(key, owner) {
+    const k = lc(key);
+    if (!k || !this.skinFx || !owner || !owner.info || typeof owner.info.skin !== 'string' || !owner.info.skin) return k;
+    const kind = owner.info.kind === 'token' ? 'token' : 'op';
+    const alt = skinEffectFor(this.skinFx, owner.info.skin, k, kind);
+    if (!alt || alt === k) return k;
+    return (this.ofx.lib.has(alt) || this._skinFxPending?.(alt)) ? alt : k;
+  }
+
+  /**
    * Where a view stands, as mounts.js reads it: board feet + facing, the view itself (its model's bones: the
    * BoneFollower points) and the camera's tilt (the plane the drawn model faces). The facing is the one an operator's
    * attack turn that runs now ends on (UnitView.settledFacing, DESIGN §37.329): the cast effects of a wind-up and the
@@ -429,8 +455,24 @@ export class FxWiring {
     // talents' and abilities' (render/vfx/talentfx.js, index v3)
     for (const k of this.skills.keys(views)) keys.add(k);
     for (const k of this.talents.keys(views)) keys.add(k);
-    for (const k of this.funnels.keys(views)) keys.add(k);   // the 驭械术士's floating units (render/vfx/funnelfx.js)
-    for (const k of this.cannons.keys(views)) keys.add(k);
+    for (const k of this.funnels.keys(views)) keys.add(k);   // 驭械术士's floating units (render/vfx/funnelfx.js)
+    // ★ 2026-11-18（维护者：穿了皮肤后干员的技能特效不出现）：上面收集的是**基础特效名**，
+    //   而 playOn 播放时会把它们换成皮肤版（`…_summer#1`）。皮肤版没预热就没编译进内存，
+    //   spawn 走 pending 路径，超过 LATE_START（0.6 s）一击性特效直接被丢弃 ——
+    //   技能施放特效（粒子多、体积大）最容易超时，攻击命中特效小往往还来得及，于是表现为
+    //   「皮肤换了、命中特效变了，但技能施放没有特效」。这里把每个单位实际会用的皮肤版一并加入。
+    if (this.skinFx) {
+      // 先取一份快照再遍历：Set 在遍历中新增元素也会被访问到，若映射里出现链式替换会无限增长。
+      const base = [...keys];
+      for (const v of views) {
+        if (!v || !v.info || typeof v.info.skin !== 'string' || !v.info.skin) continue;
+        const kind = v.info.kind === 'token' ? 'token' : 'op';
+        for (const k of base) {
+          const alt = skinEffectFor(this.skinFx, v.info.skin, k, kind);
+          if (alt) keys.add(alt);
+        }
+      }
+    }
     return [...keys].map(lc).filter((k) => k && this.ofx.lib.has(k));
   }
 
@@ -442,7 +484,66 @@ export class FxWiring {
     const keys = this.keysFor(views);
     const n = await this.ofx.lib.preload(keys, { half: this.ofx.lite });
     this.ofx.warm?.(keys);
+    this._dbgKeys = keys;
+    // 钩子在构造函数里已装好（见 _installDebug 的注释）：这里只记录本次预加载的 key 供它读。
     return n;
+  }
+
+  /** Console probe: __SP_FX_DEBUG__() → the live effect state (see begin()). */
+  _installDebug() {
+    if (typeof globalThis === 'undefined' || globalThis.__SP_FX_DEBUG__) return;
+    // 一次性像素探针：调用后下一帧 draw 前后各读一次画布，结果见 fxPasses().probe。
+    globalThis.__SP_FX_PROBE__ = (filter, opts) => {
+      const g = this.ofx && this.ofx.glr;
+      if (!g) return { error: (this.ofx ? '无 glr' : '无 ofx') + '：特效层没起来' };
+      g.stats.probe = null;
+      g._probeFilter = typeof filter === 'string' && filter ? filter : null;
+      g._boost = !!(opts && opts.boost);
+      g._probeArmed = 1;
+      return '已置位（filter=' + (g._probeFilter || '全部') + (g._boost ? '，材质增强' : '') + '），等下一帧或两帧后看 __SP_FX_DEBUG__().fxPasses.probe';
+    };
+    globalThis.__SP_FX_DEBUG__ = () => {
+      const ofx = this.ofx;
+      const st = typeof ofx.stats === 'function' ? ofx.stats() : {};
+      const units = [];
+      for (const [id, U] of this.skills.units) {
+        if (!U) continue;
+        units.push({
+          id, key: U.key, skillId: U.skillId, on: U.on, kind: U.plan?.kind, mode: U.plan?.mode, modeName: U.plan?.modeName,
+          modeCast: (U.plan?.modeCast || []).map((e) => e.key),
+          start: (U.plan?.start || []).map((e) => e.key),
+          loop: (U.plan?.loop || []).map((e) => e.key),
+          targets: (U.plan?.targets || []).map((e) => e.key),
+          loopsHeld: U.loops?.length ?? 0,
+          tHit: (U.tHit || []).map((e) => e.key),
+        });
+      }
+      return {
+        tier: st.tier, available: st.available, effects: st.effects, pending: st.pending,
+        particles: st.particles, dropped: st.dropped, systems: st.systems,
+        // ★ 2026-11-18：技能事件计数 —— calls 为 0 就是事件根本没到特效层；
+        //   calls > 0 而 units 里 on 仍是 null 就是 of(v) 取不到单位（看 last 里的 key）。
+        skill: this._dbgSkill || { calls: 0, on: 0, off: 0, noV: 0, noIdx: 0, noUnit: 0, last: [] },
+        // ★ 2026-11-18：spawn 计数 —— 事件到了、plan 有 key、清单也有，但屏幕上看不到时，
+        //   下一步要确认就是「spawn 到底有没有被调到」。这里记录最近 40 次 spawn 的 key。
+        spawns: this._dbgSpawn || [],
+        // ★ 2026-11-18：每个正在播的特效的可见性诊断。
+        //   effects 有值、spawn 返回 ok，但画面没有 —— effect.js 的 gather() 有四个静默早退：
+        //   state==='done' / ctime<0（还没到播放时刻）/ hidden / pausedBy（被 PauseAnotherEffect 暂停）。
+        //   这里把每个 fx 的这四项 + 粒子数 + gather 实际收集到的 entry 数都报出来。
+        fx: typeof this.ofx.fxDetail === 'function' ? this.ofx.fxDetail() : null,
+        // ★ 2026-11-18：每个 key 的历史峰值 —— 不受「取样时特效已播完」影响。
+        //   peakEntries > 0 说明它确实进过绘制列表；一直 0 才是渲染层吞了画面。
+        fxPeaks: typeof this.ofx.fxPeaks === 'function' ? this.ofx.fxPeaks() : null,
+        // ★ 2026-11-18：每层跑了多少次、共画了多少件 —— ground 层有 draw 但画面看不到，
+        //   就说明它被地形/单位盖住了（不是没渲染）。
+        fxPasses: typeof this.ofx.fxPasses === 'function' ? this.ofx.fxPasses() : null,
+        indexVersion: this.idx?.version, unitCount: this.idx ? Object.keys(this.idx.units || {}).length : 0,
+        preloaded: (this._dbgKeys || []).length,
+        preloadedKeys: this._dbgKeys || [],
+        units,
+      };
+    };
   }
 
   /** Units that joined the battle (spawn events): their prefabs not loaded yet load now, without blocking. */
@@ -450,6 +551,9 @@ export class FxWiring {
     if (!this.ofx.active || !this.idx) return;
     const keys = this.keysFor(views, false).filter((k) => !this.ofx.lib.defs?.has(k));
     if (!keys.length) return;
+    // ★ 2026-11-18：按需补加载的 key 也要记进 _dbgKeys —— 否则诊断里的 preloaded 只反映 begin() 那一次，
+    //   会让人误以为「什么都没预加载」，而实际上 more() 之后已经在补（只是赶不上技能开启那一帧）。
+    this._dbgKeys = [...new Set([...(this._dbgKeys || []), ...keys])];
     this.ofx.lib.preload(keys, { half: this.ofx.lite }).then(() => this.ofx.warm?.(keys), () => {});
   }
 
@@ -585,11 +689,45 @@ export class FxWiring {
    */
   playOn(key, v, o = {}) {
     let k = lc(key);
-    if (!k || !this.ofx.lib.has(k)) return null;
+    if (!k) return null;
+    // the skin owner: the caster when an effect plays on another unit (castTarget / inputTarget, projectile hits, hit
+    // rows), else the unit the effect sits on. Placement and mount geometry still use `v`.
+    const skinOwner = o.skinView || v;
+    const skinKey = skinOwner && skinOwner.info && typeof skinOwner.info.skin === 'string' ? skinOwner.info.skin : null;
+    // ★ 2026-12-07（玩家：余 S3 火墙在皮肤上完全没有）：
+    //   火墙的 `yu_skill3_range_01_source` 是**控制器**，皮肤表也给它做了 `_nian#12` 变体；
+    //   以前先换皮肤名再判 `k === YU_WALL_SOURCE`，皮肤一变就永远建不出 YuWall，
+    //   而 `firewall` 的一次性 fx 又按「官方墙可能这一帧才建」让掉 —— 结果整面墙消失。
+    //   现在先按**基础 key** 认出控制器，皮肤变体交给 YuWall 内部解析（拿不到皮肤就回退基础墙）。
     if (k === YU_WALL_SOURCE) {
-      const wall = new YuWall(this, v);
+      if (!this.ofx.lib.has(k) && !this._skinFxPending?.(k)) return null;
+      const wall = new YuWall(this, v, { skinKey });
       this.walls.add(wall);
       return wall;
+    }
+    // 皮肤专属特效（官方机制：特效名加皮肤后缀）：穿的皮肤有对应版本就换掉，没有就用基础特效。
+    k = this.skinKey(k, skinOwner);
+    if (!k || !(this.ofx.lib.has(k) || this._skinFxPending?.(k))) return null;
+    // ★ 2026-11-18（玩家：凛御银灰每个皮肤的呈现效果不一样）：
+    //   范围框这类特效有朝向变体（`_up_` / `_down_` / `_left_` 插在皮肤后缀之前），
+    //   我们以前永远只播不带朝向的那一个。这里按单位朝向挑朝向变体。
+    const dir = String((v && v.info && v.info.dir) || '').toLowerCase();
+    if (dir && dir !== 'right' && k) {
+      const iHash = k.indexOf('#');
+      if (iHash >= 0) {
+        // base_sale#20 → base_<dir>_sale#20
+        const head = k.slice(0, iHash);
+        const tail = k.slice(iHash);
+        const pieces = head.split('_');
+        if (pieces.length >= 2) {
+          const skinTag = pieces.pop();
+          const cand = `${pieces.join('_')}_${dir}_${skinTag}${tail}`;
+          if (this.ofx.lib.has(cand)) k = cand;
+        }
+      } else {
+        const cand = `${k}_${dir}`;
+        if (this.ofx.lib.has(cand)) k = cand;
+      }
     }
     let def = this.ofx.lib.def(k);
     if (def && def.switchable) {
@@ -678,7 +816,12 @@ export class FxWiring {
         if (d && d.pause) fx.hidden = this._paused(d.pause, v, p);
       };
     }
-    return this.ofx.spawn(k, place, opts);
+    // ★ 2026-11-18 诊断：记录真正交给特效层的 spawn。玩家实测「事件到了、plan 有 key、清单也有，
+    //   但屏幕上看不到」—— 这一步的返回值就是分水岭：返回 null 说明特效层拒绝（预算/未加载）。
+    const h = this.ofx.spawn(k, place, opts);
+    this._dbgSpawn = this._dbgSpawn || [];
+    if (this._dbgSpawn.length < 40) this._dbgSpawn.push({ k, ok: !!h, important: !!opts.important, loop: !!opts.loop, pos: place.pos && place.pos.map((x) => Math.round(x * 100) / 100) });
+    return h;
   }
 
   /**
@@ -801,7 +944,7 @@ export class FxWiring {
         for (const k of this._rowKeys(e, src, nth)) {
           // the rows of the strike sit where its attack clip poses the unit's points at the strike frame
           const h = onTarget
-            ? this.playOn(k, tgt, { toward: beyond(src, tgt), flipFrom: src, skip })
+            ? this.playOn(k, tgt, { toward: beyond(src, tgt), flipFrom: src, skip, skinView: src })
             : this.playOn(k, src, { toward: tgt, fourFace: !!e.useFourDirectionalFace, skip, strike: phase !== 'start' });
           // a looping row stops at its end event (the cast's end); so does a looping prefab on a one-shot row, which
           // would otherwise never end (known once loaded: decided when the time comes)
@@ -961,7 +1104,12 @@ export class FxWiring {
     // a sim-melee attack whose official ability is a ranged one with a projectile (蒂比): the projectile flies for show
     const heal = !!tgt && !tgt.isEnemy && !src.isEnemy;
     const display = !isShot && !!proj && !!tgt && !src.isEnemy && !sk?.projectile && fitsAttack(set?.shotClass, { heal, ranged: true });
-    const flies = !!proj && !!tgt && (isShot || display);
+    // ★ 2026-11-18（同一个现场）：kind 为 'none' 时 isShot 为假，而 display 要求 !sk?.projectile，
+    //   银灰有技能自己的投射物 → display 也为假 → flies 为假 → 投射物不飞 → 地面范围特效不播。
+    //   技能自己把单位切进它的模式时，它自己的投射物必须飞。
+    const ownModeShot = !!proj && !!sk?.projectile && !!sk.U?.plan?.modeName
+      && this.mode(u, src)?.name === sk.U.plan.modeName;
+    const flies = !!proj && !!tgt && (isShot || display || ownModeShot);
     if (flies && fun?.skipBody) return true;
     if (flies) {
       // index v3: where the shot leaves (mount, a mount group's points) and its follow-up shots (skills.js shotOf); the
@@ -1137,8 +1285,9 @@ export class FxWiring {
     const parts = projectileParts(proj);
     for (const k of proj.onStart || []) this.playOn(k, src, { toward: tgt, strike: !o.later });
     const placed = this._startOnTarget(proj, src, tgt);
-    const mainKey = parts.main && this.ofx.lib.has(parts.main) ? parts.main : null;
-    const ropeKey = parts.rope && this.ofx.lib.has(parts.rope) ? parts.rope : null;
+    // a projectile's own flying effect / rope is the attacker's effect too: its skin may replace it (skin-fx.json)
+    const mainKey = parts.main && this.ofx.lib.has(parts.main) ? this.skinKey(parts.main, src) : null;
+    const ropeKey = parts.rope && this.ofx.lib.has(parts.rope) ? this.skinKey(parts.rope, src) : null;
     // a timer (no flying effect: 溯光星源 S3): its hit when the effect it put on its target lands, at the end of its life
     let hitAt = dur;
     if (!mainKey) {
@@ -1346,10 +1495,10 @@ export class FxWiring {
     if (!tgt || (!proj.toTargetOnStart?.length && !proj.toTileOnStart?.length)) return false;
     let n = 0;
     const toward = src ? beyond(src, tgt) : undefined;
-    for (const k of proj.toTargetOnStart || []) if (this.playOn(k, tgt, { toward, flipFrom: src, stick: true })) n++;
+    for (const k of proj.toTargetOnStart || []) if (this.playOn(k, tgt, { toward, flipFrom: src, stick: true, skinView: src || undefined })) n++;
     if (proj.toTileOnStart?.length) {
       const tile = { x: Math.round(tgt.x), y: Math.round(tgt.y), z: tgt.z || 0, visFacing: tgt.visFacing ?? 1 };
-      for (const k of proj.toTileOnStart) if (this.playOn(k, tile, { toward, flipFrom: src })) n++;
+      for (const k of proj.toTileOnStart) if (this.playOn(k, tile, { toward, flipFrom: src, skinView: src || undefined })) n++;
     }
     return n > 0;
   }
@@ -1359,15 +1508,16 @@ export class FxWiring {
    * the attack's own hit rows (`rows` { k, along }: turned along the shot from `src` when the row says; a key the onHit
    * plays already is not played twice), onReached where it landed.
    */
-  _arrive(proj, tgt, at, laterAt, rows = null, src = null) {
+  _arrive(proj, tgt, at, laterAt, rows = null, src = null, skinSrc = null) {
     const go = () => {
       const now = this.ofx.time;
+      const skinOwner = skinSrc || src || undefined;
       if (tgt && !tgt.destroyed) {
         // a binding that plays this onHit from the kit's own fx (claimHit: 斩业星熊 S2) does not play it again here
-        for (const k of proj.onHit || []) if (!this.skills.ownsHit(src, k)) this.playOn(k, tgt, {});
+        for (const k of proj.onHit || []) if (!this.skills.ownsHit(src, k)) this.playOn(k, tgt, { skinView: skinOwner });
         if (rows) {
           const own = new Set((proj.onHit || []).map(lc));
-          for (const h of rows) if (!own.has(lc(h.k))) this.playOn(h.k, tgt, { flipFrom: src || undefined, toward: h.along && src ? beyond(src, tgt) : undefined });
+          for (const h of rows) if (!own.has(lc(h.k))) this.playOn(h.k, tgt, { flipFrom: src || undefined, toward: h.along && src ? beyond(src, tgt) : undefined, skinView: skinOwner });
         }
         const id = tgt.id ?? tgt.info?.id;
         this.arrived.set(id, now);
@@ -1377,8 +1527,12 @@ export class FxWiring {
       // flask, 波登可's spores …) — not a second copy at the flight's end (0.3.1). `arrive` keys were withheld at the
       // throw and start here (Miss.Christine's range); onHit above already played.
       if (src && this.skills.bindsReached(src, proj)) { this.skills.landArrived(src, proj); return; }
+      // A projectile's `_effectsAlignToTargetDirection` plays around the caster as the skill's range row (skillPlan
+      // alignRangeUses), never as an onReached spawn at the target: skip it if an index also lists it under onReached.
+      const ownRange = projectileOwnRangeKeys(proj);
       for (const k of proj.onReached || []) {
-        const kk = lc(k);
+        if (ownRange.has(lc(k))) continue;
+        const kk = lc(k) ? this.skinKey(k, skinOwner || tgt) : null;
         if (kk && this.ofx.lib.has(kk)) this.ofx.spawn(kk, { pos: at.slice(), groundZ: at[2] }, {});
       }
     };
@@ -1492,7 +1646,7 @@ export class FxWiring {
     m.hitT = time;
     m.n = k + 1;
     let drawn = false;
-    const play = (list) => { for (const h of list) if (this.playOn(h.k, v, { flipFrom: m.src, toward: h.along && m.src ? beyond(m.src, v) : undefined })) drawn = true; };
+    const play = (list) => { for (const h of list) if (this.playOn(h.k, v, { flipFrom: m.src, toward: h.along && m.src ? beyond(m.src, v) : undefined, skinView: m.src || undefined })) drawn = true; };
     play(m.hits);
     if (m.modeGroups) play(pickGroup(m.modeGroups, k, m.modeOpts, m.seed));
     if (m.groups && this.skills.landed(m, v, k)) drawn = true;
@@ -1552,8 +1706,9 @@ export class FxWiring {
     if (!next || next.destroyed) return;
     const ps = this.skinOf(this.unitOf(prev)), ns = this.skinOf(this.unitOf(next));
     const a = unitPoint(ps, 'hit', this.pose(prev)), b = unitPoint(ns, 'hit', this.pose(next));
-    if (c.line && this.ofx.lib.has(c.line)) {
-      const h = this.ofx.spawn(c.line, { pos: a.slice(), groundZ: -(prev.z || 0) }, {
+    const lineKey = c.line && this.ofx.lib.has(c.line) ? this.skinKey(c.line, c.src) : null;
+    if (lineKey && this.ofx.lib.has(lineKey)) {
+      const h = this.ofx.spawn(lineKey, { pos: a.slice(), groundZ: -(prev.z || 0) }, {
         important: true,
         track: (fx) => {
           if (!prev.destroyed && prev.alive !== false) unitPoint(ps, 'hit', this.pose(prev), a);
@@ -1564,7 +1719,7 @@ export class FxWiring {
       });
       if (h) setTimeout0(this.ofx, h, CHAIN_LINE_S);
     }
-    this._arrive(c.proj, next, b, null, c.rows, prev);
+    this._arrive(c.proj, next, b, null, c.rows, prev, c.src);
   }
 
   /**
@@ -1601,7 +1756,15 @@ export class FxWiring {
 
   /** b.ev ['skill', id, on] (SkillFx.skill): true when the official layer shows the skill (no procedural burst / aura). */
   skill(v, on) {
-    if (!v || !this.idx) return false;
+    // ★ 2026-11-18 诊断：技能事件有没有真正到达特效层。
+    //   玩家的数据里三个单位的 on 全是 null、loopsHeld 全是 0 —— plan 却完全正确，
+    //   说明 skill() 可能根本没被调到（或 of(v) 取不到单位）。计数存下来给 __SP_FX_DEBUG__ 读。
+    this._dbgSkill = this._dbgSkill || { calls: 0, on: 0, off: 0, noV: 0, noIdx: 0, noUnit: 0, last: [] };
+    this._dbgSkill.calls++;
+    if (on) this._dbgSkill.on++; else this._dbgSkill.off++;
+    if (!v) { this._dbgSkill.noV++; return false; }
+    if (!this.idx) { this._dbgSkill.noIdx++; return false; }
+    if (this._dbgSkill.last.length < 12) this._dbgSkill.last.push({ id: v.id ?? v.info?.id ?? null, on: !!on, key: this.unitKeyOf(v) });
     const drew = this.skills.skill(v, !!on);
     this.talents.skill(v, !!on);   // the talents a skill start casts (ON_SKILL_START)
     this.funnels.skill(v, !!on);   // the floating units of the skill's mode (render/vfx/funnelfx.js)

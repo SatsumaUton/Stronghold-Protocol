@@ -22,7 +22,11 @@ export class MatchReports {
     if (!f || f.done || f.verifyJob || f.mode !== 'client' || f.authority !== ps.playerId) return OK;
     const p = f.progress;
     const maxTotal = Math.max(p.total, (f.spec.spawns.length + 1) * 400);
-    p.gt = Math.max(p.gt, Math.min(Number(msg.gt) || 0, HARD_CAP_SECONDS));
+    // Deep echo may legitimately run past the engine's 3700 s hard cap (its wave is thousands of enemies);
+    // the field's own battle/spec carries the longer cap, everything else stays at HARD_CAP_SECONDS.
+    const gtCap = Math.max(HARD_CAP_SECONDS, Number(f.spec?.flags?.maxBattleTime) || 0,
+      Number(f.spec?.timeLimit) || 0, Number(f.battle?.maxBattleTime) || 0);
+    p.gt = Math.max(p.gt, Math.min(Number(msg.gt) || 0, gtCap));
     // the latest total (spawns never reached before the limit leave it at the end)
     p.total = Math.min(maxTotal, Math.max(0, msg.total | 0));
     p.killed = Math.min(p.total, Math.max(p.killed, msg.killed | 0));
@@ -43,6 +47,13 @@ export class MatchReports {
       return OK;
     }
     if (Number.isFinite(msg.leaks)) p.leaks = Math.max(p.leaks, msg.leaks);
+    // 2026-12-12（KUXB 实测：全部打完 / 走到红门，进度 598/598 但 f.done=false）：客户端可能已经结束，
+    // 但 b.result 在节点重启 / 重连时丢了（或客户端还在等一次 b.start 触发重发）。字段到达总数后先重发一次
+    // b.start（客户端 runner 会重发它保留的 result），仍没有结果再由服务端接管，避免整局卡在这一回合。
+    if (f.kind === 'normal' && p.total > 0 && Number(p.resolved) >= p.total && !f.done && !f.verifyJob
+      && f.mode === 'client' && f.authority) {
+      this._armResultResend(f);
+    }
     // 联防: the leakers' enemies still standing (the latest report; clamped where it is read, _uniteLeft)
     if (f.kind === 'unite' && msg.left && typeof msg.left === 'object') p.left = { ...msg.left };
     this.markPublic();

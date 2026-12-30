@@ -23,8 +23,10 @@ const room = (o = {}) => ({
 });
 
 test('aiLastOption: hidden in solo, editable by the host only, the state from room.state (off when absent)', async () => {
-  const { aiLastOption } = await mod();
+  const { aiLastOption, aiTakeoverOption } = await mod();
   assert.equal(aiLastOption(room({ mode: 'solo' }), 'h'), null, 'solo: no AI teammates');
+  assert.equal(aiLastOption(room({ variant: 'tournament' }), 'h'), null, '赛事房没有 AI 队友');
+  assert.equal(aiTakeoverOption(room({ variant: 'tournament' }), 'h'), null, '赛事房不允许观战者接替 AI');
   assert.deepEqual(aiLastOption(room(), 'h'), { on: false, editable: true });
   assert.deepEqual(aiLastOption(room({ aiPicksLast: true }), 'h'), { on: true, editable: true });
   assert.deepEqual(aiLastOption(room({ aiPicksLast: true }), 'g'), { on: true, editable: false });
@@ -97,11 +99,10 @@ test('#995 wiring: the room saves only a switch the server took; 创建同盟 se
   // room.js: the host's accepted switch (on or off) becomes the pref; a refused one (or a guest, who sends nothing) does not
   assert.match(SRC, /const sent = await run\('ailast', \(\) => net\.request\('room\.setAiPicksLast', \{ on \}\)\);\n\s*if \(sent\) savePref\(AI_LAST_PREF, on === true\);/);
   assert.match(SRC, /import \{ AI_LAST_PREF, [^}]*\} from '\.\/lobby\.js';/);
-  // lobby.js: chained after room.create resolved (a refused create leaves the player's old room untouched), for the mode
+  // lobby.js: after room.create resolved (a refused create leaves the player's old room untouched), for the mode
   // just created; room.create itself carries no new key
-  assert.match(LOBBY, /\.\.\.\(lobbyRoomPlugins !== undefined \? \{ plugins: lobbyRoomPlugins \} : \{\}\),\n {2}\}\)\.then\(\(\) => sendRememberedAiLast\(mode, \(type, fields\) => net\.request\(type, fields\)\)\)/);
+  assert.match(LOBBY, /if \(mode !== "solo"\) await sendRememberedAiLast\(mode, \(type, fields\) => net\.request\(type, fields\)\);/);
   assert.ok(!/fillAiSeats/.test(LOBBY), '搜寻队友 and its AI fill are gone (§37.402)');
-  const createCall = LOBBY.slice(LOBBY.indexOf("net.request('room.create', {"), LOBBY.indexOf('}).then(() => sendRememberedAiLast'));
-  assert.ok(createCall.includes('mode, difficulty') && !createCall.includes('aiPicksLast'), 'no aiPicksLast key in room.create');
+  assert.ok(!/room\.create[\s\S]{0,400}?aiPicksLast/.test(LOBBY), 'no aiPicksLast key in room.create');
   assert.equal((LOBBY.match(/sendRememberedAiLast\(/g) || []).length, 2, 'defined once, called once (创建同盟 only, never on join)');
 });

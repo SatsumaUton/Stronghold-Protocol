@@ -35,7 +35,7 @@
 //                                               'die' with reason FORCED_EXIT (an operator entering 联防 knocked out,
 //                                               user playtest #5 item 2) goes straight to the held pose, no burst; an
 //                                               fx with a `form` (shared/protocol.js fxForm) switches the enemy's
-//                                               model to that clip set (render/units.js FORMS)
+//                                               model to that clip set / Spine skin (render/units.js FORMS)
 //   view.setLocalFeed({ on, speed })            frames come from the local sim every frame (client-side combat):
 //                                               ~2-frame buffer at the battle's game speed
 //   view.highlightTiles(tiles, style)           [[r,c]] | [{row,col}]; style 'legal'|'illegal'|'range'|'rangeStand'|
@@ -110,7 +110,7 @@
 // Lost WebGL context of the 3D board: the 2D board takes over at once and the 3D board is rebuilt on a fresh context
 // a moment later (up to 3 tries; a context lost again right away counts as a failure; `setBoardMode('2d')` stops it).
 //
-// Board art: the real 卫戍协议 board textures of the local client are used when installed (render/boardArt.js, crops
+// Board art: the real Stronghold-Protocol board textures of the local client are used when installed (render/boardArt.js, crops
 // from tools/crop-board-atlas.mjs); otherwise every material is procedural (same geometry, no network errors).
 // 3D board (DESIGN §15): with the local art installed and WebGL2 available, the official board is a real three.js
 // scene (render/board3d) on a canvas UNDER the (then transparent) Pixi canvas; the TileField keeps only highlights,
@@ -155,7 +155,8 @@ import { TerrainFx } from './vfx/terrainfx.js';
 import { FxWiring } from './vfx/wiring.js';
 import { CANNON_UNIT } from './vfx/cannonfx.js';
 import { PluginFxPlayer } from './vfx/pluginPlayer.js';
-import { resolveOfficialFx } from './vfx/tier.js';
+import { resolveOfficialFx, touchDevice } from './vfx/tier.js';
+import { boardToUnity } from './vfx/math.js';
 import { createDragController, pieceTile, dragStandTile } from './drag.js';
 import { backdropTextures, shadowTexture, refreshTierChips, refreshDownLabels, silhouetteTexture } from './textures.js';
 import { TILE_H, TIER_COLORS, COLORS } from './style.js';
@@ -175,8 +176,10 @@ import { advanceEffectClock } from './app/playback.js';
 import { createWindUpLookahead } from './app/windup.js';
 import { markAreaAttacks } from './facing.js';
 import { pieceDirOf, pickUnitOf } from './app/pick.js';
+// 「隐藏核心准备阶段看不到 BOSS 模型」的现场诊断（维护者 2026-11-30）：只记不改。
+import { installLeaderDiag, leaderTrace, leaderDiagClear, brief } from './app/leaderDiag.js';
 import { CAMERA_MS, BOARD3D_STABLE_MS, BOARD3D_RETRY_MS, PEN_CAMERA_MS, RANGE_GROUPS, LEADER_HIT_STYLE, DRAG_HOLD_TILES, CHAIN_KINDS, DROP_PENDING_MS, DEPLOY_REPLAY_MS } from './app/tune.js';
-import { boardPreference, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
+import { boardPreference, want3dFor, switchableBox, bandFor, fieldRows, boardArea, viewKind, restView, flightView } from './app/view.js';
 import { renderInfo, FORCED_EXIT, showsDeathFx } from './app/info.js';
 import { resolveAssets, makeData, withTimeout, QUALITY_RES, BOARD_RES, releaseGl } from './app/host.js';
 import { t } from '../../../shared/i18n.js';
@@ -185,6 +188,12 @@ export { ensurePixi } from './app/pixi.js';
 
 /** fx.damage / fx.heal option: the official effect drew the hit (no procedural spark, slash or glow; numbers stay). */
 const NO_SPARK = Object.freeze({ noSpark: true });
+
+// ★ 本服 2026-11-01：进战斗时一次性预加载特效的**单位数上限**（见下面 wiring.begin 那段注释）。
+// 4 人房（59 个 prefab）照旧全预加载；5–20 人房只预加载前 8 个，其余上场时由 wiring.more() 按需补。
+// 8 是经验值：8 个干员约 118 个 prefab，加上同批要下的 skel / 贴图 / 语音，正好吃满浏览器的 6 个连接
+// 而不至于把别的资源饿死。要调大先看 nginx/logs/assets.log 里 >1s 的请求比例。
+const PRELOAD_UNITS_MAX = 8;
 export { PEN_CAMERA_MS, LEADER_HIT_STYLE, DRAG_HOLD_TILES, DEPLOY_REPLAY_MS } from './app/tune.js';
 export { viewKind, boardArea, bandFor, fieldRows, penShown, showsPen, leaderShown, restView, flightView, boardPreference, switchableBox } from './app/view.js';
 export { FORCED_EXIT, showsDeathFx, renderInfo } from './app/info.js';
@@ -202,6 +211,10 @@ export { releaseGl } from './app/host.js';
  */
 export async function createFieldView(host, options = {}) {
   if (!host || typeof host.appendChild !== 'function') throw new TypeError('createFieldView: host element required');
+  // 「隐藏核心准备阶段看不到 BOSS 模型」的现场诊断（维护者 2026-11-30）：
+  // 装一个 `window.__spLeaderDiag()`，玩家在控制台敲一行就能把 nextEnemies → leaderStand → setLeader
+  // → 显隐 每一步的结果打出来。只记录，不改任何渲染行为。
+  try { installLeaderDiag(); leaderTrace('view-create', { stage: opts.data?.stageId ?? null }); } catch { /* ignore */ }
   const opts = options && typeof options === 'object' ? options : {};
   const signal = opts.signal;
   signal?.throwIfAborted();
@@ -210,14 +223,164 @@ export async function createFieldView(host, options = {}) {
   const assets = resolveAssets(opts.assets);
   const data = makeData(opts.data);
   const settings = { damageNumbers: true, officialDamageNumbers: false, ammoEnergyCount: false, quality: 'high', officialFx: 'auto', ...(opts.settings || {}) };
+  // 手机/平板散热余量小：像素上限按画质分档（见下面 dpr() 的 TOUCH_DPR_CAP），
+  // 不再一刀切夹到 1 —— 那样「高画质」在手机上根本不起作用。
+  const lean = touchDevice();
+  // 玩家在设置里显式选的画质必须真的影响分辨率/粒子量；这里不覆盖 quality，
+  // 只用 lowPower 调整「官方特效」的自动档（下面）。
+  const lowPower = (() => {
+    if (!lean) return false;
+    try {
+      const mem = Number(globalThis.navigator?.deviceMemory) || 0;
+      const cores = Number(globalThis.navigator?.hardwareConcurrency) || 0;
+      return (mem > 0 && mem <= 4) || (cores > 0 && cores <= 4);
+    } catch { return false; }
+  })();
+  // The official effects are the largest optional GPU cost; low-memory phones keep the
+  // battle readable but skip them unless the player explicitly chose a tier.
+  if (lowPower && settings.officialFx === 'auto') settings.officialFx = 'off';
   // 设置「显示其他玩家的皮肤」 (docs/SKINS.md), on unless the caller said off: kept out of the literal above so the shape
   // the other settings the units read every frame are pinned by stays one line (test/ui/ammo-count.test.js)
   settings.otherSkins = settings.otherSkins !== false;
   // the 3D board (three.js + the official art) loads in parallel with everything else
   const boardPref = boardPreference(opts.board);
-  const want3d = boardPref !== '2d' && webgl2Available(boardPref === '3d');
+  // ★ 2026-12-02：auto 档先用严格判定（带 failIfMajorPerformanceCaveat），失败再试一次宽松模式。
+  //   严格模式把「GPU 被判为软件渲染」的设备（远程桌面、显卡被驱动屏蔽、无硬件加速）
+  //   一律挡掉 → want3d 为 false → boardArtListed 不被调用 → 清单/图集/贴图全部不加载。
+  //   宽松模式能拿到 WebGL2 就仍然给玩家贴图（帧率低一些，但至少看得见地图）。
+  const glStrict = webgl2Available(boardPref === '3d');
+  const glLax = glStrict ? true : (boardPref === 'auto' ? webgl2Available(true) : false);
+  const gl3d = glStrict || glLax;
+  const want3d = want3dFor(boardPref, lowPower, gl3d);
+  // ★ 2026-12-02：贴图不加载时，这一行能直接说出是哪一个条件挡住的。
+  //   boardPref = 设置里的「棋盘显示」；lowPower = 低功耗机型判定；
+  //   glStrict / glLax = WebGL2 在「带 failIfMajorPerformanceCaveat」与「宽松」两种模式下能否拿到。
+  if (!want3d) {
+    try { console.info('[SP] 2D 棋盘回退原因', { boardPref, lowPower, glStrict, glLax, want3d }); } catch { /* ignore */ }
+  }
+  // ★ 2026-12-02：?boarddiag=1 → 屏幕上显示诊断卡（截图即可，不需 console）。
+  if (new URLSearchParams(globalThis.location?.search || '').has('boarddiag')) {
+    (async () => {
+      const rows = [
+        ['boardPref', String(boardPref)],
+        ['lowPower', String(lowPower)],
+        ['glStrict', String(glStrict)],
+        ['glLax', String(glLax)],
+        ['want3d', String(want3d)],
+      ];
+      try {
+        const r = await fetch('/data/local-assets.json', { cache: 'no-cache' });
+        rows.push(['manifest', r.status + ' ' + (r.headers.get('content-length') || '?') + 'B']);
+        if (r.ok) {
+          const j = await r.json();
+          const g = j?.groups?.['map/autochess'];
+          rows.push(['map/autochess', g ? Object.keys(g).length + ' 条' : '缺失']);
+          rows.push(['atlas', g?.TX_autochessi_D?.path || '缺失']);
+        }
+      } catch (e) { rows.push(['manifest', 'fetch 失败']); }
+      try {
+        const r2 = await fetch('/assets/local/map/autochess/TX_autochessi_D.webp', { cache: 'no-cache' });
+        rows.push(['atlas 文件', String(r2.status)]);
+      } catch { rows.push(['atlas 文件', 'fetch 失败']); }
+      const box = document.createElement('div');
+      box.setAttribute('data-sp-boarddiag', '1');
+      box.style.cssText = 'position:fixed;left:8px;top:8px;z-index:2147483000;background:rgba(0,0,0,.88);'
+        + 'color:#8ef;font:12px/1.5 ui-monospace,monospace;padding:10px 12px;border:1px solid #4ed8af;'
+        + 'border-radius:6px;white-space:pre;pointer-events:none';
+      // ★ 2026-12-02：顺带列出页面上加载失败的 <img>（设置界面的破图就靠这一段）。
+      const broken = [...document.images]
+        .filter((im) => im.complete && im.naturalWidth === 0 && im.src)
+        .map((im) => im.src.replace(location.origin, ''))
+        .slice(0, 12);
+      rows.push(['破图', broken.length ? broken.length + ' 张' : '无']);
+      const cv3 = globalThis.__sp3dCv;
+      rows.push(['3D 画布在 DOM', cv3 ? String(document.contains(cv3)) : '(未创建)']);
+      if (cv3) { const r3 = cv3.getBoundingClientRect(); rows.push(['3D 画布尺寸', cv3.width + 'x' + cv3.height + ' css=' + Math.round(r3.width) + 'x' + Math.round(r3.height)]); }
+      rows.push(['setExternal', String(globalThis.__spExt)]);
+      rows.push(['3D 时有 stageRec', String(globalThis.__spStageAt3d)]);
+      rows.push(['setStage 次数', String(globalThis.__spStageSet || 0)]);
+      rows.push(['loadThree', String(globalThis.__sp3dL3)]);
+            rows.push(['loadBoardPack', String(globalThis.__sp3dLP)]);
+            rows.push(['boardReady', String(JSON.stringify(globalThis.__sp3dBR))]);
+            rows.push(['3D 被关闭次数', String(globalThis.__sp3dDisable || 0)]);
+      rows.push(['3D 关闭来自', String(globalThis.__sp3dDisableAt || '-')]);
+      rows.push(['3D 失败原因', String(globalThis.__sp3dErr || '-')]);
+      // ★ 2026-12-02：3D 已 enabled 但看不到时，靠这几项判断是「没有画布」还是「被盖住」。
+      const cvs = [...document.querySelectorAll('canvas')];
+      rows.push(['画布', cvs.length + ' 个']);
+      cvs.forEach((c, i) => {
+        const cs = getComputedStyle(c);
+        rows.push(['  #' + i, c.width + 'x' + c.height + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height) + ' z=' + (cs.zIndex || 'auto') + ' op=' + cs.opacity + ' vis=' + cs.visibility]);
+      });
+      for (const u of broken) rows.push(['  ✗', u]);
+      const text = '棋盘诊断\n' + rows.map(([k, v]) => k + ' = ' + v).join('\n');
+      box.textContent = text;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '复制诊断信息';
+      btn.style.cssText = 'display:block;margin-top:8px;padding:8px 14px;pointer-events:auto;cursor:pointer;'
+        + 'background:#4ed8af;color:#04110c;border:0;border-radius:4px;font:700 13px system-ui';
+      btn.addEventListener('click', async () => {
+        try {
+          // ★ 2026-12-02：上面 rows 是**初始化时的快照**，画布/破图必须点击时重算。
+          const cvs2 = [...document.querySelectorAll('canvas')];
+          const live = '\n画布(实时) = ' + cvs2.length + ' 个'
+            + cvs2.map((c, i) => '\n  #' + i + ' ' + c.width + 'x' + c.height
+              + ' css=' + Math.round(c.getBoundingClientRect().width) + 'x' + Math.round(c.getBoundingClientRect().height)
+              + ' z=' + (getComputedStyle(c).zIndex || 'auto') + ' op=' + getComputedStyle(c).opacity).join('')
+            + '\n3D 画布在 DOM(实时) = ' + (globalThis.__sp3dCv ? String(document.contains(globalThis.__sp3dCv)) : '(未创建)')
+            + '\nloadThree(实时) = ' + String(globalThis.__sp3dL3)
+            + '\nloadBoardPack(实时) = ' + String(globalThis.__sp3dLP)
+            + '\nboardReady(实时) = ' + String(JSON.stringify(globalThis.__sp3dBR))
+            + '\nenable3d入口 = ' + String(JSON.stringify(globalThis.__sp3dEntry));
+            + '\n关卡到达 = ' + String(JSON.stringify(globalThis.__spStageDiag))
+            + '\n层叠实测 = ' + (() => {
+                try {
+                  const q = (el) => {
+                    if (!el) return 'null';
+                    const cs = getComputedStyle(el);
+                    const r = el.getBoundingClientRect();
+                    return `${el.className || el.tagName} z=${cs.zIndex} pos=${cs.position} op=${cs.opacity} ${Math.round(r.width)}x${Math.round(r.height)}`;
+                  };
+                  const field = document.querySelector('.gm__field');
+                  const hud = document.querySelector('.gm__hud');
+                  const bonds = document.querySelector('.gm__bonds');
+                  const cv3 = globalThis.__sp3dCv;
+                  const bondR = bonds ? bonds.getBoundingClientRect() : null;
+                  // 盟约栏中心点上，最上层是谁？
+                  const topAtBond = bondR ? document.elementFromPoint(Math.round(bondR.left + bondR.width / 2), Math.round(bondR.top + bondR.height / 2)) : null;
+                  return '\n  field=' + q(field) + '\n  hud=' + q(hud) + '\n  bonds=' + q(bonds) + '\n  3Dcanvas=' + q(cv3)
+                    + '\n  盟约栏中心最上层=' + (topAtBond ? (topAtBond.className || topAtBond.tagName) : 'null')
+                    + '\n  3D画布在field内=' + (cv3 && field ? String(field.contains(cv3)) : 'n/a');
+                } catch (e) { return 'err:' + String(e && e.message || e).slice(0, 60); }
+              })();
+          const extra = '\n3D 丢失次数: ' + String(globalThis.__sp3dLost || 0) + '\n图集清单: ' + String(globalThis.__sp3dListed) + '\n图集解析异常: ' + String(globalThis.__sp3dListedErr || '-') + '\n3D 启动: ' + (globalThis.__sp3d ? JSON.stringify(globalThis.__sp3d) : '(未记录)');
+          await navigator.clipboard.writeText(text + live + extra + '\nUA: ' + navigator.userAgent);
+          btn.textContent = '已复制，粘贴到对话里';
+        } catch {
+          btn.textContent = '复制失败：请长按上面的文字手动选择';
+          box.style.pointerEvents = 'auto';
+          box.style.userSelect = 'text';
+        }
+      });
+      box.appendChild(btn);
+      document.body.appendChild(box);
+    })();
+  }
   // three.js (~2 MB) is fetched only when the local-art manifest lists the board atlas (in parallel with the art)
   const artListed = want3d ? boardArtListed(assets).catch(() => false) : Promise.resolve(false);
+  // ★ 2026-12-02（维护者：iPhone 上 want3d=true 却始终是 2D 棋盘）：
+  //   retryBoard() 只在 assets.onChange 与 visibilitychange 里被调用，
+  //   而页面一进来就是可见状态（visibilitychange 不触发）、清单若早已加载完
+  //   （onChange 也不触发）→ 3D 永远不启动，棋盘一直是 2D 金属风。
+  //   清单确认「有图集」之后，主动踢一次 3D。
+  // ★ 2026-12-02：不再「只有成功才启动」——失败也踢一次，让 loadBoardPack 自己判断。
+  //   （诊断显示 `图集清单: err` 时，3D 就是这样被整条跳过的。）
+  // ★ 2026-12-02：**不再提前 kick** —— 上游用 boardReady 在同步初始化之后启动 3D，
+  //   那时关卡数据已就绪。提前启动会建出空的 3D 场景并占住 board3d，
+  //   使正确的启动路径失效（就是「3D 永远不显示地图、干员还被空画布盖住」的原因）。
+  artListed.then((ok) => { globalThis.__sp3dListed = ok; },
+    (e) => { globalThis.__sp3dListed = 'err:' + String(e && e.message || e).slice(0, 70); });
   const threePromise = artListed.then((ok) => (ok ? loadThree() : null)).catch(() => null);
   const packPromise = artListed.then((ok) => (ok ? Promise.resolve(assets.ready ? assets.ready() : null).catch(() => null).then(() => loadBoardPack(assets)) : null)).catch(() => null);
   // the manifest, and the optional local-art manifest in parallel: unit views pick an enemy's local-client model by it
@@ -230,6 +393,15 @@ export async function createFieldView(host, options = {}) {
   signal?.throwIfAborted();
 
   const size = () => ({ width: Math.max(1, host.clientWidth || 1), height: Math.max(1, host.clientHeight || 1) });
+  // 触屏（手机/平板）的像素上限【按画质分档】，不再是一刀切的 1。
+  //
+  // 以前的写法是 `lean ? 1 : 2`：只要是触屏设备，不管画质选的是什么，DPR 一律夹到 1。
+  // 手机 DPR 通常是 3，夹到 1 等于只画了 1/9 的像素，画面当然糊 ——
+  // 玩家反馈「手机调到最高画质还是很模糊」就是这个原因。
+  // 现在高画质给 2（手机 2x 已经很清晰，3x 太耗电），中画质 1.5，低画质保持 1 省电。
+  // ★ 2026-11-16（已由玩家实测确认）：触屏另加的 DPR 上限在大窗口/全屏下会让棋盘画布位图尺寸
+  //   与拾取用的 CSS 尺寸比例不一致 → 格子点不中、干员放不上（小窗口正常）。改回 0.4.0 的这两行后
+  //   玩家恢复正常，所以保持 0.4.0 写法（手机画面质量的「分档上限」随之退役）。
   const dpr = () => Math.min(globalThis.devicePixelRatio || 1, QUALITY_RES[settings.quality] || 2);
   const boardDpr = () => Math.min(globalThis.devicePixelRatio || 1, BOARD_RES[settings.quality] || 2);
   const s0 = size();
@@ -249,10 +421,17 @@ export async function createFieldView(host, options = {}) {
   const app = new P.Application({
     // MSAA only where it pays: dense (DPR ≥ 1.5) screens are sharp enough without it and it would cost 4× the fill
     // transparent: the 3D board canvas shows through (the 2D board paints an opaque backdrop itself)
-    width: s0.width, height: s0.height, antialias: opts.antialias ?? (settings.quality === 'high' && (globalThis.devicePixelRatio || 1) < 1.5), backgroundColor: 0x0a0e0d, backgroundAlpha: 0,
+    width: s0.width, height: s0.height, antialias: !lean && (opts.antialias ?? (settings.quality === 'high' && (globalThis.devicePixelRatio || 1) < 1.5)), backgroundColor: 0x0a0e0d, backgroundAlpha: 0,
     resolution: dpr(), autoDensity: true, powerPreference: 'high-performance',
   });
   const canvas = app.view;
+  // Low quality on a phone runs at 30 fps to halve heat; medium/high let the player ask for
+  // smoother motion, so a quality change has a visible effect.
+  const applyTickerCap = () => {
+    if (!lean || !app.ticker) return;
+    try { app.ticker.maxFPS = settings.quality === 'low' ? 30 : 60; } catch { /* older PIXI */ }
+  };
+  applyTickerCap();
   setupCleanup.push(() => {
     releaseGl(app.renderer);
     try { app.destroy(true, { children: true, texture: false, baseTexture: false }); }
@@ -538,26 +717,40 @@ export async function createFieldView(host, options = {}) {
     }).catch(() => {});
   }
   function enable3d(THREE, pack) {
-    if (destroyed || board3d || !THREE || !pack) return false;
+  // ★ 2026-12-02：入口打点 —— 证明 enable3d 到底有没有被执行。
+  //   guard:true 表示进来了但被守卫挡回；否则继续往下走。
+  globalThis.__sp3dEntry = { called: true, gotTHREE: !!THREE, gotPack: !!pack, destroyed: !!destroyed, already: !!board3d };
+  if (destroyed || board3d || !THREE || !pack) {
+    globalThis.__sp3dEntry.guarded = true;
+    return false;
+  }
     recover.THREE = THREE; recover.pack = pack;
     try {
       try { if (getComputedStyle(host).position === 'static') host.style.position = 'relative'; } catch { /* ignore */ }
       const c3 = document.createElement('canvas');
       c3.setAttribute('aria-hidden', 'true');
       Object.assign(c3.style, { position: 'absolute', left: '0', top: '0', width: '100%', height: '100%', display: 'block', pointerEvents: 'none', zIndex: '0' });
+    // ★ 2026-12-02 回滚 z-index：3D 画布自己没画内容时，空画布盖住 2D → 干员不可见。
+    //   待 3D 场景能真正渲染（stage 就绪后再 setStage）再启用层级提升。
       host.insertBefore(c3, canvas);
       board3dCanvas = c3;
       markOpaque(true);
+    globalThis.__sp3dEntry.canvas = true;
+    globalThis.__sp3dCv = c3;
       const b = new BoardScene(THREE, pack, {
-        canvas: c3, antialias: settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: settings.quality !== 'low',
+        canvas: c3, antialias: !lean && settings.quality !== 'low' && (globalThis.devicePixelRatio || 1) < 2, shadows: !lean && settings.quality !== 'low',
       });
       const sz = size();
       b.resize(sz.width, sz.height, boardDpr());
       board3d = b;
-      tiles.setExternal(true);
+      globalThis.__sp3dEntry.external = String(typeof tiles?.setExternal);
+    tiles.setExternal(true);
+    globalThis.__sp3dEntry.extCalled = !!globalThis.__spExt;
+    // ★ 2026-12-02 回滚：隐藏 2D 画布会让「3D 没真正建出来」时画面全空（干员看不见）。
       backdrop.visible = false;
       b.setArea(boardArea(viewKind(camKind, camOpts)));
-      if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); }
+      globalThis.__spStageAt3d = !!stageRec;
+    if (stageRec) { b.setStage(stageRec); useOfficialScene(stageRec); globalThis.__spStageSet = (globalThis.__spStageSet || 0) + 1; }
       b.setFocus(camRect());
       b.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null);
       tiles.project(cam, true);
@@ -567,12 +760,16 @@ export async function createFieldView(host, options = {}) {
       return true;
     } catch (err) {
       board3dError = String(err?.message || err);
-      console.warn('[render] 3D board unavailable, using the 2D board:', err);
+    globalThis.__sp3dErr = board3dError.slice(0, 120);
+      if (globalThis.__sp3dEntry) globalThis.__sp3dEntry.error = String(err && err.message || err).slice(0, 110);
+    console.warn('[render] 3D board unavailable, using the 2D board:', err);
       disable3d();
       return false;
     }
   }
   function disable3d() {
+    globalThis.__sp3dDisable = (globalThis.__sp3dDisable || 0) + 1;
+    try { globalThis.__sp3dDisableAt = (new Error().stack || '').split('\n')[2] || ''; } catch { /* ignore */ }
     const b = board3d;
     board3d = null;
     try { b?.destroy(); } catch { /* ignore */ }
@@ -591,6 +788,7 @@ export async function createFieldView(host, options = {}) {
    * BOARD3D_STABLE_MS counts as a failed try; after BOARD3D_RETRY_MS.length failures the view stays on the 2D board.
    */
   function onBoard3dLost() {
+    globalThis.__sp3dLost = (globalThis.__sp3dLost || 0) + 1;
     console.warn('[render] WebGL context of the 3D board lost: 2D board until it can be rebuilt');
     const quick = performance.now() - recover.since < BOARD3D_STABLE_MS;
     disable3d();
@@ -611,12 +809,39 @@ export async function createFieldView(host, options = {}) {
     }, delay);
   }
   // Attach the board only after synchronous setup completes; enable3d also guards late arrivals.
-  const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => (THREE && pack ? enable3d(THREE, pack) : false), () => false);
+  // ★ 2026-12-02：只读探针 —— 记录 loadThree / loadBoardPack 各自的结果，
+  //   不动 board3d/load.js 的函数结构（那边必须和 0.4.1 保持一致）。
+  const __sp3dProbe = true;
+  threePromise.then((t) => { globalThis.__sp3dL3 = t ? 'ok' : 'null'; },
+    (e) => { globalThis.__sp3dL3 = 'err:' + String(e && e.message || e).slice(0, 60); });
+  packPromise.then((p) => { globalThis.__sp3dLP = p ? 'ok' : 'null'; },
+    (e) => { globalThis.__sp3dLP = 'err:' + String(e && e.message || e).slice(0, 60); });
+  const boardReady = Promise.all([threePromise, packPromise]).then(([THREE, pack]) => {
+    // ★ 2026-12-02：记录 boardReady 拿到什么（enable3d 不执行时就是这里某个为空）。
+    globalThis.__sp3dBR = { three: !!THREE, pack: !!pack };
+    return THREE && pack ? enable3d(THREE, pack) : false;
+  }, (e) => { globalThis.__sp3dBR = { err: String(e && e.message || e).slice(0, 70) }; return false; });
   let boardRetry = null;
   function retryBoard() {
-    if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) return;
-    boardRetry = Promise.all([loadThree(), loadBoardPack(assets)])
-      .then(([THREE, pack]) => enable3d(THREE, pack), () => false)
+    // ★ 2026-12-02：守卫与每一步都记录到 __sp3d，?boarddiag=1 时可读出断点。
+    if (!want3d || destroyed || board3d || recover.off || recover.timer || boardRetry) {
+      globalThis.__sp3d = { skipped: { want3d: !!want3d, destroyed: !!destroyed, board3d: !!board3d, off: !!recover.off, timer: !!recover.timer, busy: !!boardRetry } };
+      return;
+    }
+    globalThis.__sp3d = { kicked: 1, three: 'pending', pack: 'pending' };
+    const threeP = loadThree().then((t) => { globalThis.__sp3d.three = !!t; return t; },
+      (e) => { globalThis.__sp3d.three = 'err:' + String(e && e.message || e).slice(0, 50); return null; });
+    const packP = loadBoardPack(assets).then((p) => { globalThis.__sp3d.pack = !!p; return p; },
+      (e) => { globalThis.__sp3d.pack = 'err:' + String(e && e.message || e).slice(0, 50); return null; });
+    boardRetry = Promise.all([threeP, packP])
+      .then(([THREE, pack]) => {
+        globalThis.__sp3d.enable3d = 'calling';
+        return enable3d(THREE, pack);
+      }, (e) => {
+        globalThis.__sp3d.promiseErr = String(e && e.message || e).slice(0, 80);
+        return false;
+      })
+      .then((r) => { globalThis.__sp3d.enabled = !!r; return r; })
       .finally(() => { boardRetry = null; });
   }
   // the official soft shadow sprite replaces the procedural one once loaded (may already be cached); asked again whenever
@@ -816,7 +1041,15 @@ export async function createFieldView(host, options = {}) {
   // ---- stage ----------------------------------------------------------------------------------------------
 
   function setStage(st) {
-    if (!st || typeof st !== 'object' || !Array.isArray(st.rows)) return false;
+    // ★ 2026-12-02：记录关卡数据是否到达渲染层（3D 场景没地形时先查这里）。
+    globalThis.__spStageDiag = globalThis.__spStageDiag || { calls: 0, rejected: 0, ids: [] };
+    globalThis.__spStageDiag.calls += 1;
+    if (!st || typeof st !== 'object' || !Array.isArray(st.rows)) {
+      globalThis.__spStageDiag.rejected += 1;
+      globalThis.__spStageDiag.lastReject = st === null ? 'null' : typeof st;
+      return false;
+    }
+    if (typeof st.id === 'string') globalThis.__spStageDiag.ids.push(st.id);
     stageData = st;
     drawStage(arenaField(st, arenaViewFor(viewKind(camKind, camOpts))));
     return true;
@@ -839,6 +1072,8 @@ export async function createFieldView(host, options = {}) {
     tiles.setStage(st);
     tiles.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null);
     if (board3d) { board3d.setStage(st); board3d.setBattleRect(mode === 'battle' && battleMeta && !battleMeta.prep ? battleMeta.rect : null); useOfficialScene(st); }
+    globalThis.__spStageDiag.draws = (globalThis.__spStageDiag.draws || 0) + 1;
+    globalThis.__spStageDiag.hadBoard3d = !!board3d;
     tiles.project(cam, true);
     // a pen laid out before the stage arrived (setPrep / a scouting board first) used the default zones and the old
     // tile heights: lay it out again on this stage
@@ -911,7 +1146,7 @@ export async function createFieldView(host, options = {}) {
   }
   /** The tile under a canvas point in BOARD space (null off-grid; an impossible tile off the player's half). */
   function pickBoardTile(x, y) {
-    const t = pickTile(cam, x, y, heightAt, tiles.levels);
+    const t = pickTile(cam, x, y, heightAt, tiles.levels, tiles.boardRows, tiles.boardCols);
     if (!t || prepXf === IDENTITY) return t;
     const b = prepXf.toBoard(t.row, t.col);
     return b ? { ...t, row: b.row, col: b.col } : { row: -1, col: -1, x: t.x, y: t.y };
@@ -1175,6 +1410,15 @@ export async function createFieldView(host, options = {}) {
   /** Show a preview list (m.private.nextEnemies shape) in the pen; null / [] empties it. Unchanged lists are kept. */
   function setPenList(list) {
     const sig = Array.isArray(list) && list.length ? penSignature(list) : '';
+    // 诊断：只有在「出现了 boss 条目」时才记，避免用海量普通回合的日志把缓冲区冲掉。
+    try {
+      if (Array.isArray(list) && list.some((e) => e && e.boss)) {
+        leaderTrace('pen-list', {
+          n: list.length, sigChanged: sig !== penSig,
+          boss: list.filter((e) => e && e.boss).map((e) => ({ k: e.enemyKey, start: e.start, tag: e.tag })),
+        });
+      } else if (sig !== penSig) leaderTrace('pen-list-noboss', { n: Array.isArray(list) ? list.length : 0 });
+    } catch { /* 诊断不影响渲染 */ }
     if (sig === penSig) return;
     clearPen();
     penSig = sig;
@@ -1182,6 +1426,12 @@ export async function createFieldView(host, options = {}) {
     if (!sig) return;
     // the leader with a spawn tile stands on the boss field (setLeader), not in the pen
     const stand = leaderStand(list, (k) => data.enemy(k)?.hitArea ?? null, hitTiles);
+    leaderTrace('stand', {
+      found: !!stand,
+      key: stand ? stand.entry.enemyKey : null,
+      at: stand ? [stand.row, stand.col] : null,
+      tiles: stand ? brief(stand.tiles, 4) : null,
+    });
     setLeader(stand);
     const pen = layoutPen(stand ? list.filter((e) => e !== stand.entry) : list, { stage: stageRec });
     for (const f of pen.figures) {
@@ -1211,6 +1461,14 @@ export async function createFieldView(host, options = {}) {
     if (hidden) {
       for (const k of ['root', 'hud', 'shadow', 'facingArrow', 'blockIcon']) if (v[k]) v[k].visible = false;
     } else {
+      // ★ 2026-11-30（维护者：隐藏核心准备阶段看不到 BOSS 模型）：
+      //   这里以前**只**清 `culled`、让视口裁剪重新决定可见性 —— 但 `hidden` 分支是把
+      //   `root` / `hud` 等的 `.visible` 直接置 false 的，视口裁剪不会把它们改回来。
+      //   于是「建 view 时相机还没切到 bossPrep → 先隐藏 → 之后切过去只清了 culled」
+      //   这条路径里的对象**永远是 invisible**：日志里 `setLeader-done {hidden:false, vk:"bossPrep"}`
+      //   却什么也看不到，就是这个。
+      //   现在显式把可见性恢复（谁被隐藏过，谁就恢复），再让裁剪决定最终可见。
+      for (const k of ['root', 'hud', 'shadow', 'facingArrow', 'blockIcon']) if (v[k]) v[k].visible = true;
       v.culled = undefined; // viewport culling decides the visibility again — now (fresh screen geometry for hit tests)
       try { v.update(0, cam, clock); } catch { /* the next frame retries */ }
     }
@@ -1221,7 +1479,12 @@ export async function createFieldView(host, options = {}) {
     penViews.clear();
     penSig = null;
     penList = null;
-    clearLeader();
+    // ★ 2026-11-30（维护者：隐藏核心准备阶段看不到 BOSS 模型）：
+    //   以前这里无条件 `clearLeader()` —— 于是**任何一次预览列表变化**都会把场上那个领袖视图销毁。
+    //   实测时序（leader-diag）：建好领袖（`setLeader-done hidden:false vk:"bossPrep"`）→ 战斗开始预览清空
+    //   （`pen-list-noboss {"n":0}`）→ 领袖被一起销毁 → 回到 bossPrep 时预览里已经没有 boss 条目
+    //   （`pen-list-noboss {"n":13}`）→ `setLeader(null)` → 再也建不回来。
+    //   领袖的生死现在只由 `setLeader` 决定（它自己会在需要时 `clearLeader()`），这里不再顺带销毁。
   }
 
   /**
@@ -1230,11 +1493,16 @@ export async function createFieldView(host, options = {}) {
    */
   function setLeader(stand) {
     const key = stand ? `${stand.entry.enemyKey}@${stand.row},${stand.col}` : null;
-    if ((leader ? leader.key : null) === key) return;
+    // 诊断：key 没变就直接返回 —— 这里是「view 明明建过、却一直不显示」的第一个可疑点
+    if ((leader ? leader.key : null) === key) {
+      leaderTrace('setLeader-skip', { key, hidden: leaderHidden, vk: viewKind(camKind, camOpts) });
+      return;
+    }
     clearLeader();
-    if (!stand) return;
+    if (!stand) { leaderTrace('setLeader-none', {}); return; }
     const k = stand.entry.enemyKey;
     const rec = data.enemy(k);
+    leaderTrace('setLeader-build', { k, recFound: !!rec, spine: rec?.spine ? brief(rec.spine, 3) : null });
     // not a prep view: a boss shows its HP bar (full: the round has not begun)
     const v = new UnitView(ctx, {
       id: 'leader:' + k, kind: 'enemy', side: 'enemy', defId: k, enemyKey: k, preview: true, name: rec?.name || k, tier: 3, golden: false,
@@ -1245,6 +1513,7 @@ export async function createFieldView(host, options = {}) {
     leader = { key, view: v, stand, area: rec?.hitArea ?? null };
     faceLeader();
     if (leaderHidden) hidePenView(v, true);
+    leaderTrace('setLeader-done', { key, hidden: leaderHidden, vk: viewKind(camKind, camOpts) });
     syncLeaderHits();
   }
   /** The leader faces the player's half of the boss field (left half → left) [ASSUMED look]. */
@@ -1256,6 +1525,8 @@ export async function createFieldView(host, options = {}) {
     syncLeaderHits();
   }
   function setLeaderHidden(hidden) {
+    // 诊断：只记变化（每帧都调会淹掉真正的信息）
+    if (leaderHidden !== !!hidden) leaderTrace('hidden', { from: leaderHidden, to: !!hidden, hasLeader: !!leader, vk: viewKind(camKind, camOpts) });
     leaderHidden = !!hidden;
     if (leader) hidePenView(leader.view, leaderHidden);
     syncLeaderHits();
@@ -1292,7 +1563,7 @@ export async function createFieldView(host, options = {}) {
 
   /** The display tile under a canvas point (raised tops first) and the point on its top (world x, y), or null. */
   function groundTile(x, y) {
-    const t = pickTile(cam, x, y, heightAt, tiles.levels);
+    const t = pickTile(cam, x, y, heightAt, tiles.levels, tiles.boardRows, tiles.boardCols);
     return t ? { row: t.row, col: t.col, x: t.x, y: t.y } : null;
   }
 
@@ -1417,7 +1688,7 @@ export async function createFieldView(host, options = {}) {
       const g = cam.unproject(p.x, p.y, 0);
       const hold = item ? 0 : DRAG_HOLD_TILES;
       const s0 = g ? cam.scaleAt(g.x, g.y, 0) : cam.scale;
-      const t = pickTile(cam, p.x, p.y + hold * s0, heightAt, tiles.levels);
+      const t = pickTile(cam, p.x, p.y + hold * s0, heightAt, tiles.levels, tiles.boardRows, tiles.boardCols);
       const z = t ? heightAt(t.row, t.col) : 0;
       const up = item ? z : z + (v.lift || 0) + (v.hover || 0);
       let w = cam.unproject(p.x, p.y + hold * s0, up);
@@ -1480,7 +1751,7 @@ export async function createFieldView(host, options = {}) {
   function battleUnitAt(x, y) {
     const units = [];
     for (const v of views.values()) {
-      if (!v.info || v.info.kind === 'device') continue;
+      if (!v.info || (v.info.kind === 'device' && !isChestDevice(v.info))) continue;
       const enemy = v.info.side !== 'ally';
       // a huge boss: its hit area (data/enemies.json `hitArea`, the sim's hit rectangle) is pickable too
       const u = pickUnitOf(v, enemy, enemy ? data.enemy(v.info.defId)?.hitArea ?? null : null);
@@ -1629,8 +1900,36 @@ export async function createFieldView(host, options = {}) {
     if (release) { try { release(); } catch { /* ignore */ } }
   }
 
+  /**
+   * Warm the Spine cache for a field's units before their views are built. A 20-seat 联防 field can
+   * introduce dozens of models at once; starting them here shares the loader's concurrency budget
+   * instead of waiting for each view to be created in turn. The acquire is released immediately:
+   * the model stays in the idle cache, and a view that needs it joins the same in-flight load.
+   */
+  function prefetchSpineModels(units) {
+    if (!assets?.spine || !assets.spineEntry) return;
+    const seen = new Set();
+    let n = 0;
+    for (const u of Array.isArray(units) ? units : []) {
+      if (!u || n >= 80) continue;
+      const id = u.spine || u.defId;
+      if (!id) continue;
+      const key = `${id}|${u.skin || ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      n++;
+      let entry = null;
+      try { entry = assets.spineEntry(id, u.skin ? { skin: u.skin } : undefined); } catch { entry = null; }
+      if (!entry) continue;
+      assets.spine.acquire(entry).then(() => {
+        try { assets.spine.release(entry); } catch { /* ignore */ }
+      }).catch(() => { /* the view retries and shows its fallback */ });
+    }
+  }
+
   function enterBattle(meta) {
     if (destroyed || !meta || typeof meta !== 'object') return false;
+    prefetchSpineModels(meta.units);
     holdScene(true); // before the prep views go: the cache is never "quiet" across the switch
     presentation.reset();
     drag.reset();
@@ -1669,7 +1968,16 @@ export async function createFieldView(host, options = {}) {
     // depth-tested materials
     if (ofx.active && !battleMeta.prep) {
       ofx.setGround(heightAt, stageRec?.id ?? null);
-      wiring.begin([...infos.values()].map((info) => ({ id: info.id, info }))).catch(() => {});
+      // ★ 本服 2026-11-01：单位多时不再一次性预加载全场特效。
+      // 每个干员约 15 个 prefab（wiring.begin → keysFor），4 人房约 59 个，
+      // 5–20 人房一路涨到 20 人约 294 个 —— 浏览器每域名只开 6 个连接，
+      // 这一整批会把连接占满，同一时刻要下的 .skel（单个可达 540 KB）、贴图、语音只能排队，
+      // 玩家看到的就是进战斗后「资源加载变慢」（2026-11-01 的 assets.log：同一秒内 5 个 prefab
+      // 一起等 2.2–3.7 s，而服务器读同样的文件只要 0.15 ms）。
+      // 超过 PRELOAD_UNITS_MAX 只预加载前这么多个（准备阶段的己方 / 首屏），
+      // 其余单位上场时由 spawn 分支调 wiring.more() 按需补（app.js 下面的 spawn 处理，已经存在）。
+      const all = [...infos.values()].map((info) => ({ id: info.id, info }));
+      wiring.begin(all.length > PRELOAD_UNITS_MAX ? all.slice(0, PRELOAD_UNITS_MAX) : all).catch(() => {});
     }
     return true;
   }
@@ -1757,12 +2065,15 @@ export async function createFieldView(host, options = {}) {
       color: (info.golden || rec?.isGolden) ? 0xffc600 : TIER_COLORS[tier] || TIER_COLORS[1] };
   }
 
+  /** 模拟宝藏：sim 里是我方 device，但数据记录是 enemy_9038_achest；战斗里按它的 Spine 模型画，不是通用箱子盒。 */
+  const isChestDevice = (info) => !!info && info.kind === 'device' && /(?:^|:)enemy_9038_achest$/.test(String(info.defId || ''));
+
   function battleView(id) {
     let v = views.get(id);
     if (v) return v;
     const info = infos.get(id);
     if (!info || gone.has(id)) return null;
-    v = info.kind === 'device' ? new DeviceView(ctx, info)
+    v = info.kind === 'device' && !isChestDevice(info) ? new DeviceView(ctx, info)
       : info.kind === 'item' ? new ItemView(ctx, scoutItemInfo(info))
       : new UnitView(ctx, info, { prep: !!battleMeta?.prep && info.side === 'ally', bench: info.area === 'hand' && info.kind === 'op' });
     // a teammate's operator shows its equipped items like the own prep bench does (item pips; user playtest #2:
@@ -1770,6 +2081,8 @@ export async function createFieldView(host, options = {}) {
     if (v.setItems && battleMeta?.prep && Array.isArray(info.items) && info.items.length) {
       v.setItems(info.items.map((it) => { const r = data.item(it); return assets.itemIcon ? assets.itemIcon(r ? { trapId: r.trapId, iconId: r.iconId } : it) : null; }));
     }
+    // 悬赏目标：单位视图自己画头顶金币（维护者 2026-11-05）
+    if (typeof v.setBounty === 'function') v.setBounty(info.bounty);
     v.setWorld(info.x, info.y, 0);
     v._seen = false;
     v._born = performance.now();
@@ -1780,11 +2093,18 @@ export async function createFieldView(host, options = {}) {
   function pushSnapshot(snap) {
     if (destroyed || mode !== 'battle') return false;
     if (battleMeta?.fieldId && snap && snap.fieldId && snap.fieldId !== battleMeta.fieldId) return false;
+    // 侦察棋盘只认 enterBattle 自己那一帧 gt:0 静态快照；之后同 fieldId 的 b.snap 是上一场战斗的
+    // （技能 flags / 微粒等），不能拿来画准备棋子。
+    if (battleMeta?.prep && Number(snap && snap.gt) !== 0) return false;
     return interp.push(snap, performance.now() / 1000);
   }
 
   function pushEvents(ev) {
     if (destroyed || mode !== 'battle') return 0;
+    // 只读侦察棋盘（m.field prep:true）是静态的：它的 fieldId 与那台玩家的战斗场地相同（n:<playerId>），
+    // 缓冲里可能是上一场战斗留下的 spawn/skill 事件 —— 重放会在准备阶段给干员脚下画出天赋/技能特效。
+    // 侦察棋盘只靠 enterBattle 的 units + 那一帧 gt:0 快照站位，不消费任何事件。
+    if (battleMeta?.prep) return 0;
     let list = ev, t;
     if (ev && !Array.isArray(ev) && typeof ev === 'object') {
       if (battleMeta?.fieldId && ev.fieldId && ev.fieldId !== battleMeta.fieldId) return 0;
@@ -1825,6 +2145,8 @@ export async function createFieldView(host, options = {}) {
   }
 
   function handleEvent(e, now) {
+    // 准备阶段（自己的备战棋盘 / 侦察棋盘）不播放任何战斗事件：技能、天赋、攻击都是战斗特效。
+    if (battleMeta?.prep) return;
     switch (e[0]) {
       case 'resource': fx.resourceNumber(views.get(e[1]), e); break;
       case 'spawn': {
@@ -1836,13 +2158,14 @@ export async function createFieldView(host, options = {}) {
         if (v && reused) v.respawn?.(info);
         if (v && info.side === 'enemy' && renderT0Battle != null && now - renderT0Battle > 0.2) fx.ring(info.x, info.y, 0, 0.1, 0.7, 0xff5a4a, 0.4);
         // an enemy's or a summon's deploy talents (render/vfx/talentfx.js: auras, birth effects — once per life)
-        if (v) wiring.spawned(v);
+        if (v && info.kind !== 'device') wiring.spawned(v);
         break;
       }
       case 'deploy': {
         gone.delete(e[1]);
         const v = battleView(e[1]);
-        if (v) { v.onDeploy?.(); if (v.info?.kind !== 'device' && !wiring.deploy(v)) fx.deploy(v); }
+        // devices (crates / turrets / the model-only 模拟宝藏) have no deploy cue or operator effects
+        if (v && v.info?.kind !== 'device') { v.onDeploy?.(); if (!wiring.deploy(v)) fx.deploy(v); }
         break;
       }
       case 'atk': {
@@ -2158,16 +2481,21 @@ export async function createFieldView(host, options = {}) {
           const justEnded = presentation.update(renderT, interp.newestT, dt);
           syncBattle(renderT);
           if (!presentation.ended) windUpAttacks(renderT);
+          // 只读侦察棋盘（battleMeta.prep）只画准备棋子和站位，不是战斗：不能跑技能 / 天赋的循环同步，
+          // 否则被动/开关类天赋（空弦、隐德来希、卡涅利安等）会在准备阶段的棋子身上挂出战斗特效。
+          const prepBoard = battleMeta?.prep === true;
           // the official effects run on the battle clock (render time of the snapshots: 1× / 2×, still while paused); the
           // skill effects' per-frame part reads the views' fresh sample (render/vfx/skillfx.js sync)
           const gdt = presentation.ended ? dt : ofxPrevT == null ? 0 : Math.min(opts.playbackTime ? Infinity : 0.25, Math.max(0, renderT - ofxPrevT));
           ofxPrevT = renderT;
           if (justEnded) { wiring.clear(); ofx.finish(); pluginFx.finish(); }
-          pluginFx.update(gdt);
-          if (!presentation.ended) { pluginFx.sync(views.values()); wiring.sync(views.values()); }
+          if (!prepBoard) {
+            pluginFx.update(gdt);
+            if (!presentation.ended) { pluginFx.sync(views.values()); wiring.sync(views.values()); }
+          }
           // [ASSUMED] Bound long-lived one-shots to two presentation seconds after completion.
           if (presentation.ended && presentation.tail >= 2) { ofx.clear(); pluginFx.clear(); fx.clear(); }
-          if (ofx.active) {
+          if (ofx.active && !prepBoard) {
             if (!presentation.ended) wiring.tick();
             if (opts.playbackTime) advanceEffectClock(ofx, gdt); else ofx.update(gdt);
           }
@@ -2195,6 +2523,23 @@ export async function createFieldView(host, options = {}) {
         if (v.remove) { dropView(key); if (mode === 'battle') gone.add(key); }
       }
       if (!penHidden) for (const v of penViews.values()) v.update(dt, cam, clock);
+      // ★ 2026-12-07（维护者：15 回合隐藏 BOSS 准备阶段仍看不到模型）：
+      //   `setLeaderHidden` 只在镜头切换时改状态；一旦某条路径把它留成 true（或领袖视图在切镜头时
+      //   被清掉而 boss 条目晚到），即使服务端已经下发 `nextEnemies` 的 boss + start，场上也永远不画。
+      //   这里每帧按**当前视角**兜底：boss 准备场地就保证领袖存在且可见（缺了就按 ownPen 重建）。
+      const vkNow = viewKind(camKind, camOpts);
+      if (vkNow === 'bossPrep') {
+        if (!leader && Array.isArray(ownPen)) {
+          const standNow = leaderStand(ownPen, (k) => data.enemy(k)?.hitArea ?? null, hitTiles);
+          if (standNow) setLeader(standNow);
+        }
+        if (leader && leaderHidden) setLeaderHidden(false);
+      }
+      // 诊断：leader 存在却没进 update（= 永远不画）时记一次 —— 这是「模型看不到」最直接的判据。
+      if (leader && leaderHidden && !frame.leaderWarned) {
+        frame.leaderWarned = true;
+        leaderTrace('draw-skip', { key: leader.key, vk: viewKind(camKind, camOpts), mode });
+      }
       if (leader && !leaderHidden) leader.view.update(dt, cam, clock);
       tiles.update(dt);
       fx.update(dt);
@@ -2405,7 +2750,7 @@ export async function createFieldView(host, options = {}) {
       if (s.quality === 'high' || s.quality === 'medium' || s.quality === 'low') settings.quality = s.quality;
       if (typeof s.officialFx === 'string' && s.officialFx !== settings.officialFx) { settings.officialFx = s.officialFx; syncOfficialFx(); }
       if (typeof s.uiTheme === 'string') settings.uiTheme = s.uiTheme; // the board trap reads it each frame (render/vfx/boardTrap.js)
-      if (q !== settings.quality) { board3d?.setQuality?.(settings.quality); resize(); }
+      if (q !== settings.quality) { board3d?.setQuality?.(settings.quality); applyTickerCap(); resize(); }
     },
     resize,
     /** Dev / settings: switch the board layer ('3d' loads three.js + the art when available; '2d' = atlas board). */
@@ -2479,9 +2824,38 @@ export async function createFieldView(host, options = {}) {
   await withTimeout(artPromise, 2500, signal);
   if (want3d) await withTimeout(boardReady, 6000, signal);
   signal?.throwIfAborted();
-  // the diagnostics report's render line (diag.js renderLine): this view's figures while it is on screen
-  renderSource = () => view.stats();
-  setRenderSource(renderSource);
+  // 排障钩子（维护者 2026-11-16）：玩家反馈「干员不能部署 / 不能移动 / 点不出范围与描述卡」时，
+  // 控制台可以直接读 __SP_VIEW__（mode / drag.dragging / destroyed），不用再猜。
+  try { globalThis.__SP_VIEW__ = view; } catch { /* ignore */ }
+  // ★ 2026-11-19（玩家：部分地图部分地区无法部署/点击/移动）：
+  //   在浏览器控制台跑 `__SP_PICK_DEBUG__(e)`（e 用真实点击事件，或直接给 clientX/clientY），
+  //   会一次性回答：画布尺寸对不对、点到了哪一格、该格高度与可部署性、以及有没有 DOM 覆盖层挡着。
+  try {
+    globalThis.__SP_PICK_DEBUG__ = (x, y) => {
+      const ev = x && typeof x === "object" ? x : { clientX: x, clientY: y };
+      const r = canvas.getBoundingClientRect();
+      const sx = (ev.clientX - r.left) * (canvas.width / Math.max(1, r.width));
+      const sy = (ev.clientY - r.top) * (canvas.height / Math.max(1, r.height));
+      const hit = pickTile(cam, sx, sy, heightAt, tiles.levels);
+      const el = (() => { try { return document.elementFromPoint(ev.clientX, ev.clientY); } catch { return null; } })();
+      const out = {
+        client: { x: ev.clientX, y: ev.clientY },
+        canvas: { rect: { left: r.left, top: r.top, w: r.width, h: r.height }, bitmap: { w: canvas.width, h: canvas.height } },
+        dpr: { device: globalThis.devicePixelRatio || 1, bitmapPerCss: +(canvas.width / Math.max(1, r.width)).toFixed(4) },
+        pointInCanvas: { x: +sx.toFixed(2), y: +sy.toFixed(2) },
+        mode,
+        cam: { scale: cam.scale, cx: cam.cx, cy: cam.cy, tx: cam.tx, ty: cam.ty, tilt: cam.tilt, dist: cam.dist },
+        levels: tiles.levels,
+        tile: hit ? { row: hit.row, col: hit.col } : null,
+        tileHeight: hit ? heightAt(hit.row, hit.col) : null,
+        pieceAt: (() => { try { const p = pieceAt(sx, sy); return p ? { uid: p.uid, row: p.row, col: p.col } : null; } catch { return "throw"; } })(),
+        overCanvas: (() => { try { const e2 = document.elementFromPoint(ev.clientX, ev.clientY); return !e2 || e2 === canvas; } catch { return "throw"; } })(),
+        topElement: el ? `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${el.className && typeof el.className === "string" ? "." + el.className.split(/\s+/).slice(0, 2).join(".") : ""}` : null,
+      };
+      console.log("[pick]", out);
+      return out;
+    };
+  } catch { /* ignore */ }
   return view;
   } catch (err) {
     if (view) view.destroy();

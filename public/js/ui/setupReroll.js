@@ -1,5 +1,5 @@
 // A server-owned unanimous vote. Reconnects render the current vote from m.public.
-import { useRef, useState } from '../../vendor/hooks.module.js';
+import { useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button } from './components.js';
 import { actions } from './gameActions.js';
 import { useStore } from '../store.js';
@@ -8,6 +8,8 @@ import { t } from '../../../shared/i18n.js';
 export function SetupReroll({ pub }) {
   const myId = useStore((s) => s.me.playerId);
   const online = useStore((s) => s.connection.status === 'online');
+  // 赛事房禁止「重刷本局」（维护者 2026-12-21）：整条不显示。
+  const tournamentRoom = useStore((s) => s.room?.variant === 'tournament');
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const vote = pub.rerollVote;
@@ -24,6 +26,7 @@ export function SetupReroll({ pub }) {
   };
   // Any seated player may open or cancel the vote; without a seat (a spectator) there is nothing to reroll, while a
   // running vote stays read-only for them.
+  if (tournamentRoom) return null;
   if (!vote && !me) return null;
   return html`<section class="brief-reroll" aria-label=${t('重刷本局')} aria-live="polite">
     <div class="brief-reroll__text">

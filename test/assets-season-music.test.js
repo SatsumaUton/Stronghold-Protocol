@@ -277,7 +277,12 @@ test('a version-id table uses the activity lobby bank and its own combat and uni
 // The official audio_data.json is in the local gamedata cache only (CI has none), like audio-pools-data.test.js.
 const cachedAudio = path.join(root, '.cache/gamedata/excel/audio_data.json');
 
-test('planned season files, and the default bgm / bossBgm stay byte-identical', { skip: !existsSync(cachedAudio) }, () => {
+const audioCacheIs042 = existsSync(cachedAudio) && readFileSync(cachedAudio, 'utf8').includes('act3autochess_boss');
+// 0.4.2：.cache 的官方 gamedata 随本机提取时点固定；没有 act3autochess_boss bank 说明还是 0.4.1 客户端，跑到这里只会产出「bank not found」注记。
+test('planned season files, and the default bgm / bossBgm stay byte-identical', {
+  skip: (!existsSync(cachedAudio) && 'no .cache audio_data.json')
+    || (!audioCacheIs042 && 'audio_data.json predates 0.4.2 (no act3autochess_boss bank): re-extract the official gamedata'),
+}, () => {
   const baseAudio = JSON.parse(readFileSync(cachedAudio, 'utf8'));
   const maps05 = JSON.parse(readFileSync(path.join(root, 'docs/research/05-maps.json'), 'utf8'));
   const audio = indexAudio(versionAudioData(root, baseAudio));

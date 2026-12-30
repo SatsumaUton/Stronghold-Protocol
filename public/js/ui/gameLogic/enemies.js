@@ -9,6 +9,26 @@ import { isObj } from './shared.js';
 const TAG_ORDER = { boss: 0, bounty: 1, escort: 2 };
 const RANK_ORDER = { BOSS: 0, ELITE: 1, NORMAL: 2 };
 
+const FRIENDLY_ENEMY_KEYS = new Set(['enemy_9038_achest']); // 模拟宝藏（寻宝人指令的我方装置）
+const bareEnemyKey = (e) => {
+  const raw = typeof e === 'string' ? e : (e && (e.enemyKey || e.key || e.defId || e.id)) || '';
+  const s = String(raw);
+  const at = s.indexOf(':');
+  return at >= 0 ? s.slice(at + 1) : s;
+};
+/**
+ * `enemies.json` 里少数记录其实是**我方单位 / 装置**（如寻宝人的「模拟宝藏」`enemy_9038_achest`，
+ * 数据里 abilities 第一行写「友方单位」）。它们不该被当成敌对目标列进敌方图鉴 / 情报列表，
+ * 也不该在详情里套用「本回合侵蚀词条」的敌方说明。
+ * @param {any} e enemy record、enemyKey 字符串或 UnitInfo
+ */
+export function isFriendlyEnemyRecord(e) {
+  if (!e) return false;
+  if (FRIENDLY_ENEMY_KEYS.has(bareEnemyKey(e))) return true;
+  const abilities = isObj(e) && Array.isArray(e.abilities) ? e.abilities : [];
+  return abilities.some((a) => a && /^友方单位$/.test(String(a.text || a.textRaw || '').trim()));
+}
+
 /**
  * Next-round enemy preview rows: merged by (enemyKey, tag), sorted boss → bounty → elite → normal → count.
  * @param {Array<{enemyKey:string, count?:number, tag?:string}>} list
@@ -18,6 +38,7 @@ export function groupEnemies(list, getEnemy = () => null) {
   const map = new Map();
   for (const e of Array.isArray(list) ? list : []) {
     if (!isObj(e) || typeof e.enemyKey !== 'string') continue;
+    if (isFriendlyEnemyRecord(e)) continue;
     const tag = typeof e.tag === 'string' ? e.tag : null;
     const k = `${e.enemyKey}|${tag}`;
     const cur = map.get(k) || { enemyKey: e.enemyKey, tag, count: 0 };

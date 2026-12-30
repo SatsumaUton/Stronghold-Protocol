@@ -15,7 +15,7 @@
 // so a device counts what it recorded (cleared browser data starts again at LV 0). A spectator seat (no row of its own)
 // opens on the team page. The stats page re-views a stored match with ResultView.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, DifficultyIcon, Spinner } from '../ui/components.js';
 import { OperatorImage, useGameData, Img, Sprite, PromotionIcon, PlayerAvatar, BondGlyph, BandIcon } from '../ui/gameComponents.js';
 import { normalizeResult, diyRecordFor, cardStandIn, standInForText } from '../ui/gameLogic.js';
@@ -31,6 +31,7 @@ import { shownVersion, seasonOf } from '../versions.js';
 import { TestMark } from '../ui/testConsole.js';
 import { ladderName } from '../ui/hud.js';
 import { ResultView, resultBonds } from './result.js';
+import { diveBack, diveCleared, diveInterrupted, diveRounds, isDiveResult, isDivePub } from '../ui/diveWords.js';
 import { DIFFICULTY_NAMES, DIFFICULTY_COLORS } from '../../../shared/constants.js';
 import { t } from '../../../shared/i18n.js';
 
@@ -447,6 +448,8 @@ function SettleTestMark({ res }) {
 
 function SelfPage({ r, res, raw, self, gd, prog, content, onNext, version = null }) {
   const cleared = rowCleared(raw, self, r.victory);
+  // 「深渊回响」不是模拟：标题说深潜（维护者 2026-11-08）
+  const dive = isDiveResult(res);
   const [leaving, setLeaving] = useState(false);
   const nextRef = useRef(null);
   const rounds = useCountUp(self.roundsPassed, { ms: 700, delay: 350 });
@@ -476,7 +479,7 @@ function SelfPage({ r, res, raw, self, gd, prog, content, onNext, version = null
       <${Logo} />
       <div class="sself__band">${self.bandId ? html`<${BandIcon} bandId=${self.bandId} size="lg" />` : html`<${PlayerAvatar} player=${self} self=${true} />`}<i aria-hidden="true"></i></div>
       <div class="sself__mode"><${ModePill} r=${r} /><${UnofficialMark} room=${content ? { content } : null} class="sself__modmark" /><${VersionTag} version=${version} class="sself__vertag" /><${SettleTestMark} res=${res} /></div>
-      <${SettleTitle} class="sself__title">${cleared ? t('模拟完成') : t('模拟中断')}</${SettleTitle}>
+      <${SettleTitle} class="sself__title">${cleared ? diveCleared(dive) : diveInterrupted(dive)}</${SettleTitle}>
       <div class="sself__rounds"><span>${t('通过回合')}</span><b class="num">${rounds}</b></div>
       ${medals.length ? html`<div class="sself__medals">${medals.map((m, i) => html`<${Medal} key=${m.kind} m=${m} i=${i} />`)}</div>` : null}
       <div class="splate">
@@ -522,13 +525,30 @@ function titleView(p, gd) {
   };
 }
 
-function TeamCard({ p, i, gd, self, victory, raw }) {
+/**
+ * Per-card entrance stagger for the 5–20 doctor row (TeamPage is-wide).
+ * `.tcard` animates with `calc(150ms + var(--i) * 120ms)`; the plain index makes a 20-doctor room
+ * wait 2.4 s for its last card. Keep every index distinct (they would otherwise enter together) and
+ * hand the CSS a step that fits: `{ i, step }` → `--i: i` plus `--step: <ms>` so the whole row is in
+ * within ~1 s at any size. A 4-doctor settlement is not wide and passes the index straight through.
+ * @param {number} i @param {number} n
+ * @returns {{ i: number, step: number }}
+ */
+function staggerOf(i, n) {
+  const n0 = 8;       // the size the 120 ms step was designed for
+  const step0 = 120;  // ms between two cards at that size
+  const span = 900;   // ms of entrance the row may occupy, whatever its size
+  if (n <= n0) return { i, step: step0 };
+  return { i, step: Math.max(30, Math.round(span / (n - 1))) };
+}
+
+function TeamCard({ p, i, step, gd, self, victory, raw }) {
   const ace = aceOf(p.lineup);
   const v = ace ? unitView(ace, gd) : null;
   const title = titleView(p, gd);
   const cleared = rowCleared(raw, p, victory);
   const band = p.bandId ? gd.band(p.bandId) : null;
-  return html`<article class=${cx('tcard', self && 'is-self', p.alive === false && 'is-dead', p.left && 'is-left', cleared ? 'is-clear' : 'is-fail')} style=${`--i:${i}`}>
+  return html`<article class=${cx('tcard', self && 'is-self', p.alive === false && 'is-dead', p.left && 'is-left', cleared ? 'is-clear' : 'is-fail')} style=${`--i:${i};--step:${step ?? 120}ms`}>
     <header class="tcard__head" aria-hidden="true"><i class="tcard__pin"></i><span class="tcard__code"><i></i><i></i><i></i>STRONGHOLD PROTOCOL</span><span class="tcard__seat num">${pad2(p.seat + 1)}</span></header>
     <div class="tcard__art">
       <${OperatorImage} m=${gd.m} chess=${v?.rec} ownerId=${p.playerId} skin=${ace?.skin} portrait avatarFallback portraitClass="tcard__img is-portrait" avatarClass="tcard__img is-avatar" fallback=${html`<span class="tcard__glyph">${[...(p.name || '?')][0]}</span>`} />
@@ -553,29 +573,50 @@ function TeamCard({ p, i, gd, self, victory, raw }) {
 
 function TeamPage({ r, res, gd, myId, at: when, content, backLabel, onBack, onDetail, version = null }) {
   const rounds = useCountUp(r.roundsPassed, { ms: 900, delay: 450 });
+  // 「深渊回响」不是同盟：标题与「通过回合」都说深潜（维护者 2026-11-08）
+  const dive = isDiveResult(res);
   const backRef = useRef(null);
+  const rowRef = useRef(null);
   const rawOf = (pid) => (Array.isArray(res?.players) ? res.players.find((x) => x && x.playerId === pid) : null) || null;
   const self = r.players.find((p) => p.playerId === myId) || null;
   const bg = self?.left ? 'quit' : r.victory ? 'success' : 'fail';
+  // More than four doctors: the result row scrolls sideways, opens on the own card and accepts a mouse wheel.
+  const wide = r.players.length > 4;
   useEffect(() => {
     audio.sfx('settlementTeam');
     const id = setTimeout(() => backRef.current?.focus({ preventScroll: true }), 900);
     return () => clearTimeout(id);
   }, []);
+  useEffect(() => {
+    const row = rowRef.current;
+    if (!wide || !row) return undefined;
+    const me = row.querySelector('.tcard.is-self');
+    if (me) row.scrollLeft = me.offsetLeft - (row.clientWidth - me.offsetWidth) / 2;
+    const onWheel = (e) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || row.scrollWidth <= row.clientWidth) return;
+      row.scrollLeft += e.deltaY;
+      e.preventDefault();
+    };
+    row.addEventListener('wheel', onWheel, { passive: false });
+    return () => row.removeEventListener('wheel', onWheel);
+  }, [wide]);
   return html`<section class=${cx('steam', r.victory ? 'is-win' : 'is-lose')} data-testid="settle-team">
     <div class="steam__bg" aria-hidden="true"><${Sprite} k=${`settle/settlemen_teamshow_${bg}`} /></div>
     <div class="settle__stage">
       <${Logo} />
-      <div class="steam__cards" style=${`--n:${r.players.length}`}>
-        ${r.players.length ? r.players.map((p, i) => html`<${TeamCard} key=${p.playerId} p=${p} i=${i} gd=${gd} self=${p.playerId === myId} victory=${r.victory} raw=${rawOf(p.playerId)} />`)
+      <div ref=${rowRef} class=${cx('steam__cards', wide && 'is-wide')} style=${`--n:${r.players.length}`}>
+        ${r.players.length ? r.players.map((p, i) => {
+      const s = staggerOf(i, r.players.length);
+      return html`<${TeamCard} key=${p.playerId} p=${p} i=${s.i} step=${s.step} gd=${gd} self=${p.playerId === myId} victory=${r.victory} raw=${rawOf(p.playerId)} />`;
+    })
           : html`<p class="steam__none">${t('暂无结算数据')}</p>`}
       </div>
       <div class="settle__barbg steam__barbg" aria-hidden="true"><${Sprite} k="settle/bottom_bg" /></div>
       <div class="steam__outcome">
         <span class="steam__tags"><${ModePill} r=${r} /><${UnofficialMark} room=${content ? { content } : null} /><${VersionTag} version=${version} /><${SettleTestMark} res=${res} /></span>
-        <${SettleTitle} as="b" class="steam__title">${r.victory ? t('模拟完成') : t('模拟中断')}</${SettleTitle}>
+        <${SettleTitle} as="b" class="steam__title">${r.victory ? diveCleared(dive) : diveInterrupted(dive)}</${SettleTitle}>
       </div>
-      <div class="steam__rounds"><span>${t('同盟通过回合')}</span><b class="num">${rounds}</b></div>
+      <div class="steam__rounds"><span>${diveRounds(dive)}</span><b class="num">${rounds}</b></div>
       <div class="steam__when">
         <span class="steam__row"><${Sprite} k="settle/date_time_bg" class="steam__rowbg" /><${Sprite} k="settle/time_icon" class="steam__ico" />${fmtDuration(r.durationMs)}</span>
         <span class="steam__row"><${Sprite} k="settle/date_time_bg" class="steam__rowbg" /><${Sprite} k="settle/date_icon" class="steam__ico" />${fmtDate(when)}</span>
@@ -644,5 +685,5 @@ export function ResultScreen() {
   const version = useStore(shownVersion);
   const back = () => store.set({ match: emptyMatch() });
   if (!res) return html`<div class="screen result settle" data-testid="settle-wait"><${Spinner} size="lg" /></div>`;
-  return html`<${SettleFlow} res=${res} pub=${pub} myId=${myId} content=${content} version=${version} backLabel=${hasRoom ? t('返回同盟') : t('返回大厅')} onBack=${back} />`;
+  return html`<${SettleFlow} res=${res} pub=${pub} myId=${myId} content=${content} version=${version} backLabel=${hasRoom ? diveBack(isDiveResult(res) || isDivePub(pub)) : t('返回大厅')} onBack=${back} />`;
 }

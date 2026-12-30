@@ -4,11 +4,15 @@ import { memorySample } from './memory.js';
 
 // Content imports getData() too: never read a different on-disk version when this thread starts later.
 setData(workerData.data);
-const [{ DataSource }, { createBattleFromSpec }, { HeadlessJob }, { RehearsalRun }] = await Promise.all([
+const [{ DataSource }, { createBattleFromSpec }, { HeadlessJob }, { RehearsalRun }, { withEchoStageRecords }] = await Promise.all([
   import('../sim/simdata.js'), import('../sim/spec.js'),
-  import('../match/fields.js'), import('../sim/rehearsal.js'),
+  import('../match/fields.js'), import('../sim/rehearsal.js'), import('../match/match/echoCrossVersion.js'),
 ]);
-const ds = new DataSource(workerData.data, null);
+// 「深渊回响」只有 `data/echo-stages.json` 里才有的场地记录：工人线程也要解析得到，否则这一侧
+// rehearsal 的 Battle 退回空场地（地面敌人不走，候选布局的评分就不是同一场战斗）。只补缺失的 id。
+const stages = withEchoStageRecords(workerData.data && workerData.data.stages);
+const dsData = stages !== (workerData.data && workerData.data.stages) ? { ...workerData.data, stages } : workerData.data;
+const ds = new DataSource(dsData, null);
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
 parentPort.on('message', ({ id, type, payload, cancel }) => {

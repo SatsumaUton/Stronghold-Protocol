@@ -343,3 +343,27 @@ test('outside S3 a bubble levitates nobody; a bubble outlasts her leaving and st
   approx(heals(h, u, n0)[0].amount, atk * 0.28, 'her heal after she left');
   done(h);
 });
+
+test('S2 幽隙栖萤 recursion guard: healing during S2 does not re-enter itself through the damage it deals', () => {
+  // 2026-11-29（node-11 的 HPWR 深潜局，维护者反馈「卡住然后显示重启返回房间」）：
+  //   heal 里造成伤害 → 伤害再经 damaged 链路触发 heal → 无限自我递归，32 层闸门每层都拼诊断字符串，
+  //   事件循环被同步占满，对局宿主 10 秒收不到心跳 → version-hang，整局异常结束。
+  //   修复后：一次 heal 造成的伤害不会再触发同一次 heal 的 S2 效果（unit.mem.harukaS2InHeal 重入保护）。
+  const { h, u } = field({ tier: 6, elite: true, skill: 1, others: [ally(2, 11, 6)] });
+  const a = h.unit(2);
+  h.spawn('enemy_dummy', { pos: [9, 7] });
+  h.spawn('enemy_dummy', { pos: [12, 6] });
+  h.run(0.1);
+  for (const x of h.b.allyUnits) h.b.removeBuff(x, BUBBLE);
+  a.hp = 400;
+  u.skill.gainSp(999);
+  assert.ok(h.runUntil(() => u.skill.active, 3));
+  const n0 = h.hooksOf('heal').length;
+  assert.ok(h.runUntil(() => heals(h, u, n0).length > 0, 3));
+  // 跑满 S2 持续时间：没有重入保护时这里会因为递归把事件循环占死（测试也跑不完）
+  h.run(6);
+  assert.equal(u.mem.harukaS2InHeal, false, 'guard cleared after each heal');
+  const depthErrors = h.b.errors.filter((e) => String(e.label).startsWith('hookDepth:'));
+  assert.equal(depthErrors.length, 0, `no hook depth overflow: ${JSON.stringify(depthErrors[0])}`);
+  done(h);
+});

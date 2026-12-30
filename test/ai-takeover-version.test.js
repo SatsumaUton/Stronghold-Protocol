@@ -2,6 +2,9 @@
 // (process transport). test/ai-takeover.test.js stays the in-process 第二期下半 contract.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { startServer } from '../server/index.js';
 import { TestClient } from './helpers/wsClient.js';
 
@@ -204,4 +207,11 @@ test.describe('AI handover in an official version host', { concurrency: 1 }, () 
     assert.equal(room.aiTakeoverVotes.length, 0);
     assert.equal(room.toState().inMatch, false);
   });
+});
+
+test('the AI 协作 entry is shown in an official-version room too (the client gate is gone)', () => {
+  const src = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public/js/ui/aiTakeover.js'), 'utf8');
+  assert.doesNotMatch(src, /roomVersion\(room\)\s*!==\s*DEFAULT_VERSION\s*\|\|/, 'no client-side default-version gate');
+  assert.doesNotMatch(src, /from '\.\.\/versions\.js'/, 'the panel no longer imports version helpers');
+  assert.match(src, /room\.content\?\.vanilla === false/, 'gameplay-plugin rooms stay refused (server does too)');
 });

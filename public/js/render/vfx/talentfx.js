@@ -63,10 +63,12 @@ const uniq = (list) => { const seen = new Set(); return list.filter((e) => { con
 /** A use carried by a reborn talent's own buffs (`RebornTalent._buffs`): it plays after the stand-up. */
 const isPost = (e) => /^\w*RebornTalent\._buffs\b/.test(e.from || '');
 
+
 export class TalentFx {
   constructor(w) {
     this.w = w;
-    this.units = new Map();   // battle id → U | null
+    this.units = new Map();
+    this.bubbleLoops = new Map();   // `${单位id}|${key}` → 泡泡循环句柄（同单位同 key 只留一个）   // battle id → U | null
     this.wasActive = false;
   }
 
@@ -99,6 +101,7 @@ export class TalentFx {
           U = {
             id, key, v, binds, rec, standing: false, born: false,
             loops: new Map(),   // `${key}|${at}` → { h, e }
+            loopWait: 0,        // enemy loops paused until this time (MAX_ENEMY_LOOPS reached)
             act: new Map(),     // binding id → on last frame
             mem: new Map(),     // binding id → toggle memory
             held: [],           // a 重生's handler loops (until the stand-up)
@@ -126,7 +129,10 @@ export class TalentFx {
     const k = this._key(e, v);
     if (!k) return null;
     const loop = !!o.loop;
-    const h = this.w.playOn(k, v, { follow: loop || e.hold === 'cast', loop, important: loop || e.hold === 'cast', toward: o.toward, flipFrom: o.flipFrom });
+    // 敌方循环有独立预算：满了就不再创建（TalentFx.sync 会在 0.5s 后重试）。首领循环不占这个预算。
+    if (loop && (v.isEnemy === true || v.info?.side === 'enemy') && v.isBoss !== true
+      && typeof this.w.ofx.canSpawnEnemyLoop === 'function' && !this.w.ofx.canSpawnEnemyLoop()) return null;
+    const h = this.w.playOn(k, v, { follow: loop || e.hold === 'cast', loop, important: loop || e.hold === 'cast', toward: o.toward, flipFrom: o.flipFrom, skinView: o.skinView });
     if (h && !loop && (e.hold === 'cast' || e.loop)) this._later(o.holdS ?? TALENT_CAST_S, () => h.stop());
     return h;
   }
@@ -217,6 +223,15 @@ export class TalentFx {
 
   /** Death / leak / retreat: the unit's loops stop; its next deploy is a new life. */
   release(v) {
+    // 单位死亡 / 撤退 / 离场：把它身上常驻的泡泡循环停掉
+    if (v) {
+      const pre = `${idOf(v)}|`;
+      for (const [slot, h] of [...this.bubbleLoops]) {
+        if (!slot.startsWith(pre)) continue;
+        try { h.stop(); } catch { /* ignore */ }
+        this.bubbleLoops.delete(slot);
+      }
+    }
     const id = idOf(v);
     const U = id != null ? this.units.get(id) : null;
     if (!U) return;
@@ -243,6 +258,38 @@ export class TalentFx {
    */
   fx(kind, extra, x = NaN, y = NaN) {
     if (!this.active() || !extra || typeof extra !== 'object' || extra.id == null) return false;
+    // 2026-11-18（玩家：遥干员身上加的泡泡特效看不到）：泡泡的官方视觉是施法者天赋里
+    // `on=targets` 的 `_activeBuffs` 循环（遥的天赋 1 → haruka_talent_01_buff）。fx 的 extra.id 是**收到者**，
+    // 而收到者自己往往没有天赋绑定（下面那个 return 会直接返回），它的天赋也不是施法者的。
+    // 所以在这里、解析 U 之前先处理：遍历场上单位，找施法者天赋里 on=targets 且来自 _activeBuffs 的循环，
+    // 播在**收到者**身上。同单位同 key 只留一个（常驻），单位死亡/撤退时由 release 停掉。
+    // 仍然返回 false：程序化泡泡照旧画，保证一定看得见。
+    if (kind === 'shield' && extra.kind === 'bubble') {
+      const rcv = this.w.view(extra.id);
+      if (rcv) {
+        for (const id of this.units.keys()) {
+          const vv = this.w.view(id);
+          if (!vv) continue;
+          const uk = this.w.unitKeyOf(vv);
+          const tal = uk ? this.w.idx?.units?.[uk]?.talents : null;
+          if (!tal) continue;
+          for (const tt of Object.values(tal)) {
+            for (const use of tt.uses || []) {
+              if (use.on !== 'targets' || !/_activeBuffs/.test(use.from || '')) continue;
+              for (const k of use.keys || []) {
+                if (!this.w.ofx.lib.has(k)) continue;
+                const slot = `${idOf(rcv)}|${k}`;
+                const old = this.bubbleLoops.get(slot);
+                if (old && old.alive) continue;   // 已经有一个：常驻，不重复
+                const h = this.w.playOn(k, rcv, { loop: true, important: true, stick: true, skinView: vv || undefined });
+                if (h) this.bubbleLoops.set(slot, h);
+              }
+            }
+          }
+        }
+      }
+      return false;
+    }
     const U = this.units.get(extra.id) ?? (this.w.view(extra.id) ? this.of(this.w.view(extra.id)) : null);
     if (!U || !U.v) return false;
     // an arts barrier (the sim's artsBarrier: 'phase' kind 'artsBarrier' as it is raised, 'shieldBreak' as it breaks):
@@ -256,7 +303,7 @@ export class TalentFx {
         if (b.when !== 'attack' || !this._modeOk(U, b)) continue;
         for (const a of b.plan.attacks) {
           for (const e of uniq([...a.cast, ...a.range])) if (this._play(e, U.v, { toward: tgt || undefined })) drew = true;
-          if (tgt) for (const e of uniq(a.hit[0] || [])) if (this._play(e, tgt, { flipFrom: U.v })) drew = true;
+          if (tgt) for (const e of uniq(a.hit[0] || [])) if (this._play(e, tgt, { flipFrom: U.v, skinView: U.v })) drew = true;
         }
       }
       return drew;
@@ -275,7 +322,7 @@ export class TalentFx {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
     const at = this.w.skills._ground(x, y);
     let drew = false;
-    for (const a of b.plan.attacks) for (const e of uniq(a.hit[0] || [])) if (this._play(e, at, { flipFrom: src })) drew = true;
+    for (const a of b.plan.attacks) for (const e of uniq(a.hit[0] || [])) if (this._play(e, at, { flipFrom: src, skinView: src })) drew = true;
     return drew;
   }
 
@@ -405,10 +452,13 @@ export class TalentFx {
       else if (U.inv) U.inv = null;
       // (a prefab that does not loop plays once while it is wanted — its record stays, so it is not started again)
       for (const [k, t] of U.loops) if (!want.has(k) || (!t.h.alive && t.e.loop)) { if (!want.has(k)) t.h.stop(); U.loops.delete(k); }
+      const enemy = (v.isEnemy === true || v.info?.side === 'enemy') && v.isBoss !== true;
+      if (enemy && now < (U.loopWait || 0)) continue;
       for (const [k, e] of want) {
         if (U.loops.has(k)) continue;
         const h = this._play(e, v, { loop: true });
         if (h) U.loops.set(k, { h, e });
+        else if (enemy) { U.loopWait = now + 0.5; break; }
       }
     }
   }

@@ -266,13 +266,18 @@ export function unitBonds(u) {
   const cached = BONDS.get(u);
   const items = itemsOf(u);
   const plus = u.player?.morphPairing === 'plus';
-  // The official key stays items.join('|'), so a cached official result is unchanged.
-  const key = (plus ? 'plus|' : '') + items.join('|');
+  // 「盟约投影」（深渊回响的特殊祝福，维护者 2026-11-05）：玩家输入带 `projectedBond` 时，
+  // 场上**每个己方干员**都算该核心盟约的成员 —— 于是 server/sim/content/bonds/core.js 里那些
+  // `unitBonds(u).includes(bond)` 的分支自然对所有人生效，不用逐条改写。
+  // 不进官方 key：没这个字段时缓存行为与原来逐字节一致（golden 不受影响）。
+  const proj = typeof u.player?.projectedBond === 'string' ? u.player.projectedBond : '';
+  const key = (plus ? 'plus|' : '') + (proj ? `${proj}|` : '') + items.join('|');
   if (cached && cached.key === key) return cached.bonds;
   const out = [...(Array.isArray(u.def?.bonds) ? u.def.bonds : Array.isArray(u.def?.raw?.bonds) ? u.def.raw.bonds : [])];
   for (const b of grantedBondsByMorph(items, (id) => itemRecord(id), { mode: plus ? 'plus' : 'official', bondOk: (id) => !!bondRecord(id) })) {
     if (!out.includes(b)) out.push(b);
   }
+  if (proj && !out.includes(proj)) out.push(proj);
   const bonds = Object.freeze(out);
   BONDS.set(u, { key, bonds });
   return bonds;
@@ -420,7 +425,10 @@ export function gainLayers(battle, { playerId, bonds, n, requireActive = true, s
   const k0 = Math.floor(num(n, 0));
   if (!(k0 > 0)) return 0;
   const list = Array.isArray(bonds) ? bonds : [bonds];
-  const caps = capKey != null && Number.isFinite(cap) ? battleStore(battle, 'support:layerCaps', () => new Map()) : null;
+  // ★ 2026-11-20（维护者：所有被限制的都取消）：实验开关打开时不设「每场作战层数上限」——
+  //   伺夜「前 3 次击倒」、塑心「每场至多 10 层」这类都走 cap/capKey，这里统一放行。
+  const noCap = !!(battle.flags && battle.flags.traitStackUnlimited === true);
+  const caps = !noCap && capKey != null && Number.isFinite(cap) ? battleStore(battle, 'support:layerCaps', () => new Map()) : null;
   let total = 0;
   for (const b of list) {
     if (typeof b !== 'string' || !b) continue;

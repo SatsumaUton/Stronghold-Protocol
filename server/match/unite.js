@@ -1,7 +1,7 @@
 // server/match/unite.js — 联防 (Unite) planning and LP attribution (DESIGN §6.1, research 06 §5, research 08 §5).
 //
 // Trigger (co-op only): after the normal combats, ≥ 1 alive player leaked (a counted leak ⇒ not perfect) and
-// ≥ 1 alive player was perfect. Helpers (PRTS 卫戍协议/帮助 §联防阶段): up to config.unite.maxHelpers (2) perfect
+// ≥ 1 alive player was perfect. Helpers (PRTS Stronghold-Protocol/帮助 §联防阶段): up to config.unite.maxHelpers (2) perfect
 // players chosen by most units on the field (downed included) > has an active bond (存疑) > most undowned units, then
 // seat; with 2 helpers the one ranked first by most units > active bond > Σ active bond layers (存疑) > most undowned
 // units "率先迎敌" on the RIGHT-hand field (colOffset +8, where the escaped_multi routes enter), the other keeps the
@@ -82,7 +82,26 @@ export function planUnite(m, results) {
       leaked.push({ enemyKey: l.enemyKey, mods: l.mods ? { ...l.mods } : null, lpr: l.lpr ?? 1, sourcePlayerId: ps.playerId, tag: l.tag ?? null, bounty });
     }
   }
-  return { helpers, leakers, leaked, notReentered };
+  const plan = { helpers, leakers, leaked, notReentered };
+  // 5–20 人大厅：完美玩家够「打满第一波 + 至少还有 1 个人能接力」就分两轮。
+  //
+  // 一轮联防最多上 2 名 helper（config.unite.maxHelpers）。第二轮不要求凑满 2 人 ——
+  // 第一波用掉 2 个后**还剩至少 1 个**就能再打一波，所以门槛是 maxHelpers + 1 = 3。
+  // 维护者 2026-10-26 的决定：3 个完美玩家也要分两轮（原来要求凑够 4 个才分，
+  // 3 个人只能一轮打完，第二段的预算白白留给了一个不存在的第二轮）。
+  //
+  // 以前卡的是「存活 ≥ 8 人」这个和实际需求无关的门槛：7 人房明明有 4 个以上完美玩家可接力，
+  // 却被挡掉只打一轮（玩家反馈「左边这么多人可以帮联防，但只有一轮」）。
+  const eligible = perfects.filter((ps) => !results.get(ps.playerId)?.synthetic);
+  if (m.capacityExperiment && eligible.length >= m.gd.unite.maxHelpers + 1) {
+    const spare = eligible.filter((ps) => !helpers.includes(ps));
+    // 第二波要有人顶上：第一波用掉 maxHelpers 个后，剩下的至少要够 1 个
+    if (spare.length > 0) {
+      plan.uniteRound = 1;
+      plan.relayCandidates = spare;
+    }
+  }
+  return plan;
 }
 
 /**
@@ -91,6 +110,58 @@ export function planUnite(m, results) {
  * pending gains, capped like bondsView / settle — PRTS 以其阵地当前的状态; the official "层数最高" tie-break is marked 存疑),
  * operators still standing at the end of the player's own combat.
  */
+/** Living, unused qualified helpers for a possible second relay. */
+export function uniteRelayHelpers(m, plan) {
+  if (plan.uniteRound !== 1 || !Array.isArray(plan.relayCandidates)) return [];
+  const perfects = plan.relayCandidates.filter((ps) => {
+    const r = m.lastResults.get(ps.playerId);
+    return m.players.get(ps.playerId) === ps && ps.alive && !ps.left && !plan.helpers.includes(ps)
+      && r && !r.synthetic && r.perfect !== false && !(r.leaked || []).some((l) => l && l.counted !== false);
+  });
+  return helperOrder(m, perfects, m.lastResults).slice(0, 2);
+}
+
+/** Only the first field's residual enemies may enter a relay; original leaks never re-enter twice. */
+export function planUniteRelay(m, plan, result, fieldSpawns = null) {
+  if (plan.uniteRound !== 1 || !result || result.synthetic) return null;
+  const helpers = uniteRelayHelpers(m, plan);
+  if (!helpers.length) return null;
+  const leaked = [];
+  const notReentered = new Map(plan.notReentered);
+  const sources = new Set(plan.leakers.map((ps) => ps.playerId));
+    const spawns = fieldSpawns || buildUniteWave(m.gd, plan.leaked, plan.helpers.length, m.wave?.timeLimit || 60, { maxLastSpawn: plan.maxLastSpawn }).spawns;
+  const pending = [];
+  for (const s of spawns) for (let i = 0; i < Math.max(1, Math.trunc(s.count || 1)); i++) {
+    pending.push({ ...s, time: (Number(s.time) || 0) + i * Math.max(0, Number(s.interval) || 0) });
+  }
+  const takeUnspawned = (l) => {
+    const matches = (s) => s.enemyKey === l.enemyKey && s.sourcePlayerId === l.sourcePlayerId;
+    let i = Number.isFinite(l.time) ? pending.findIndex((s) => matches(s) && Math.abs(s.time - l.time) < 1e-6) : -1;
+    if (i < 0) i = pending.findIndex(matches);
+    return i < 0 ? null : pending.splice(i, 1)[0];
+  };
+  const add = (l, unspawned = false) => {
+    if (!l || l.counted === false || !sources.has(l.sourcePlayerId)) return;
+    if (!m.gd.enemy(l.enemyKey)) {
+      notReentered.set(l.sourcePlayerId, (notReentered.get(l.sourcePlayerId) || 0) + 1);
+      return;
+    }
+    const source = unspawned ? takeUnspawned(l) : null;
+    const mods = unspawned ? source?.mods : l.mods;
+    const bountyId = mods?.bountyId;
+    const ps = m.players.get(l.sourcePlayerId);
+    const card = bountyId ? ps?.bounties.find((x) => x.id === bountyId)?.card : null;
+    const coins = card && card.payout !== 'perfect' && card.enemyKey === l.enemyKey ? Math.trunc(Number(card.coin) || 0)
+      : !bountyId ? Math.trunc(Number(mods?.bountyCoins) || 0) : 0;
+    const bounty = source?.bounty || (coins > 0 ? { coins, ownerPlayerId: l.sourcePlayerId } : null);
+    leaked.push({ ...l, mods: mods ? { ...mods } : null, bounty, sourcePlayerId: l.sourcePlayerId });
+  };
+  for (const pp of Object.values(result.perPlayer || {})) for (const l of pp?.leaked || []) add(l);
+  for (const l of result.unspawned || []) add(l, true);
+  if (!leaked.length) return null;
+  return { helpers, leakers: plan.leakers, leaked, notReentered, uniteRound: 2 };
+}
+
 export function helperStats(m, ps, results) {
   const units = ps.deployCount;
   let active = false;
@@ -102,7 +173,7 @@ export function helperStats(m, ps, results) {
     if (m.gd.regulationLayers && m.gd.bond(id)?.noStack) continue;
     const stored = Number(ps.layers && ps.layers[id]) || Number(b.layers) || 0;
     const gain = pending && Number(pending[id]);
-    const add = Number.isFinite(gain) && gain > 0 ? layerGainRoom(stored, Math.floor(gain)) : 0;
+    const add = Number.isFinite(gain) && gain > 0 ? layerGainRoom(stored, Math.floor(gain), m?.layerCapOff) : 0;
     layers += stored + add;
   }
   const r = results && typeof results.get === 'function' ? results.get(ps.playerId) : null;
@@ -123,14 +194,17 @@ export function helperStats(m, ps, results) {
 export function helperOrder(m, perfects, results) {
   const st = new Map(perfects.map((ps) => [ps.playerId, helperStats(m, ps, results)]));
   const S = (ps) => st.get(ps.playerId);
-  const select = perfects.slice().sort((a, b) => S(b).units - S(a).units || (S(b).active - S(a).active) || S(b).standing - S(a).standing || a.seat - b.seat)
+  // 【AI 联防置后】(维护者 2026-11-06，参考版 uniteHumansFirst)：真人永远排在引擎操作的角色之前
+  // （AI 队友 / 托管中的博士 = ps.botControlled）。开关关闭时恒为 0，排序与原来完全一致。
+  const engine = (ps) => (m?.uniteHumansFirst === true && ps.botControlled ? 1 : 0);
+  const select = perfects.slice().sort((a, b) => engine(a) - engine(b) || S(b).units - S(a).units || (S(b).active - S(a).active) || S(b).standing - S(a).standing || a.seat - b.seat)
     .slice(0, m.gd.unite.maxHelpers);
-  return select.sort((a, b) => S(b).units - S(a).units || (S(b).active - S(a).active) || S(b).layers - S(a).layers || S(b).standing - S(a).standing || a.seat - b.seat);
+  return select.sort((a, b) => engine(a) - engine(b) || S(b).units - S(a).units || (S(b).active - S(a).active) || S(b).layers - S(a).layers || S(b).standing - S(a).standing || a.seat - b.seat);
 }
 
 /** Battle options for the unite field (without data/logger, added by the match). */
 export function uniteBattleOpts(m, plan, timeLimit) {
-  const wave = buildUniteWave(m.gd, plan.leaked, plan.helpers.length, timeLimit);
+  const wave = buildUniteWave(m.gd, plan.leaked, plan.helpers.length, timeLimit, { maxLastSpawn: plan.maxLastSpawn });
   const players = plan.helpers.map((ps, i) => {
     const carry = new Map();
     const r = m.lastResults.get(ps.playerId);

@@ -121,11 +121,18 @@ export function teammateProgress(pub, myId) {
   return out;
 }
 
-/** Side of each player of a local field meta (`sides` from the runner, else seat order). */
+/**
+ * Side of each player of a field meta (`sides` from the runner, else the field's own arrangement).
+ * 联防: with two helpers the FIRST one holds the right half (`unite.js uniteBattleOpts` gives it `colOffset +8`,
+ * matching 原版/`battle/runner.js` `sides`); a lone helper holds the left. Boss pairs: the second player is right.
+ * Server-run fields carry no `sides`, so this fallback also covers them (the order of `players` is the match's —
+ * `unitePhase.js` / `bossRounds.js`).
+ */
 export function sidesOf(field) {
   if (isObj(field?.sides)) return field.sides;
   const ps = Array.isArray(field?.players) ? field.players : [];
-  return Object.fromEntries(ps.map((pid, i) => [pid, i === 1 ? 'R' : 'L']));
+  const unite = field?.kind === 'unite';
+  return Object.fromEntries(ps.map((pid, i) => [pid, ps.length > 1 && (unite ? i === 0 : i === 1) ? 'R' : 'L']));
 }
 
 /**

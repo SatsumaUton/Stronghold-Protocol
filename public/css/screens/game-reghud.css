@@ -44,7 +44,9 @@
 /* the reward row in the shop row's slots (game-shop.css): the cards' gap, the header a 规程 card's width after the
    equipment slot's padding, its type shrunk with the card (1.87rem tall against the 盟约 card's 2.24rem) */
 .shopbar--reg .shopbar__rwfronts, .shopbar--reg .shopbar__reward, .shopbar--reg .shopbar__rwcards { gap: .06rem; }
-.shopbar--reg .rwtag { --rw-k: .83; width: 1.55rem; margin-left: .06rem; }
+/* ★ 0.4.2 合并：牌头=一张卡宽（上游 shop-reward-row 几何不变式）。本服的 1.55rem 固定值
+   与卡的 max(1.2rem,32px,…) 不一致（奖励行比普通行宽 35px），按 .scard 同式改成一致。 */
+.shopbar--reg .rwtag { --rw-k: .83; width: max(1.2rem, 32px, calc(88px * var(--sp-ui, 1))); margin-left: .06rem; }
 
 /* Freeze (blue) and refresh (gold) sit on the right end of the group. */
 .shopbar--reg .shopbar__tools { gap: .06rem .08rem; }
@@ -61,7 +63,24 @@
   background-repeat: no-repeat; background-position: center; background-size: contain;
   font-size: .16rem; letter-spacing: .06em;
 }
-.shopbar--reg .toolbtn kbd { display: none; }
+/* 规程的冻结/刷新是官方贴图板，行内 kbd 会挤坏板上的中文标签，所以上游在这里隐藏了它
+   （0.4.0 原样：`.shopbar--reg .toolbtn kbd { display: none; }`）。
+   玩家反馈「新版本看不到快捷键提示」（维护者 2026-11-15）：改成**右上角小角标**放回来 ——
+   绝对定位、不参与板内的居中排版，贴图板本身分毫不动。 */
+.shopbar--reg .toolbtn kbd {
+  /* 贴在板**内部**的右上角：早期版本用负偏移挂到板外，结果压到相邻的「刷新/冻结」上。
+     这里只留 .02rem 的内缩，既在贴图里又不碰邻居；pointer-events: none 让它不吃点击。 */
+  display: inline-flex; position: absolute; top: .02rem; right: .02rem; z-index: 2;
+  align-items: center; justify-content: center;
+  min-width: .18rem; height: .18rem; padding: 0 .04rem;
+  font-family: var(--font-num); font-size: .1rem; line-height: 1; font-weight: 700;
+  color: #f2f2f2; background: rgba(10, 14, 12, .7);
+  border: 1px solid rgba(242, 242, 242, .3); border-radius: .03rem;
+  opacity: .92;
+  pointer-events: none;
+}
+/* 悬停 / 按下时板本身会提亮，角标跟着淡一点，避免抢「冻结 / 刷新」这两个字。 */
+.shopbar--reg .toolbtn:hover kbd, .shopbar--reg .toolbtn:focus-visible kbd { opacity: 1; background: rgba(10, 14, 12, .82); }
 .shopbar--reg .toolbtn__ticon { display: none; }
 /* The freeze plate follows the prefab's states: not frozen (reads 冻结) is frozen_bg_normal, frozen (reads 解冻) is
    frozen_bg_unselect / frozen_bg_unlock, unavailable is bg_lock / frozen_bg_disable (ui/regHud.js). With a sprite the
@@ -221,8 +240,12 @@
 
 /* The card, its tier box, cost anchor and text positions come from layoutPrefab (one prefab unit is .01rem). */
 .shopbar--reg .scard {
-  width: 1.55rem; height: 1.87rem;
+  /* ★ 2026-11-20：规程商店尺寸只有 rem、没有像素下限；手机横屏 rem ≈ 36px 时字会小到 4px 以下。
+     尺寸 > 32px 的下限按项目守卫写法带 --sp-ui；文字下限见卡片内的 scard__* 规则。 */
+  width: max(1.55rem, 32px, calc(92px * var(--sp-ui, 1)));
+  height: max(1.87rem, 32px, calc(112px * var(--sp-ui, 1)));
 }
+
 .scard.scard--reg {
   /* not clipped: the portrait's overhang (§37.139), the repeat glow (§37.201), 乌萨斯齐心团's tier icon and the TV reach past the box */
   box-sizing: border-box; padding: 0; overflow: visible;
@@ -271,20 +294,42 @@
 /* char_name / eqiup_name are TextAnchor MiddleLeft: centred in their box's height; the inner span keeps the ellipsis */
 .scard.scard--reg .scard__name {
   position: absolute; display: flex; align-items: center; overflow: hidden;
+  /* 字号下限：手机上 .105rem ≈ 3.8px，中文会糊成「乱码」 */
+  font-size: max(.105rem, 11px);
   line-height: 1.15; font-weight: 500; text-shadow: none;
 }
 .scard.scard--reg .scard__nametxt { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .scard.scard--reg .scard__bonds {
   position: absolute; z-index: 3; display: flex; flex-direction: column; align-items: flex-start;
-  gap: .005rem; margin: 0; padding: 0; overflow: hidden;
+  /* 兜底色：拿不到 face 模型（非规程外观）时用；规程外观由 ui/shopBar.js 的行内 style 覆盖 */
+  color: #B7B7B7;
+  gap: .005rem; margin: 0; padding: 0;
+  /* ★ 2026-11-20（玩家：所有主题的商店卡盟约都像乱码）：盒子来自解包 prefab
+     （bond_list 154×58 单位 = 0.58rem），手机 rem≈36px 时只有 21px 高，而三行 10px 文字
+     需要约 38px —— overflow: hidden 把每行裁成一条，看起来就是乱码。
+     位置仍跟 prefab（绝对定位），高度改由内容决定并留出三行下限，且不再裁切。
+     prefab 的 height 是行内样式，必须 !important 才压得住。 */
+  height: auto !important;
+  min-height: max(.58rem, 32px, calc(40px * var(--sp-ui, 1)));
+  overflow: visible;
 }
 /* a bond's name and icon share one colour: 卫戍协议终端's bondColor #B7B7B7 by default (the 规程 look is that theme); an
    installed theme's bondColor overrides it (ui-theme.css) */
-.scard.scard--reg .scard__bond { display: flex; align-items: center; min-height: 0; gap: .03rem; font-size: .105rem; line-height: 1.05; white-space: nowrap; color: #B7B7B7; }
-.scard.scard--reg .scard__bond .bglyph { width: .13rem; height: .13rem; flex: none; }
-.scard.scard--reg .scard__class { font-size: .11rem; }
+/* 盟约的图标与名字同色（官方约定）。颜色来自 prefab 的 char_name.color（每套主题不同：
+   原版 #FFFFFF / 乌萨斯 #EFEBDF / 可露希尔 #000000），由 ui/shopBar.js 以行内 style 传入；
+   #B7B7B7 只是拿不到 face 模型时的兜底。 */
+.scard.scard--reg .scard__bond {
+  display: flex; align-items: center; min-height: 0; gap: .03rem;
+  font-size: max(.105rem, 10px); line-height: 1.25; white-space: nowrap;
+  /* ★ 不能再写死颜色：父级 .scard__bonds 带着官方色（char_name.color），
+    这里写死任何值都会把它盖掉（图标 mask 用 currentColor，跟着一起变灰）。 */
+  color: inherit;
+}
+.scard.scard--reg .scard__bond .bglyph { width: max(.13rem, 10px); height: max(.13rem, 10px); flex: none; }
+
+.scard.scard--reg .scard__class { font-size: max(.11rem, 10px); }
 .scard.scard--reg .scard__prof { width: .14rem; height: .14rem; }
-.scard.scard--reg .scard__idesc { -webkit-line-clamp: 2; font-size: .11rem; }
+.scard.scard--reg .scard__idesc { -webkit-line-clamp: 2; font-size: max(.11rem, 10px); }
 .scard.scard--reg .scard__itemart { position: absolute; z-index: 2; top: auto; left: auto; width: auto; height: auto; transform: none; }
 .scard.scard--reg .scard__itemart img { width: 100%; height: 100%; object-fit: contain; }
 .scard.scard--reg.scard--item .scard__namebar { z-index: 4; }
@@ -371,7 +416,12 @@
   position: absolute; z-index: 2; left: 0; right: 0; bottom: .02rem;
   justify-content: center;
   border: 0; background: transparent;
-  color: #37e5ca; font-size: .15rem;
+  /* ★ 2026-11-20（玩家：手机上的收起按钮比较小）：这条规则**不带主题选择器**，
+     所以所有主题在手机上一样小 —— .15rem 在 844×390 上只有 5.4px。加像素下限（可读性豁免）。 */
+  /* 桌面 rem=100px → .15rem = 15px；手机 rem≈36px 时只有 5.4px。
+     维护者要求「跟电脑一样大」，所以下限取桌面值 15px。 */
+  color: #37e5ca; font-size: max(.15rem, 15px);
+  padding: .02rem .04rem;
   text-shadow: 0 1px 2px rgba(0, 0, 0, .9);
 }
 .shopbar--reg .funds__collapse:hover { color: #b8fff2; }
@@ -390,18 +440,52 @@
   transform: translateX(-50%);
 }
 
-/* Phones and narrow windows keep the desktop composition (the owner, 2026-11-29: the 规程 shop on a phone was far
-   smaller than before). Round 73 capped the cluster at 1× below 900 px wide and shrank the cards to 1.2rem × 1.45rem
-   below 430 px high (60 % of the desktop proportion) with a wrapping, scrolling row; now the cluster is scaled to the
-   room right of the corner buttons like on a desktop — up to 1.3×, and below 1× (to .6) where a narrow phone is
-   short of width (shopBar.js useRegFit) — so the row never wraps and nothing scrolls or clips (GitHub #963's armed
-   card lift included). The cards keep their width: a flex row must not squeeze them. */
-.shopbar--reg .shopbar__cards > *, .shopbar--reg .shopbar__row > * { flex-shrink: 0; }
+/* Short landscape (844×390 → 1rem = 40px). One row of 1.55rem cards is 62px and fits;
+   wrap is the overflow safety. Touch targets stay at least --tap-min. */
+@media (max-width: 900px) {
+  /* ★ 2026-11-20（维护者：像电脑那样，商店区直接放在最右边，按钮也跟着走）：
+     不再把 cluster 拉成 100% 再居中卡片 —— 那样卡片居中、按钮在右，二者对不齐（此前为此加过
+     JavaScript 量位置再平移的补丁，现在不需要了）。这里保持 shrink-to-fit：
+     .shopbar 本身 right: .26rem + align-items: flex-end，卡片行与工具带都改右对齐，
+     「刷新 / 冻结」自然落在商店区右上角。 */
+  .shopbar--reg .shopbar__cluster { --reg-k-max: 1; }
+  .shopbar--reg .shopbar__tools { justify-content: flex-end; }
+  .shopbar--reg .shopbar__row,
+  .shopbar--reg .shopbar__cards,
+  .shopbar--reg .shopbar__rwcards { flex-wrap: wrap; justify-content: flex-end; }
+  .shopbar--reg .shopbar__row { width: max-content; max-width: 100%; }
+}
+@media (max-height: 430px) {
+  .shopbar--reg .shopbar__cluster { --reg-k-max: 1; }
+  .shopbar--reg .shopbar__row {
+    max-height: 46vh; overflow-x: hidden; overflow-y: auto;
+  }
+  /* ★ 2026-11-20（玩家：手机版商店池还是很小）：这条覆盖原来只写裸 rem，把上面的像素下限盖掉了。
+     手机横屏 1rem ≈ 36px → 1.2rem 只有 43px。补同样的下限（> 32px 的尺寸带 32px + --sp-ui）。
+     2026-11-20（维护者：放大）：卡片高度抽成 --reg-card-h，升级卡与角色卡都按它推，
+     以后只改这一处，三块一起变，不会再被后置覆盖打回原样。 */
+  .shopbar--reg { --reg-card-h: max(1.45rem, 32px, calc(106px * var(--sp-ui, 1))); }
+  .shopbar--reg .scard {
+    width: max(1.2rem, 32px, calc(88px * var(--sp-ui, 1)));
+    height: var(--reg-card-h);
+  }
+  /* 升级卡：原来靠 --up-k 对着卡片高度（1.12 : 1.9），这里直接按基准推，比例不变 */
+  .shopbar--reg .lvcard.lvcard--up {
+    height: var(--reg-card-h);
+    width: calc(var(--reg-card-h) * 0.5895);
+  }
+  /* 角色卡：高度跟卡片一致，宽度按 prefab 的 1.4 : 1.6 比例 */
+  .shopbar--reg .funds.funds--reg {
+    --fw: max(1.4rem, 32px, calc(58px * var(--sp-ui, 1)));
+    --fh: var(--reg-card-h);
+  }
+}
 /* #1025: these plates stay the prefab box. --tap-min (44px) does not apply to them;
    the extra hit area stays on ::before (devices.css). [ASSUMED] which rule grew the glyph. */
 .sp-coarse .shopbar--reg .toolbtn {
   min-width: 1.44rem; min-height: .72rem; max-width: 1.78rem; max-height: .83rem;
 }
+.sp-coarse .shopbar--reg .toolbtn,
 .sp-coarse .shopbar--reg .funds__collapse,
 .sp-coarse .shopbar--reg .lvcard,
 .sp-coarse .shopbar--reg .scard,
@@ -428,7 +512,7 @@
 /* 规程 top bar, countdown and ready button from the active official pack (ui/prefab/hud.js; ac_n_initial keeps the
    hand-made top bar). The band is the prefab's 510×68 at the official 1.44×; the default bar's bracket frames and +
    marks are its own look and stay off. */
-.gtop__band.gtop__band--pf { display: block; filter: none; }
+.gtop__band.gtop__band--pf { display: block; filter: none; pointer-events: none; }
 .gtop--pf .gtop__plus { display: none; }
 .gtop--pf .gtop__frame::before, .gtop--pf .gtop__frame::after { display: none; }
 .gtop__clock--pf { align-items: flex-start; }
@@ -446,7 +530,11 @@
 .readybtn--pf .readybtn__key { position: absolute; right: .1rem; bottom: .02rem; line-height: 1.2; background: rgba(0, 0, 0, .55); }
 /* the ready face on the countdown, where the official holder puts it (ui/prefab/hud.js cornerOffset) */
 .gtop__clock--pf { position: relative; }
-.readywrap.readywrap--pf { position: absolute; left: var(--pf-rx, 0); top: var(--pf-ry, 100%); z-index: 3; align-items: flex-start; }
+.readywrap.readywrap--pf { position: absolute; left: var(--pf-rx, 0); top: var(--pf-ry, 100%); z-index: 3; align-items: flex-start; pointer-events: none; }
+.readywrap.readywrap--pf .readybtn, .readywrap.readywrap--pf .readywrap__why, .readywrap.readywrap--pf .readywrap__count { pointer-events: auto; }
+/* the corner-placed ready face is absolute and can overlap other top-right controls (pause / 2x speed);
+   keep those controls clickable above it */
+.gtop__clock--pf .pausebtn, .gtop__right .speedvote, .gtop__right .otwarn, .gtop__right .pausevote { position: relative; z-index: 4; }
 /* the 🔍 buttons stay above the band's long shadow (board_shadow overflows the 510-unit root) */
 .gtop--pf .gtop__frame { z-index: 2; }
 .gtop__band.gtop__band--pf { position: relative; z-index: 1; }
@@ -462,8 +550,75 @@
 .pf__spine canvas { display: block; }
 
 /* 规程 bond discs with the pack's own rings (bondicon/bond_icon_view_item: bg_active / bg_inactive, 75 units on the
-   58-unit disc); the active glyph is light on the pack's disc, as the theme previews show */
+   58-unit disc); the active glyph is light on the pack's disc, as the theme previews show.
+   （可露希尔的亮盘上这样看不清，所以下面另有一段只针对 ac_s_closur 的覆盖 —— 见那里的说明） */
 .gm__bonds--pf .bond__core { background: var(--pf-bond-off) center / 129% 129% no-repeat; box-shadow: none; }
 .gm__bonds--pf .bond.is-active .bond__core { background: var(--pf-bond-on) center / 129% 129% no-repeat; box-shadow: none; }
 .gm__bonds--pf .bond.is-active .bond__icon { filter: brightness(0) invert(1); }
 .gm__bonds--pf .bond.is-active .bond__glyph { color: #fff; }
+
+/* ★ 2026-11-20（玩家：可露希尔主题下盟约图标看不清）：**只针对可露希尔**（维护者要求）。
+   解包数据（shared/assets/local/themes/ac_s_closur/prefabs.json 的 bondicon/bond_icon_view_item）：
+     圆盘 root 58×58；bg_actual 75×75 #FFFFFF（白盘）；icon 36×36 #000000（黑图标）；
+     img_active/inactive 75×75（主题圆盘，实测 bg_active 平均亮度 168/255、亮像素 65%，
+     原版 ac_n_initial 只有 119/255、0%）。
+   所以只在可露希尔下：铺白盘 + 图标改黑、按 36/58 = 62% 缩到官方尺寸。
+   其它主题（含原版、乌萨斯）保持原样，不受影响。 */
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond__core,
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond.is-active .bond__core {
+  background-position: center;
+  background-size: 129% 129%;
+  background-repeat: no-repeat;
+  background-color: #fff;
+}
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond__icon,
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond.is-active .bond__icon {
+  width: 62%;
+  height: 62%;
+}
+/* ★ 2026-11-20（玩家：可露希尔主题盟约颜色和背景很接近）：两个 state 的盘亮度差得很远，
+   必须分开给 polarity —— bg_active 平均 168/255（亮）→ 暗图标；bg_inactive 28/255（暗）→ 亮图标。
+   以前两个都写黑，在 28/255 的未点亮盘上就是黑压黑。 */
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond__icon { filter: brightness(0) invert(.88); }
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond.is-active .bond__icon { filter: brightness(0); }
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond__glyph { color: #e3e7e5; }
+html[data-sp-theme="ac_s_closur"] .gm__bonds--pf .bond.is-active .bond__glyph { color: #111; }
+
+/* ★ 2026-11-21（玩家：乌萨斯主题下棋盘右上 4–6 格点不到）：
+   主题 HUD 的装饰层（底板、prefab 层、插槽容器）不能吃指针事件，否则会盖住棋盘的点击。
+   这里统一穿透，只把真实的按钮/可交互控件恢复为 auto。 */
+.gtop--pf,
+.gtop--pf .gtop__band,
+.gtop--pf .gtop__frame,
+.gtop--pf .pf,
+.gtop--pf .pf__stage,
+.gtop--pf .pf__root,
+.gtop--pf .pf__n,
+.gtop--pf [data-pf] {
+  pointer-events: none;
+}
+/* ★ 2026-11-22（玩家：乌萨斯主题最上面 2 排在手机/全屏下都放不了干员）：
+   game.css 的 `.gtop > * { pointer-events: auto; }` 让三个列容器（左/中/右）全都吃点击，
+   而 prefab 主题的中间带比手写 HUD 更高 → 三个列盒子连成一条，把棋盘顶上 1–2 排盖住。
+   这里在 prefab 主题下把列容器设为穿透；真正可交互的控件（按钮/输入/可点胶囊）仍恢复 auto。 */
+.gtop--pf > .gtop__left,
+.gtop--pf > .gtop__center,
+.gtop--pf > .gtop__right {
+  pointer-events: none;
+}
+.gtop--pf button,
+.gtop--pf a,
+.gtop--pf [role="button"],
+.gtop--pf .gtop__iconbtn,
+.gtop--pf .readybtn {
+  pointer-events: auto;
+}
+
+/* 列内部真正可点的东西（观战席胶囊、倒计时上的准备/暂停、加速投票…）—— 规则写在 game.css 里
+   用 .btn / .specpill / .readybtn 这类类名，所以按「能点的角色」统一恢复 auto；
+   不用 `.gtop--pf *`（那会把装饰层也放开，等于没改）。 */
+.gtop--pf > .gtop__left :is(button, a, input, select, [role="button"], .btn, .tapx, .specpill),
+.gtop--pf > .gtop__center :is(button, a, input, select, [role="button"], .btn, .tapx),
+.gtop--pf > .gtop__right :is(button, a, input, select, [role="button"], .btn, .tapx, .readybtn, .specpill) {
+  pointer-events: auto;
+}

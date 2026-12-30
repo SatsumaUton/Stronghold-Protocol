@@ -506,7 +506,10 @@ function kindOf(srec, rootClass = null) {
 /** An empty plan (the shape skillPlan returns; render/vfx/talents.js fills one per talent node with planUses). */
 export const emptyPlan = (unitKey, skillId) => ({
   unitKey, skillId, mode: null, modeName: null, kind: null, rootClass: null, projectiles: [],
-  start: [], loop: [], end: [], ready: [], range: [], attacks: [], each: { cast: [], hit: [[]] }, trigger: [], triggers: [], targets: [],
+  start: [], loop: [], end: [], ready: [], range: [], attacks: [], each: { cast: [], hit: [[]] }, trigger: [], targets: [],
+  // ★ 2026-11-18：技能切到某个 mode 时**播一次**的行（mode.attack 的 cast，官方在进入该 mode 时放一次，
+  //   不是每次攻击都放 —— 详见 skillPlan 里 walkModeCast 的注释）。和 each.cast 分开，避免被当成每击重播。
+  modeCast: [],
   pulse: [], unmapped: [], cond: [],
 });
 
@@ -637,10 +640,54 @@ export function skillPlan(idx, unitKey, skillId, opts = {}) {
   if (!skill) return plan;
   plan.kind = kindOf(opts.rec, skill.rootClass);
   let attach = [];
+  // ★ 2026-11-18（维护者：凛御银灰 S3 的地面范围特效不显示 / 遥的技能特效也看不到）：
+  //   技能带的 mode 以前只取它的 `attach` 行，**mode 自己的 `attack.cast` 行被整个漏掉**。
+  //   · svash2 S3（mode 1）的 `svash2_skill_03_combat_start_01 / _01_2 / _02` 直接在 attack.cast；
+  //   · 遥 S3（mode 3）的 `haruka_skill_03_start` 在 attack → abilities[]（ParallelGroup）→ abilities[]（RangedHeal）
+  //     两层里，所以要递归。
+  //
+  //   语义：mode 的 cast 是「**进入该 mode 时播一次**」（官方的 skill 切换），不是每次攻击都播。
+  //   因此放进独立的 `plan.modeCast`，由 SkillFx.skill() 在技能开启那一帧播一次；
+  //   **不要**塞进 `each.cast` —— 那是每击重播（会重复），也**不要**塞进 `start`（那会被当成 _keep 的循环持有）。
+  //   只对干员做：敌人的 mode 走 enemySkillsOf 的 skillPlan(mode) 路径，加在通用处会让敌人重复播放。
   if (Number.isInteger(skill.mode)) {
     plan.mode = skill.mode;
     plan.modeName = unit?.modes?.[skill.mode]?.name ?? null;
     attach = attachUses(unit?.modes?.[skill.mode]);
+    if (unit?.kind === 'char') {
+      const GROUPS = new Set(['AbilityRandomGroup', 'AbilityParallelGroup', 'AbilitySelectableGroup']);
+      // 嵌套在 group 里的 **Attack 类**（MeleeAttack / RangedAttack …）是「按攻击方式二选一」的替代项 ——
+      // 它们由 planUses + 播放时的 pickAttacks 按这一击的类型挑，**不能**在开技能时全播
+      // （vfx-index2 的 sel_r/sel_m 用例就是这么红的）。Heal / AnimatedAction 之类不是替代项，照收。
+      const isAlternative = (cls) => typeof cls === 'string' && /Attack$/.test(cls);
+      const seen = new Set();
+      const walkModeCast = (a, depth = 0) => {
+        if (!isObj(a) || depth > 4) return;
+        const isGroup = typeof a.class === 'string' ? GROUPS.has(a.class) : Array.isArray(a.abilities) && a.abilities.length > 0;
+        if (!isGroup && !(depth > 0 && isAlternative(a.class))) {
+          for (const row of Array.isArray(a.cast) ? a.cast : []) {
+            for (const k of Array.isArray(row?.effects) ? row.effects : []) {
+              const lk = lc(k);
+              if (!lk || !isObj(idx?.prefabs) || !idx.prefabs[lk] || seen.has(lk)) continue;
+              seen.add(lk);
+              plan.modeCast.push({
+                key: lk, role: 'cast', at: 'owner', loop: false, hold: null, from: 'mode.attack.cast',
+                node: a.node ?? null,
+                // 保留官方字段，播放时的 castPhase / 方向判定要用
+                ...(Number.isInteger(row.startEvent) ? { startEvent: row.startEvent } : {}),
+                ...(Number.isInteger(row.endEvent) ? { endEvent: row.endEvent } : {}),
+                ...(Number.isInteger(row.directionType) ? { directionType: row.directionType } : {}),
+                ...(Array.isArray(row.slots) ? { slots: row.slots } : {}),
+                ...(typeof row.anim === 'string' && row.anim ? { anim: row.anim } : {}),
+                ...(Number.isInteger(row.group) ? { group: row.group } : {}),
+              });
+            }
+          }
+        }
+        for (const sub of Array.isArray(a.abilities) ? a.abilities : []) walkModeCast(sub, depth + 1);
+      };
+      walkModeCast(unit?.modes?.[skill.mode]?.attack);
+    }
   }
   if (typeof skill.rootClass === 'string' && skill.rootClass) plan.rootClass = skill.rootClass;
   const projs = isObj(idx.projectiles) ? idx.projectiles : {};
@@ -665,7 +712,15 @@ export function skillPlan(idx, unitKey, skillId, opts = {}) {
     plan.unmapped.push({ key: 'yu_skill3_annex_01', role: 'hit', reason: 'bound', from: 'ProjectileProbElimateBehaviour._effectOnEliminatePos' });
     plan.unmapped.push({ key: 'yu_skill3_annex_02', role: 'trigger', reason: 'conditional', from: 'GlobalAuraAbility._buffs' });
   }
-  planUses(idx, plan, [...uses, ...attach], { ...opts, abilities: skill.abilities });
+  // ★ 2026-12-26（玩家：凛御银灰 S3 开启后脚下的范围框没了）：
+  //   `Svash2ProjectileEffectBehaviour._effectsAlignToTargetDirection`（svash2_skill_03_range_01）是
+  //   **施法者脚下、按朝向对齐**的技能范围特效，不是投射物到达目标时才播的 onReached。旧版索引手工把它挪进了
+  //   skill.uses 的 role=range；索引重新生成后这一行丢失，而 `fx.py` 当时又把它映射成 projectile.onReached，
+  //   于是它要么完全不在 plan 里、要么落在敌人脚下。这里直接读投射物的 behaviour 字段补回 owner 的 range 行
+  //   （技能期间持续、跟随施法者；皮肤与朝向变体由 wiring.playOn 处理），不依赖索引里那次手工改动。
+  const aligned = alignRangeUses(idx, skill).filter((u) => !uses.some((x) => Array.isArray(x?.keys)
+    && x.keys.some((k) => u.keys.includes(lc(k)))));
+  planUses(idx, plan, [...uses, ...attach, ...aligned], { ...opts, abilities: skill.abilities });
   // EmptyEffect has no particles/loop flag, but FinishEffectViaOwnerBuff holds this controller for yu_s_3[effect].
   if (id === 'skchr_yu_3') for (const role of ['start', 'loop', 'range']) for (const e of plan[role]) {
     if (e.key === 'yu_skill3_range_01_source') { e.hold = 'skill'; e.loop = true; }
@@ -692,6 +747,47 @@ export function skillPlan(idx, unitKey, skillId, opts = {}) {
   // A prefab an FX_BINDINGS entry of this skill lists in `keys` / `hits` is played by that binding.
   // place() may still have filed it as conditional / tick / tiles / after-end / hit-no-attack (round 86).
   return plan;
+}
+
+/**
+ * The effects a projectile's behaviour places around its **caster** aligned to the target direction rather than on the
+ * projectile's target: `Svash2ProjectileEffectBehaviour._effectsAlignToTargetDirection` (凛御银灰 S3's
+ * svash2_skill_03_range_01, the range box under him). Read from the projectile's raw `behaviours`, so an index
+ * regenerated without the old hand-added skill use still yields the owner range row. Keys are lower-case.
+ * @param {any} idx
+ * @param {any} proj
+ * @returns {Set<string>}
+ */
+export function projectileOwnRangeKeys(proj) {
+  const out = new Set();
+  for (const b of Array.isArray(proj?.behaviours) ? proj.behaviours : []) {
+    const keys = b?.fields?._effectsAlignToTargetDirection;
+    if (!Array.isArray(keys)) continue;
+    for (const k of keys) {
+      const kk = lc(k);
+      if (kk) out.add(kk);
+    }
+  }
+  return out;
+}
+
+/** The skill's projectiles' owner-aligned range uses (skillPlan): role `range` on the owner, held for the skill. */
+export function alignRangeUses(idx, skill) {
+  const out = [];
+  const projs = isObj(idx?.projectiles) ? idx.projectiles : {};
+  const prefabs = isObj(idx?.prefabs) ? idx.prefabs : {};
+  const seen = new Set();
+  for (const pk0 of Array.isArray(skill?.projectiles) ? skill.projectiles : []) {
+    const pk = lc(pk0);
+    const proj = pk ? projs[pk] : null;
+    if (!isObj(proj)) continue;
+    for (const k of projectileOwnRangeKeys(proj)) {
+      if (seen.has(k) || !prefabs[k]) continue;
+      seen.add(k);
+      out.push({ role: 'range', keys: [k], from: `projectile ${pk}._effectsAlignToTargetDirection` });
+    }
+  }
+  return out;
 }
 
 /**
@@ -1022,7 +1118,10 @@ export function skillProjectile(_idx, plan) {
 }
 
 /** Attack abilities whose `_activeBuffs` sit on the targets an 'atk' names (targetsOf `hit`). */
-const ACTIVE_BUFFS = /^(\w+)\._activeBuffs\b/;
+// 2026-11-18(players: allies show no effect for Haruka S2): `_extraBuffs` is the second buff handed to the *selected targets*,
+// so its carrier is the unit that was hit/healed — same `hit` path as `_activeBuffs` (SkillFx._targetLoop plays it on the
+// _kitHit target). Before, only `_activeBuffs` matched and `_extraBuffs` fell into `none` (nothing played it).
+const ACTIVE_BUFFS = /^(\w+)\.(_activeBuffs|_extraBuffs)\b/;
 
 /**
  * The `targets` entries the client can place (module header): `hit` — carried by an attack ability's `_activeBuffs`, on
@@ -1036,7 +1135,12 @@ export function targetsOf(idx, plan) {
   const out = { status: [], hit: [], none: [] };
   for (const e of plan?.targets || []) {
     const m = ACTIVE_BUFFS.exec(e.from || '');
-    if (m && isAttack(m[1])) out.hit.push(e);
+    // ★ 2026-11-18：_extraBuffs 的携带者由「被选中的目标」决定，与能力类名无关 ——
+    //   遥 S2 的能力是 ActiveOneOfBuffAbility（类名不含 Attack/Heal），以前被 isAttack 挡掉落到 none，
+    //   于是被治疗的友军身上什么都不播。_activeBuffs 仍走原来的 isAttack 判定。
+    const extra = m && m[2] === '_extraBuffs';
+    if (extra) out.hit.push(e);
+    else if (m && isAttack(m[1])) out.hit.push(e);
     else if (generic.has(e.key)) out.status.push(e);
     else out.none.push(e);
   }
@@ -1112,10 +1216,14 @@ export function slotKey(entry, dir) {
 }
 
 /** Every key a plan can play (slots included) — for preloading. */
-export function planKeys(plan) {
+export function planKeys(plan, projs = null) {
   const out = new Set();
   const add = (e) => { if (!e) return; out.add(e.key); for (const s of e.slots || []) if (s) out.add(s); };
-  for (const g of ['start', 'loop', 'end', 'ready', 'range', 'trigger', 'triggers', 'targets']) for (const e of plan?.[g] || []) add(e);
+  // ★ 2026-11-18（维护者：遥 / 塔露拉 / 凛御银灰「还是没有过程特效」）：
+  //   `modeCast` 之前没进这个集合，于是**战斗前预加载漏掉它** —— spawn() 走 pending 路径，
+  //   超过 LATE_START（0.6 s）的一击性特效被直接丢弃（system.js:202）。
+  //   技能施放特效粒子多、体积大，最容易超时，表现就是「开了技能但看不到特效」。
+  for (const g of ['start', 'loop', 'end', 'ready', 'range', 'trigger', 'triggers', 'targets', 'modeCast']) for (const e of plan?.[g] || []) add(e);
   for (const a of plan?.attacks || []) {
     for (const e of [...a.cast, ...a.range, ...(a.aim || [])]) add(e);
     for (const g of a.hit) for (const e of g) add(e);
@@ -1124,6 +1232,19 @@ export function planKeys(plan) {
   for (const g of plan?.each?.hit || []) for (const e of g) add(e);
   for (const e of plan?.pulse || []) add(e);
   for (const e of plan?.cond || []) add(e);
+  // ★ 2026-11-18（银灰 S3 地面范围特效 / 补齐所有干员特效缺失）：
+  //   技能投射物在**到达 / 命中 / 施放**时播放的特效（projectiles[pk].onReached 等）。
+  //   银灰 S3 的地面范围特效 svash2_skill_03_range_01 就挂在 projectile_chr_svash2_s3.onReached 上；
+  //   skillfx.keys 早已通过 p.effects 把它算进预加载，这里让 planKeys 也带上，两处保持一致。
+  if (isObj(projs)) {
+    for (const pk of plan?.projectiles || []) {
+      const p = projs[pk];
+      if (!isObj(p)) continue;
+      for (const f of ['onStart', 'onReached', 'onHit', 'onStop', 'toTargetOnStart', 'toTileOnStart', 'onTrigger', 'onSelect']) {
+        for (const k of p[f] || []) if (typeof k === 'string' && k) out.add(k.toLowerCase());
+      }
+    }
+  }
   return [...out];
 }
 

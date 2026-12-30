@@ -27,10 +27,10 @@
 .lo__bg {
   position: absolute; inset: 0; pointer-events: none;
   background:
-    radial-gradient(70% 90% at 18% 10%, rgba(78, 216, 175, .07), transparent 60%),
+    radial-gradient(70% 90% at 18% 10%, rgba(var(--mint-500-rgb), .07), transparent 60%),
     radial-gradient(60% 70% at 100% 100%, rgba(52, 184, 216, .06), transparent 60%),
-    linear-gradient(rgba(78, 216, 175, .035) 1px, transparent 1px) 0 0 / .6rem .6rem,
-    linear-gradient(90deg, rgba(78, 216, 175, .035) 1px, transparent 1px) 0 0 / .6rem .6rem,
+    linear-gradient(rgba(var(--mint-500-rgb), .035) 1px, transparent 1px) 0 0 / .6rem .6rem,
+    linear-gradient(90deg, rgba(var(--mint-500-rgb), .035) 1px, transparent 1px) 0 0 / .6rem .6rem,
     linear-gradient(180deg, #0f1312, #090b0a);
 }
 /* every layer but the background stacks above it. :where() keeps this at the specificity of the old `.lo > *` (one
@@ -72,7 +72,7 @@
 .lo-note {
   flex: none; display: flex; align-items: center; gap: .08rem; margin: 0; padding: .07rem .36rem;
   font-size: max(.15rem, 10px); color: var(--text-lo);
-  background: linear-gradient(90deg, rgba(78, 216, 175, .08), transparent 70%);
+  background: linear-gradient(90deg, rgba(var(--mint-500-rgb), .08), transparent 70%);
   border-bottom: 1px solid rgba(47, 58, 53, .6);
 }
 .lo-note .icon { width: max(.16rem, 11px); height: max(.16rem, 11px); color: var(--mint-500); flex: none; }
@@ -185,7 +185,7 @@
 .lo-card--t1 { --tc: var(--tier-1); } .lo-card--t2 { --tc: var(--tier-2); } .lo-card--t3 { --tc: var(--tier-3); }
 .lo-card--t4 { --tc: var(--tier-4); } .lo-card--t5 { --tc: var(--tier-5); } .lo-card--t6 { --tc: var(--tier-6); }
 .lo .lo-card:hover { background: rgba(255, 255, 255, .045); border-color: var(--line-3); border-left-color: var(--tc); }
-.lo .lo-card.is-sel { background: linear-gradient(90deg, rgba(78, 216, 175, .1), rgba(78, 216, 175, .02) 60%); border-color: var(--mint-700); border-left-color: var(--tc); box-shadow: 0 0 0 1px var(--mint-500) inset; }
+.lo .lo-card.is-sel { background: linear-gradient(90deg, rgba(var(--mint-500-rgb), .1), rgba(var(--mint-500-rgb), .02) 60%); border-color: var(--mint-700); border-left-color: var(--tc); box-shadow: 0 0 0 1px var(--mint-500) inset; }
 .lo-card button:focus-visible, .lo-card select:focus-visible { outline: 2px solid var(--mint-400); outline-offset: 1px; }
 .lo-card__pick { display: flex; align-items: center; gap: max(.1rem, calc(6px * var(--sp-ui, 1))); min-width: 0; padding: 0; font: inherit; color: inherit; text-align: left; background: none; border: 0; cursor: var(--sp-cursor-pointer, pointer); touch-action: manipulation; }
 .lo-card__art { position: relative; flex: none; width: var(--art); height: var(--art); overflow: hidden; background: #1b201e; border: 1px solid var(--line-2); }
@@ -252,7 +252,7 @@
 .lo-sicon.is-on { border-color: #1ea0ff; }
 /* the selected skill's frame (a 30 × 30 sprite, a 3 px ring to its edges) drawn .05rem outside the icon on every side, square:
    theme.css `img { max-width: 100% }` clamped its width to the icon's while its height grew by .1rem, and `.lo-sicon img`
-   (more specific) made it `cover` — a tall, left-shifted frame with clipped side lines (GitHub #398, PR #399) */
+   (more specific) made it `cover` — a tall, left-shifted frame with clipped side lines (GitHub var(--mint-c31), PR #399) */
 .lo-sicon .lo-sicon__outline { position: absolute; inset: -.05rem; width: calc(100% + .1rem) !important; height: calc(100% + .1rem) !important; max-width: none; object-fit: fill; pointer-events: none; }
 .lo-sicon__ring { position: absolute; inset: -.05rem; border: 2px solid #1ea0ff; pointer-events: none; }
 
@@ -336,7 +336,7 @@
 .lo-skill__name { font-size: max(.19rem, 12px); font-weight: 700; color: var(--text-hi); }
 .lo-skill__tags { display: flex; flex-wrap: wrap; align-items: center; gap: .06rem; }
 .lo-skill__desc { display: block; font-size: max(.15rem, 10px); line-height: 1.55; color: var(--text-md); }
-.lo-sp { padding: .01rem .07rem; font-size: max(.12rem, 9px); font-weight: 700; color: #0b0d0c; background: #9bd26b; }
+.lo-sp { padding: .01rem .07rem; font-size: max(.12rem, 9px); font-weight: 700; color: #0b0d0c; background: var(--mint-c32); }
 .lo-sp--atk { background: #ff9a3c; }
 .lo-sp--def { background: #f5c542; }
 .lo-sp--passive { background: #9aa4a0; }
@@ -498,7 +498,15 @@
 .diy-tag--proto { color: var(--ice-900); background: var(--ice); }
 .diy-tag--own { color: var(--text-on-mint); background: var(--mint-500); }
 .diy-bonds { display: flex; flex-wrap: wrap; gap: .03rem .06rem; }
-.diy-bond { display: inline-flex; align-items: center; gap: .03rem; font-size: max(calc(.12 * var(--t)), 9px); color: var(--text-md); }
+.diy-bond {
+  display: inline-flex; align-items: center; gap: .03rem;
+  /* ★ 2026-11-20（玩家：商店池卡片上的盟约文字看不清）：以前 --text-md 的 9px 小字 + 薄荷色图标，
+     两者不同色又都偏暗。官方约定是「图标与名字同一颜色」（BondGlyph 的 mask 变体就是为此），
+     所以图标改用 mask 取 currentColor，文字提到 --text-hi 并加一点字重；字号不动（有专门的下限规则）。 */
+  font-size: max(calc(.12 * var(--t)), 9px);
+  font-weight: 600;
+  color: var(--text-hi);
+}
 .diy-bond .bglyph, .diy-bond img { width: max(.16rem, 11px); height: max(.16rem, 11px); }
 /* the picker covers the tab: the roster's own list on the left and its detail on the right (screens/loadoutSections.js
    draws the sections; below 1000 px the detail slides over the list like the roster's) */
@@ -527,7 +535,7 @@
 .diy-pick__list { display: grid; grid-template-columns: 1fr; align-content: start; gap: .06rem; }
 .diy-pick__glyph { display: grid; place-items: center; width: 100%; height: 100%; font-size: max(calc(.3 * var(--t)), 18px); color: var(--text-lo); }
 /* a row is a .lo-card (screens/loadout.js RosterRow); only is-sel / is-taken and the 原型 / 已持有 tag are the picker's */
-.diy-opt.is-sel { border-color: var(--mint-500); background: rgba(52, 211, 153, .08); }
+.diy-opt.is-sel { border-color: var(--mint-500); background: rgba(var(--mint-c33-rgb), .08); }
 .diy-opt.is-taken { opacity: .45; cursor: not-allowed; }
 .diy-opt.is-taken .lo-q, .diy-opt.is-taken .lo-cult { opacity: .6; }
 .diy-opt__sub { display: flex; align-items: center; flex-wrap: wrap; gap: .04rem; min-width: 0; }
@@ -679,7 +687,7 @@
 .lo-skin:hover { border-color: var(--line-3); }
 .lo-skin:active { transform: scale(.98); }
 .lo-skin:focus-visible { outline: 2px solid var(--mint-400); outline-offset: 2px; }
-.lo-skin.is-on { color: var(--text-hi); background: linear-gradient(180deg, rgba(78, 216, 175, .14), rgba(78, 216, 175, .02) 75%); border-color: rgba(78, 216, 175, .7); }
+.lo-skin.is-on { color: var(--text-hi); background: linear-gradient(180deg, rgba(var(--mint-500-rgb), .14), rgba(var(--mint-500-rgb), .02) 75%); border-color: rgba(var(--mint-500-rgb), .7); }
 .lo-skin__art {
   position: relative; aspect-ratio: 1 / 2; min-height: max(1.5rem, 32px, calc(130px * var(--sp-ui, 1))); overflow: hidden;
   background: rgba(0, 0, 0, .35); border: 1px solid var(--line);
@@ -1343,4 +1351,25 @@ button.diy-dc__box:disabled { opacity: .4; cursor: var(--sp-cursor-default, defa
 @media (prefers-reduced-motion: reduce) {
   .lo--deck .lo__bg, .lo--deck .lo-top, .lo--deck .lo-top__center, .lo--deck .lo-top__right, .lo--deck .lo-note, .lo--deck .lo-tgroup,
   .lo--deck .lo-idx, .lo--deck .own, .lo--deck .diy { animation: none; }
+}
+
+/* ---- 自选编队：已选但本版数据里没有这张干员卡时，仍显示名字（维护者 2026-12-02）----
+   以前这种槽位整格退回空白「+」，玩家以为没选中（保存其实是成功的）。
+   .diy-ov__add 是 position: relative，名字绝对定位在格子底部，不改变原有布局。 */
+.diy-ov__pickname {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--ch) * .035);
+  padding: 0 calc(var(--ch) * .03);
+  font-size: calc(.11 * var(--t));
+  line-height: 1.15;
+  font-weight: 700;
+  text-align: center;
+  color: #f2c98a;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .85);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }

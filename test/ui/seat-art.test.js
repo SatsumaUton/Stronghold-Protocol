@@ -58,7 +58,16 @@ test('the 自选编队 pool joins the list (#877): backups.diy.ownedPool, named 
       const rec = list.find((c) => c.charId === id);
       assert.equal(rec.name, ops[id].name);
       assert.equal(rec.rarity, ops[id].rarity);
-      assert.equal(rec.assets, undefined, 'no chess record leaked in');
+      // 0.4.2（维护者 2026-12-05：「新干员只看到基础立绘」）：自选/单元里的干员没有 chess 记录，
+      // 名片要画精二立绘——单元自带 *_Golden 贴图时按精锐记录形状带上；没有精二图的保持基础图（无 assets）。
+      const ua = BACKUPS.units?.[id]?.assets;
+      if (ua && (ua.portraitGolden || ua.avatarGolden)) {
+        assert.equal(rec.isGolden, true, `${id}: elite record for its E2 art`);
+        assert.equal(rec.assets.portrait, ua.portraitGolden || ua.portrait);
+        assert.equal(rec.assets.avatar, ua.avatarGolden || ua.avatar);
+      } else {
+        assert.equal(rec.assets, undefined, `${id}: no E2 art, no chess record leaked in`);
+      }
     }
   }
   // a pool id that also has a chess record keeps the chess one (its elite art), never a second entry
@@ -194,7 +203,10 @@ test('room.css: the seat cards and the picker follow 文字大小, no !important
   // (a capped size still follows 文字大小 below the cap — §35.18 review: the room's big button, and on a short screen the
   // seat cards, the top bar's text, the status line, 独立模拟's briefing and the picker's names)
   const STEP_CAP = /^calc\((\d+)px \+ var\(--t-step\)( \/ 2)?\)$/;
-  for (const v of sizes) assert.match(v, /^(calc\(\.\d+ \* var\(--t\)\)|min\(calc\(\.\d+ \* var\(--t\)\), (\.\d+rem|\d+px|calc\(\d+px \+ var\(--t-step\)( \/ 2)?\))\))$/, v);
+  // Upstream's text-fit sizes add a px *floor* (max: never smaller than readable on a phone) and a few em sizes relative
+  // to the parent; both still follow 文字大小. min(...) is the capped form this file's own text-fit fixes use.
+  const SIZED = /^(calc\(\.\d+ \* var\(--t\)\)|\.\d+em|min\(calc\(\.\d+ \* var\(--t\)\), (\.\d+rem|\d+px|calc\(\d+px \+ var\(--t-step\)( \/ 2)?\))\)|max\(calc\(\.\d+ \* var\(--t\)\), (\d+px|calc\(\d+px \* var\(--sp-ui, 1\)\))\))$/;
+  for (const v of sizes) assert.match(v, SIZED, v);
   const caps = sizes.filter((v) => v.startsWith('min('));
   assert.ok(caps.length >= 19, `the GoButton's label, rook and mark, and the short screen's caps (${caps.length})`);
   // the short screen's px caps keep the text readable (11–20 px at 中) and still grow above 中 (+ --t-step, theme.css;
@@ -296,6 +308,21 @@ test('an AI teammate\'s name split for the plate: 「AI·」 + the rest; a numbe
 });
 
 // ---- #877 (DESIGN §37.325): other periods' operators on the cards --------------------------------------------------
+test('自选池里带精二贴图的新干员：名片用 *_2 立绘（0.4.2 莫菲丝只显示基础图的修复）', () => {
+  const BACKUPS2 = { diy: { ownedPool: ['char_4152_morphs'], operators: { char_4152_morphs: { name: '莫菲丝', rarity: 6 } } },
+    units: { char_4152_morphs: { charId: 'char_4152_morphs', name: '莫菲丝', appellation: 'Morpheus', rarity: 6,
+      assets: { avatar: 'char_4152_morphs', avatarGolden: 'char_4152_morphs_2', portrait: 'char_4152_morphs_1', portraitGolden: 'char_4152_morphs_2', spine: 'char_4152_morphs' } } } };
+  const list = cardOperators([], BACKUPS2);
+  assert.equal(list.length, 1);
+  const rec = list[0];
+  assert.equal(rec.isGolden, true);
+  assert.equal(rec.assets.portrait, 'char_4152_morphs_2');
+  assert.equal(rec.assets.avatar, 'char_4152_morphs_2');
+  const m = { chars: { char_4152_morphs: { avatar: '/a/1.png', avatarE2: '/a/2.png', portrait: '/p/1.png', portraitE2: '/p/2.png' } } };
+  assert.equal(chessPortraitUrl(m, rec), '/p/2.png', '名片画精二立绘');
+  assert.equal(chessAvatarUrl(m, rec), '/a/2.png');
+});
+
 test('a 自选编队 pool record carries its appellation from backups.units, so the picker finds it by its code name (#877)', () => {
   const list = cardOperators(CHESS, BACKUPS);
   const kalts = list.find((c) => c.charId === 'char_003_kalts');
@@ -319,12 +346,13 @@ test('rosterOperators: the roster\'s operators the room lacks, as picker records
     const [a, b] = [others[i - 1], others[i]];
     assert.ok(a.rarity > b.rarity || (a.rarity === b.rarity && a.zh.localeCompare(b.zh, 'zh') <= 0), `${a.charId} before ${b.charId}`);
   }
-  // 莫菲丝 is the one 6★ only 第三期下半 lists (自选, golden false); the whole roster still starts at 6★
+  // 莫菲丝 is the one 6★ only 第三期下半 lists (自选); its unit carries golden art, so the roster says golden (0.4.2:
+  // the same E2 the room's own list draws, never E1 in a default room), and the whole roster still starts at 6★
   assert.equal(others[0].charId, 'char_4152_morphs');
   assert.equal(others[0].rarity, 6);
-  assert.equal(others[0].isGolden, false);
+  assert.equal(others[0].isGolden, true);
   assert.equal(rosterOperators(ROSTER)[0].rarity, 6);
-  // a 自选-only operator of another period draws its E1 art (golden false), as in its own period's room
+  // every roster record draws what its row says: golden (E2) or plain (E1)
   const golden = new Map(ROSTER.operators.map((o) => [o.charId, o.golden]));
   for (const c of others) assert.equal(c.isGolden, golden.get(c.charId), c.charId);
   // the art: E2 of the roster's own charId (ui/assetUrls.js reads charId and isGolden, no chess record needed)
@@ -514,4 +542,12 @@ test('cardSkinPlayers: the room\'s seats fill only the operators the match\'s da
   assert.equal(cardSkinPlayers(players, [{ playerId: 'p2', skins: { [SKADI]: `${SKADI}@X` } }], matchOps)[0], players[0]);
   // no data known yet (null): the room fills every gap, as before
   assert.deepEqual(cardSkinPlayers(players, stale, null)[0].skins, stale[0].skins);
+});
+
+test('the 更换立绘 picker is given the room version (a 第三期 room must not read 第二期下半)', () => {
+  const src = readFileSync(path.join(ROOT, 'public/js/screens/room.js'), 'utf8');
+  assert.match(src, /<\$\{CardPicker\}[^>]*roomVersion=\$\{roomVersion\(room\)\}/,
+    'the picker gets the room\'s version, not CardPicker\'s DEFAULT_VERSION');
+  assert.match(src, /本房间版本 · \{version\}[\s\S]{0,160}versionLabel\(version\)/,
+    'the heading labels that version');
 });

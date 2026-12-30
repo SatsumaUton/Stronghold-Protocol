@@ -32,7 +32,7 @@ const unblockable = () => ({ spawn(b, e) { b.addBuff(e, { key: 'ab:unblockable',
 
 /**
  * "受到伤害时开始奔跑，移动速度+N%" (鸭爵 `run.attack@move_speed`): the first damage it takes ⇒ move speed ×(1 + v) for good —
- * PRTS 鸭爵 天赋 "移动速度+400%" for v 4, PRTS 卫戍协议：盟约 下半/PRTS盟约记录 鸭爵 备注 "受伤后移动速度+300%" for the act2 v 3.
+ * PRTS 鸭爵 天赋 "移动速度+400%" for v 4, PRTS Stronghold-Protocol：盟约 下半/PRTS盟约记录 鸭爵 备注 "受伤后移动速度+300%" for the act2 v 3.
  */
 const runWhenHit = (v) => ({ taken(c, b, e, a) { if (a.on || !(v > 0)) return; a.on = true; b.addBuff(e, { key: 'ab:duckRun', persist: true, mods: { moveMul: 1 + v } }); } });
 
@@ -47,7 +47,12 @@ const runWhenHit = (v) => ({ taken(c, b, e, a) { if (a.on || !(v > 0)) return; a
 const times = (artsOnly = false) => ({
   spawn(b, e) {
     const s = Number(e.mods && e.mods.supplyHpMul);
-    setHits(e, e.base.maxHp / (Number.isFinite(s) && s > 0 ? s : 1));
+    // ★ 2026-11-02 维护者定：频次单位的 maxHp 就是「要打几下」，只按 sganggs 的设定吃难度/回合缩放，
+    //   不再叠加房间的「敌人生命倍率」—— 叠加后铜矛头从 90 下变 179 下，玩家打不完。
+    //   e.base.maxHp = 数据血量 × 难度缩放 × 房间倍率，所以这里把房间那一层除掉。
+    const room = Number(b && b.flags && b.flags.enemyHpMul);
+    const undoRoom = Number.isFinite(room) && room > 0 ? room : 1;
+    setHits(e, e.base.maxHp / undoRoom / (Number.isFinite(s) && s > 0 ? s : 1));
     hitCount(b, e, true, artsOnly);
   },
 });

@@ -43,7 +43,7 @@ export function transferAiSeat(lobby, room, applicantId, botId) {
   if (hostView(room)) return transferOnHost(lobby, room, applicantId, botId);
   const m = room.match, session = lobby.registry.byId(applicantId), spectator = room.spectatorOf(applicantId);
   const ps = m?.players?.get(botId), seat = room.seatOf(botId);
-  if (room.aiTakeoverEnabled !== true || room.mode !== 'coop' || room.version !== DEFAULT_VERSION) return fail('AI handover is disabled');
+  if (room.variant === 'tournament' || room.aiTakeoverEnabled !== true || room.mode !== 'coop' || room.version !== DEFAULT_VERSION) return fail('AI handover is disabled');
   if (!session?.connected || !session.ws || !spectator || !ps?.isBot || ps.left || !ps.alive || !seat || m.phase !== 'PREP' || m.ended || m.disposed || m.emergencyFrozen) return fail('AI handover unavailable');
   if (room.modded || m.hosted) return fail('AI handover is unavailable in isolated plugin matches');
   if (lobby.registry.byId(botId)) return fail('AI seat already has a session');
@@ -77,7 +77,7 @@ function bindInheritedSeat(lobby, room, session, conn, applicantId, botId) {
 function transferOnHost(lobby, room, applicantId, botId) {
   const m = room.match, session = lobby.registry.byId(applicantId), spectator = room.spectatorOf(applicantId);
   const seat = room.seatOf(botId);
-  if (room.aiTakeoverEnabled !== true || room.mode !== 'coop' || !hostView(room)) return fail('AI handover is disabled');
+  if (room.variant === 'tournament' || room.aiTakeoverEnabled !== true || room.mode !== 'coop' || !hostView(room)) return fail('AI handover is disabled');
   if (!session?.connected || !session.ws || !spectator || !seat) return fail('AI handover unavailable');
   if (lobby.registry.byId(botId)) return fail('AI seat already has a session');
   const conn = lobby.network?.conns.get(session.ws);
@@ -127,7 +127,7 @@ export function reconcileAiTakeover(lobby, room) {
   let changed = false;
   for (const [id, v] of votes) {
     const applicant = lobby.registry.byId(v.applicantId), bot = m?.players?.get(v.botId);
-    if (room.aiTakeoverEnabled !== true || room.modded || m?.hosted || room.version !== DEFAULT_VERSION
+    if (room.variant === 'tournament' || room.aiTakeoverEnabled !== true || room.modded || m?.hosted || room.version !== DEFAULT_VERSION
       || m !== v.match || m.phase !== 'PREP' || m.round !== v.round || m.ended || m.disposed || m.emergencyFrozen
       || !room.spectatorOf(v.applicantId)?.connected || !applicant?.connected || applicant.roomCode !== room.code
       || !bot?.isBot || !bot.alive || bot.left || Date.now() >= v.expiresAt
@@ -148,7 +148,7 @@ function reconcileWith(lobby, room, view) {
   let changed = false;
   for (const [id, v] of votes) {
     const applicant = lobby.registry.byId(v.applicantId), bot = row(v.botId);
-    if (room.aiTakeoverEnabled !== true || room.modded || !hostView(room)
+    if (room.variant === 'tournament' || room.aiTakeoverEnabled !== true || room.modded || !hostView(room)
       || m !== v.match || view?.phase !== 'PREP' || view?.round !== v.round || view?.ended || view?.disposed || view?.emergencyFrozen
       || !room.spectatorOf(v.applicantId)?.connected || !applicant?.connected || applicant.roomCode !== room.code
       || !bot?.isBot || !bot.alive || bot.left || Date.now() >= v.expiresAt
@@ -184,6 +184,7 @@ function afterReconcile(lobby, room, rec) {
 
 export function aiTakeover(lobby, session, msg) {
   const room = lobby.roomOf(session);
+  if (room?.variant === 'tournament') return fail('AI handover is disabled in tournament rooms');
   if (hostView(room)) return aiTakeoverOnHost(lobby, session, room, msg);
   if (room && reconcileAiTakeover(lobby, room)) lobby.broadcastState(room);
   return aiTakeoverInProcess(lobby, session, msg);
@@ -191,7 +192,7 @@ export function aiTakeover(lobby, session, msg) {
 
 function aiTakeoverInProcess(lobby, session, msg) {
   const room = lobby.roomOf(session), m = room?.match;
-  if (!room || room.aiTakeoverEnabled !== true || room.mode !== 'coop' || room.version !== DEFAULT_VERSION || !m || m.hosted || room.modded || m.phase !== 'PREP' || m.ended || m.disposed || m.emergencyFrozen) return fail('AI handover requires preparation in an original-content match');
+  if (!room || room.variant === 'tournament' || room.aiTakeoverEnabled !== true || room.mode !== 'coop' || room.version !== DEFAULT_VERSION || !m || m.hosted || room.modded || m.phase !== 'PREP' || m.ended || m.disposed || m.emergencyFrozen) return fail('AI handover requires preparation in an original-content match');
   let votes = pending.get(room); if (!votes) pending.set(room, votes = new Map());
   const sync = () => { snapshot(room, votes); lobby.broadcastState(room); };
   if (msg.t === 'room.aiRequest') {
@@ -232,7 +233,7 @@ function aiTakeoverOnHost(lobby, session, room, msg) {
 
 function decideOnHost(lobby, session, room, msg, view) {
   const m = room.match;
-  if (room.aiTakeoverEnabled !== true || room.mode !== 'coop' || !hostView(room) || !m || !view || view.phase !== 'PREP' || view.ended || view.disposed || view.emergencyFrozen) {
+  if (room.variant === 'tournament' || room.aiTakeoverEnabled !== true || room.mode !== 'coop' || !hostView(room) || !m || !view || view.phase !== 'PREP' || view.ended || view.disposed || view.emergencyFrozen) {
     return fail('AI handover requires preparation in an original-content match');
   }
   let votes = pending.get(room); if (!votes) pending.set(room, votes = new Map());

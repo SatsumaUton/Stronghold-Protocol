@@ -46,12 +46,13 @@ import { POTENTIAL_DEFAULT, CULTIVATE_DEFAULT } from '../../../shared/potential.
 import { ruleOption } from '../../../shared/plugins/rules.js';
 import { OWNERSHIP_PREF, parseStoredOwnership, parseStoredOwnershipChars, toStoredOwnership, toStoredOwnershipV1, cleanIds, sanitizeNotOwned,
   notOwnedView, rebaseChars } from './ownershipModel.js';
-import { parseStoredDiy, toStoredDiy, cleanPicks, sanitizeDiyPicks, diyPrefKey } from './diyModel.js';
+import { parseStoredDiy, parseStoredDiyState, toStoredDiy, cleanPicks, sanitizeDiyPicks, diyPrefKey } from './diyModel.js';
+import { DIY_CLEARED } from '../../../shared/diy.js';
 import { skinsStore, SKINS_KEY, SKINS_SYNC_KEY, parseStoredSkins } from './skins.js';
 import { cardStore, CARD_KEY, CARD_SYNC_KEY, cardOperators } from './seatArt.js';
 import { CARD_ROSTER, parseCardRoster } from '../../../shared/cardRoster.js';
 import { needsContent, serverDefaultVersion } from '../versions.js';
-import { DEFAULT_VERSION } from '../../../shared/versions.js';
+import { DEFAULT_VERSION, versionById } from '../../../shared/versions.js';
 import { toast } from './toasts.js';
 import { t, N_ } from '../../../shared/i18n.js';
 
@@ -67,8 +68,20 @@ const legacyNotOwned = (() => { if (storedOwnership?.v === 2) return null; const
 function readStoredOps() {
   try { return parseStoredOps(storedLoadout); } catch { return {}; }
 }
-function readStoredDiy(version = DEFAULT_VERSION) {
-  try { return parseStoredDiy(loadPref(diyPrefKey(version), null)); } catch { return {}; }
+export function readStoredDiy(version = DEFAULT_VERSION) {
+  const read = (v) => { try { return loadPref(diyPrefKey(v), null); } catch { return null; } };
+  const picksOf = (raw) => { try { return parseStoredDiy(raw); } catch { return {}; } };
+  const ownRaw = read(version);
+  const own = picksOf(ownRaw);
+  // 维护者 2026-11-18：「我清理掉了自选干员，但是为什么我一刷新他又出现了」。
+  // 以前这里只看「本版有没有 picks」，空表就等于「没配过」→ 回退默认版本（第二期下半），
+  // 于是清空后一刷新又回来了。现在以**本版那份设置是否存在**为准：配过（哪怕配成空）就不再回退。
+  // 也只有这样，「在规程里清空」才真的持久（第一次清空时 setDiyPicks 会写下 { v, picks: {} }）。
+  const v = versionById(version);
+  if (!v || v.id === DEFAULT_VERSION) return own;
+  if (ownRaw != null) return own;
+  const base = picksOf(read(DEFAULT_VERSION));
+  return base;
 }
 
 /**
@@ -100,6 +113,14 @@ export const loadoutStore = createStore({
 
 /** The charKeyMap a view was built from (view object → map): an edit is written back through it. */
 const viewMaps = new WeakMap();
+/**
+ * Views adopted from a `welcome` (`session.loadout` / `session.notOwned`): the entries object / not-owned array → the
+ * content set (`welcome.loadoutCs` / `notOwnedCs`) whose chess ids it holds. A welcome view is **not** the canonical
+ * by-operator setting: it may only be turned into `byChar` / `notOwnedChars` through the map of exactly that content
+ * set (`shownContentCs`), never through 第二期下半's map. Re-keying an act3 room view with the act2 map is the
+ * 2026-12-02 corruption (operator ids swapped, the cloud then refused the result).
+ */
+const adoptedViews = new WeakMap();
 let shownMap = { raw: null, map: null };
 /** charKeyMap of the chess on screen (data.js `chess` as downloaded), or null before it is loaded. */
 export function shownCharMap() {
@@ -107,6 +128,20 @@ export function shownCharMap() {
   if (!raw) return null;
   if (shownMap.raw !== raw) shownMap = { raw, map: charKeyMap([...buildIndex('chess', raw).values()]) };
   return shownMap.map;
+}
+/**
+ * The content set the page's chess data belongs to: the room's / version's loaded set id, or the server's own files
+ * (its vanilla cs, `store.content.vanilla`) — the same id `welcome.loadoutCs` / `notOwnedCs` names.
+ * @returns {string|null}
+ */
+function shownContentCs() {
+  try { const id = data.contentId(); if (id) return id; } catch { /* ignore */ }
+  const s = store.get();
+  return s && s.content && typeof s.content.vanilla === 'string' ? s.content.vanilla : null;
+}
+/** Whether an adopted welcome view names the chess ids of the data on screen (so `shownCharMap` is its map). */
+function viewIsShown(cs) {
+  return cs != null && shownContentCs() === cs;
 }
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -119,6 +154,20 @@ export function refreshViews({ target = loadoutStore } = {}) {
   const s = target.get();
   const patch = {};
   const map = shownCharMap();
+  /**
+   * ★ 2026-12-01（维护者：「干员调配中的甄选干员、皮肤、技能模组变成默认了」）：
+   *   `map` 是**当前屏幕上那份 chess.json** 的 charId↔chessId 映射，而它要等数据加载完才有。
+   *   以前这里在 map 为 null 时**整段跳过**：`entries` / `notOwned` 保持 store 的初始值 `{}`，
+   *   界面读到空表 → 每个干员都回落默认（技能 / 模组 / 潜能全按默认显示），
+   *   看起来就是「设置丢了」。而 `installSettingsViews` 的订阅只在 `chess` / `config`
+   *   **变化**时才重算 —— 若数据在这次订阅之前就已就绪，或者换了版本后 map 短暂为 null，
+   *   视图就再也不会被重算，一直停在空表上。
+   *
+   *   两处一起修：
+   *   ① 拿不到 map 时**保持已有视图不动**（不要用空表覆盖，也不要停在初始空表）；
+   *   ② 数据一就绪就必定重算一次 —— 下面 installSettingsViews 里的 ready 轮询负责兜底，
+   *      保证「换设备 / 换版本 / 数据晚到」这三种情况下最终都会算出正确视图。
+   */
   if (map && s.byChar) {
     const view = entriesView(s.byChar, map);
     if (!same(view, s.entries)) patch.entries = view;
@@ -191,24 +240,55 @@ export function migrateSettings({ fetch: doFetch, target = loadoutStore } = {}) 
   const s = target.get();
   if (s.byChar && s.notOwnedChars) return Promise.resolve(true);
   if (migration) return migration;
-  migration = loadDefaultCharMap(doFetch ? { fetch: doFetch } : {}).then((map) => {
-    migration = null;
-    if (!map) return false;
-    const cur = target.get();
-    const charOf = (id) => map.toChar.get(id);
-    const patch = {};
-    if (!cur.byChar) {
-      patch.byChar = entriesToChar(cur.entries, charOf, ownChessOf(map));
-      storeLoadout(patch.byChar, cur.ops);
-    }
-    if (!cur.notOwnedChars) {
-      patch.notOwnedChars = cleanIds(cur.notOwned.filter(ownChessOf(map)).map(charOf).filter(Boolean));
-      storeOwnership(patch.notOwnedChars);
-    }
-    target.set(patch);
-    if (target === loadoutStore) refreshViews({ target });
-    return true;
-  });
+  migration = (async () => {
+    try {
+      // 第二期下半's map is fetched only for a real v1 store — a welcome view never waits for (nor uses) it.
+      let defMap;
+      const needDefault = () => {
+        if (!defMap) defMap = loadDefaultCharMap(doFetch ? { fetch: doFetch } : {});
+        return defMap;
+      };
+      const cur = target.get();
+      const patch = {};
+      if (!cur.byChar) {
+        const viewCs = adoptedViews.get(cur.entries);
+        if (viewCs !== undefined) {
+          // ★ welcome 的会话视图：只按**它自己那个内容集**的映射还原（就是屏幕上这份数据时才是它的映射）。
+          //   屏幕上不是它时，宁可留着等（换设备后云端/房间数据到了再还原），也绝不用第二期下半的映射去猜。
+          const map = viewIsShown(viewCs) ? shownCharMap() : null;
+          if (map) {
+            patch.byChar = entriesToChar(cur.entries, (id) => map.toChar.get(id), ownChessOf(map));
+            adoptedViews.delete(cur.entries);
+          }
+        } else {
+          const map = await needDefault();
+          if (!map) return false;
+          patch.byChar = entriesToChar(cur.entries, (id) => map.toChar.get(id), ownChessOf(map));
+        }
+      }
+      if (!cur.notOwnedChars) {
+        const viewCs = adoptedViews.get(cur.notOwned);
+        if (viewCs !== undefined) {
+          const map = viewIsShown(viewCs) ? shownCharMap() : null;
+          if (map) {
+            patch.notOwnedChars = cleanIds(cur.notOwned.filter(ownChessOf(map)).map((id) => map.toChar.get(id)).filter(Boolean));
+            adoptedViews.delete(cur.notOwned);
+          }
+        } else {
+          const map = await needDefault();
+          if (!map) return false;
+          patch.notOwnedChars = cleanIds(cur.notOwned.filter(ownChessOf(map)).map((id) => map.toChar.get(id)).filter(Boolean));
+        }
+      }
+      if (Object.keys(patch).length) {
+        if (patch.byChar !== undefined) storeLoadout(patch.byChar, cur.ops);
+        if (patch.notOwnedChars !== undefined) storeOwnership(patch.notOwnedChars);
+        target.set(patch);
+        if (target === loadoutStore) refreshViews({ target });
+      }
+      return true;
+    } finally { migration = null; }
+  })();
   return migration;
 }
 
@@ -220,6 +300,22 @@ export function installSettingsViews() {
   const off = data.subscribe((name) => { if (name === 'chess' || name === 'config') refreshViews(); });
   void migrateSettings();
   refreshViews();
+  /**
+   * ★ 2026-12-01（维护者：「干员调配中的甄选干员、皮肤、技能模组变成默认了」）：
+   *   视图依赖「屏幕上那份 chess 数据」，而它可能**晚于**这里的订阅才就绪（首屏 / 换版本 / 换到别的
+   *   内容集）。订阅只对「之后的 `chess` 变化」生效，赶不上「订阅前就已存在、但 `getRaw` 当时还是空」
+   *   这种情况 —— 那一次 `refreshViews()` 算不出 `entries`，界面就会一直停在空表（显示默认值）。
+   *   这里补一个轻量轮询：直到 chess 数据真的就绪并成功算出一次视图为止。
+   *   只跑一次、成功后立刻停，不是常驻定时器；`getRaw` 是内存读，代价可忽略。
+   */
+  let tries = 0;
+  const readyTick = () => {
+    tries += 1;
+    if (shownCharMap()) { refreshViews(); return; }        // 数据到了：算一次并收工
+    if (tries >= 60) return;                               // 约 30 秒还拿不到就不再轮询（避免常驻）
+    setTimeout(readyTick, 500);
+  };
+  if (!shownCharMap()) setTimeout(readyTick, 500);
   return off;
 }
 
@@ -229,7 +325,11 @@ function charOfFor(map, lookup) {
 }
 
 function persistLoadout(s) {
-  if (s.byChar) storeLoadout(s.byChar, s.ops); else savePref(LOADOUT_PREF, toStoredV1(s.entries, s.ops));
+  if (s.byChar) { storeLoadout(s.byChar, s.ops); return; }
+  // A welcome view is never a v1 store: writing it back (and later re-keying it through 第二期下半's map) is exactly
+  // the 2026-12-02 corruption. It is persisted only once it has been converted to by-operator for the data on screen.
+  if (adoptedViews.has(s.entries)) return;
+  savePref(LOADOUT_PREF, toStoredV1(s.entries, s.ops));
 }
 
 /**
@@ -244,6 +344,19 @@ export function setEntries(entries, { base, lookup } = {}) {
   const s = loadoutStore.get();
   const from = base || s.entries;
   if (!s.byChar) {
+    const viewCs = adoptedViews.get(from);
+    if (viewCs !== undefined) {
+      // ★ welcome 的会话视图：只能经**显示这份数据时**的映射变成按干员的设置；不是它时绝不落盘（更不写成 v1）。
+      const map = viewIsShown(viewCs) ? shownCharMap() : null;
+      if (!map) { adoptedViews.set(next, viewCs); loadoutStore.set({ entries: next }); return; }
+      const baseByChar = entriesToChar(from, (id) => map.toChar.get(id), ownChessOf(map));
+      adoptedViews.delete(from);
+      const byChar = rebaseByChar(baseByChar, from, next, charOfFor(map, lookup));
+      storeLoadout(byChar, s.ops);
+      if (from === s.entries) viewMaps.set(next, map);
+      loadoutStore.set({ entries: next, byChar });
+      return;
+    }
     // a v1 store still waiting for its migration: by chess id, as before
     savePref(LOADOUT_PREF, toStoredV1(next, s.ops));
     loadoutStore.set({ entries: next });
@@ -333,6 +446,18 @@ export function setNotOwned(list, { base, lookup } = {}) {
   const s = loadoutStore.get();
   const from = base || s.notOwned;
   if (!s.notOwnedChars) {
+    const viewCs = adoptedViews.get(from);
+    if (viewCs !== undefined) {
+      const map = viewIsShown(viewCs) ? shownCharMap() : null;
+      if (!map) { adoptedViews.set(next, viewCs); loadoutStore.set({ notOwned: next }); return; }
+      const baseChars = cleanIds(from.filter(ownChessOf(map)).map((id) => map.toChar.get(id)).filter(Boolean));
+      adoptedViews.delete(from);
+      const chars = rebaseChars(baseChars, from, next, charOfFor(map, lookup));
+      storeOwnership(chars);
+      if (from === s.notOwned) viewMaps.set(next, map);
+      loadoutStore.set({ notOwned: next, notOwnedChars: chars });
+      return;
+    }
     savePref(OWNERSHIP_PREF, toStoredOwnershipV1(next));
     loadoutStore.set({ notOwned: next });
     return;
@@ -362,11 +487,55 @@ export function applyOwnershipImport(list, lookup) {
   return { applied: clean.length, dropped: Math.max(0, asked - clean.length) };
 }
 
-/** Replace the stored 自选编队 picks of the version on screen (its own key: diyModel.js diyPrefKey; the sync picks the change up). */
+/**
+ * Replace the stored 自选编队 picks of the version on screen (its own key: diyModel.js diyPrefKey; the sync picks the change up).
+ *
+ * ★ 2026-11-18（维护者：「规程里明明没设自选，却还显示自选 1」）：
+ *   非默认版本的自选是「本版没配就回退默认版本、两边都有则逐槽合并」的（readStoredDiy 与
+ *   shared/diy.js:pickDiyFor 同口径）。于是**在本版清空一个槽位会回退成默认版本的值** ——
+ *   玩家在规程里点了清空，徽章还是 1，因为那份来自第二期下半。
+ *   shared/diy.js 的注释里已经写明「要彻底清空，把默认版本那一格也清掉」，这里把它**自动做掉**：
+ *   清空某个槽位时，如果默认版本那一格与它相同，就把默认版本那格也删掉，再各自保存。
+ *   不是「没设过」而是「设成空」的区分需要墓碑字段，那要改协议；先按服务端文档的口径处理。
+ */
 export function setDiyPicks(picks) {
   const next = cleanPicks(picks);
-  try { savePref(diyPrefKey(loadoutStore.get().diyVersion), toStoredDiy(next)); } catch { /* private mode: the session keeps it */ }
+  const s = loadoutStore.get();
+  const version = s.diyVersion;
+  const prev = s.diy || {};
+  try {
+    const ownKey = diyPrefKey(version);
+    // ★ 墓碑（维护者 2026-11-18）：把「这次被清空」的槽位累计进本版的 cleared，一起存下来并随 room.diy 上报。
+    //   没有它，「清空」与「从没设过」不可区分 —— 服务端/客户端都会回退成第二期下半那一份，
+    //   玩家只能把第二期下半也删掉才正常（维护者实测）。
+    const prevState = (() => { try { return parseStoredDiyState(loadPref(ownKey, null)); } catch { return { picks: {}, cleared: [] }; } })();
+    const cleared = new Set(prevState.cleared);
+    for (const slotId of Object.keys(prev)) if (!next[slotId]) cleared.add(slotId);
+    for (const slotId of Object.keys(next)) cleared.delete(slotId);   // 重新填上 = 不再是墓碑
+    savePref(ownKey, toStoredDiy(next, [...cleared]));
+    // 兼容旧客户端：被清掉且与默认版本**同一份**的槽位，也顺手把默认版本那格删掉。
+    if (versionById(version) && versionById(version).id !== DEFAULT_VERSION) {
+      const baseKey = diyPrefKey(DEFAULT_VERSION);
+      if (baseKey !== ownKey) {
+        const base = (() => { try { return parseStoredDiy(loadPref(baseKey, null)); } catch { return {}; } })();
+        let touched = false;
+        for (const slotId of Object.keys(prev)) {
+          if (next[slotId]) continue;                       // 这个槽位没被清空
+          if (!base[slotId]) continue;                      // 默认版本本来就没有
+          if (JSON.stringify(base[slotId]) !== JSON.stringify(prev[slotId])) continue; // 不是同一份
+          delete base[slotId];
+          touched = true;
+        }
+        if (touched) savePref(baseKey, toStoredDiy(base));
+      }
+    }
+  } catch { /* private mode: the session keeps it */ }
   loadoutStore.set({ diy: next });
+}
+
+/** 本版设置里记下的墓碑（随 room.diy 上报，`picks[DIY_CLEARED]`）。 */
+export function readDiyCleared(version = loadoutStore.get().diyVersion) {
+  try { return parseStoredDiyState(loadPref(diyPrefKey(version), null)).cleared; } catch { return []; }
 }
 
 /**
@@ -436,7 +605,7 @@ export function canSendSettings({ store: app = store, content = appContentSet, c
  * content change only when the payload changed (a version switch or a room's arrival then spends no heavy-message budget
  * on them).
  */
-function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, field, prepare, lockedText, tag, content = appContentSet, gate = null, app = store, seatBound = true }) {
+function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, field, prepare, lockedText, tag, content = appContentSet, gate = null, hold = null, extra = null, app = store, seatBound = true }) {
   const T = timers || { setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms), clearTimeout: (id) => globalThis.clearTimeout(id) };
   // (`lockedText` is a msgid: the toast is translated when it shows — docs/I18N.md)
   const tell = notify || ((text) => toast(t(text), 'warn'));
@@ -467,9 +636,17 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
     // the data the server checks against is not on the page (yet): the content's arrival sends it (DESIGN §35.23)
     if (!(gate || canSendSettings)({ store: app, content })) { gated = true; setState('idle'); return; }
     gated = false;
+    // a welcome view whose content set is not the data on screen: it cannot be checked against this data, so never
+    // send it (that would file another version's chess ids under this one). Held until its own content arrives.
+    if (hold && hold()) { gated = true; setState('idle'); return; }
     const preparing = revision;
+    // ★ 本服 2026-11-01：这一次推送是不是玩家自己改出来的。`edited` 只在 store **真的变了**时置 true
+    // （下面 subscribe 的 `s[k] !== prev[k]`）——welcome 重新握手、内容集变化、RATE 重试这些重发都不是编辑。
+    // 用它把「玩家主动取消掉最后一个皮肤」和「本地被清空、一个都没有」区分开：前者要推（否则云端清不掉），
+    // 后者不推（否则清一次浏览器数据就把云端覆盖成空，2026-11-01 的 skins 事故）。
+    const fromEdit = edited;
     try {
-      const payload = await prepare();
+      const payload = await prepare(fromEdit);
       // a newer edit or welcome happened while prepare awaited chess/backups: do not send, and do not touch the
       // sync state that newer flush owns (an older skill must not overwrite a restore-defaults)
       if (disposed || preparing !== revision) return;
@@ -484,7 +661,7 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
       pendingJson = json;
       setState('sending');
       try {
-        await net.request(msgType, field ? { [field]: payload } : payload);
+        await net.request(msgType, field ? { [field]: payload, ...(extra ? extra() : {}) } : payload);
         if (my !== seq) return;
         pendingJson = null;
         lastSent = json;
@@ -508,7 +685,74 @@ function installPrefSync({ net, timers, target, notify, key, stateKey, msgType, 
     }
   }
 
-  const offWelcome = net.on('welcome', () => { revision++; lastSent = null; pendingJson = null; seq++; schedule(50); });
+  /**
+   * ★ 2026-12-02（玩家：换到另一台已登录的设备，打开物资调配处看到的还是本机配置）：
+   *   服务端把本账号已保存的设置随 welcome 下发（server/net.js）。
+   *   这里把它采用到本地 store —— 这是跨设备同步此前缺的「拉取」那一半
+   *   （installPrefSync 过去只做「编辑 → 推送」）。
+   *   只采用服务端确实带了值的那几项；采用后**不立刻反推回服务端**，
+   *   避免「刚拉下来又推上去」的无谓流量。
+   * @param {any} msg @returns {boolean} 是否采用了任何一项
+   */
+  function __spAdoptFromWelcome(msg) {
+    if (!msg || typeof msg !== 'object') return false;
+    // msgType → [welcome 上的字段名, store 键, 规整函数]（字段名以 shared/protocol.js 为准）
+    const MAP = {
+      'room.loadout': [['loadout', 'entries', (v) => (v && typeof v === 'object' ? v : {})], ['ops', 'ops', (v) => (v && typeof v === 'object' ? v : {})]],
+      'room.ownership': [['notOwned', 'notOwned', (v) => (Array.isArray(v) ? v : [])]],
+      'room.diy': [['picks', 'diy', (v) => (v && typeof v === 'object' ? v : {})]],
+      'room.card': [['card', null, (v) => v]],
+      'room.skins': [['skins', 'skins', (v) => (v && typeof v === 'object' ? v : {})]],
+    };
+    const specs = MAP[msgType] || [];
+    let adopted = false;
+    /**
+     * ★ 2026-12-03（玩家 12：保存的干员调配设置被还原）：
+     *   welcome 带的是**这一局 / 这一内容版本的视图**（session.loadout 是按棋盘 id 的那份），
+     *   不是账号按干员保存的设置（`byChar`）。以前这里无条件 `byChar = null`，于是下一次
+     *   持久化就把这份缩减后的视图当成整份设置写回（v1），再经 migrateSettings 用
+     *   「第二期下半」的 chess 映射重建 —— 跨版本（规程 / 深渊回响）的棋盘 id 会串到别的
+     *   干员上、条目也会变少，服务端 `/api/prefs/loadout` 的 mass_removal_guard 于是 409，
+     *   而客户端 409 处理又把云端旧值写回 localStorage —— 玩家看到的就是「被还原」。
+     *   已经有一份按干员的设置（来自 localStorage / 账号云端 pullPrefs）时，它是权威：
+     *   welcome 的视图不采用，`entries` 由 refreshViews 从 byChar 重算。
+     */
+    const hasCanonicalByChar = () => {
+      const byChar = target.get().byChar;
+      return !!byChar && Object.keys(byChar).length > 0;
+    };
+    for (const [field2, storeKey, clean] of specs) {
+      const v = msg[field2];
+      if (v === undefined || v === null) continue;
+      // card 的 welcome 字段叫 card、store 键是 CARD_KEY（= 'card'）
+      const k = storeKey || field2;
+      if (k === 'entries' && hasCanonicalByChar()) continue; // 权威设置优先，别用会话视图覆盖
+      const patch = {};
+      const value = clean(v);
+      patch[k] = value;
+      if (k === 'entries') {
+        patch.byChar = null;                             // 只有没有权威设置时，才用服务端视图重建
+        // ★ 记下这份视图是按**哪个内容集**的棋盘 id 存的：只有屏幕上就是那个内容集时，
+        //   才能用它的映射还原成 byChar；否则保持视图、推迟，绝不用默认版本的映射去猜。
+        adoptedViews.set(value, typeof msg.loadoutCs === 'string' ? msg.loadoutCs : null);
+      }
+      if (k === 'notOwned') {
+        patch.notOwnedChars = null;
+        adoptedViews.set(value, typeof msg.notOwnedCs === 'string' ? msg.notOwnedCs : null);
+      }
+      target.set(patch);
+      adopted = true;
+    }
+    return adopted;
+  }
+
+  const offWelcome = net.on('welcome', (msg) => {
+    const adopted = __spAdoptFromWelcome(msg);
+    revision++; lastSent = null; pendingJson = null; seq++;
+    // 刚采用了服务端的值：本地已等于云端，这一轮不推送
+    if (adopted) { edited = false; setState('synced'); return; }
+    schedule(50);
+  });
   const keys = Array.isArray(key) ? key : [key];
   const offStore = target.subscribe((s, prev) => {
     if (keys.some((k) => s[k] !== prev[k])) { revision++; edited = true; schedule(); }
@@ -570,6 +814,12 @@ export function installLoadoutSync({ net, getChessReady, getBackupsReady, lookup
   return installPrefSync({
     net, timers, target, notify, content, app, gate, key: ['entries', 'ops'], stateKey: 'sync', msgType: 'room.loadout', field: null, tag: 'loadout',
     lockedText: N_('本局的干员调配已锁定，修改将在下一局生效'),
+    // a welcome view is only sendable once the page shows the content set whose chess ids it holds (the check above)
+    hold: () => {
+      if (target !== loadoutStore) return false;
+      const cs = adoptedViews.get(target.get().entries);
+      return cs !== undefined && !viewIsShown(cs);
+    },
     async prepare() {
       // by operator (DESIGN §35.23): a v1 store migrates first; the view is rebuilt for the data on screen
       if (target === loadoutStore) { await migrateSettings(); await ready(); refreshViews(); }
@@ -616,6 +866,12 @@ export function installOwnershipSync({ net, timers, target = loadoutStore, notif
   return installPrefSync({
     net, timers, target, notify, content, app, gate, key: 'notOwned', stateKey: 'ownSync', msgType: 'room.ownership', field: 'notOwned', tag: 'ownership',
     lockedText: N_('干员持有是局外设置，修改将在下一局生效'),
+    // a welcome's not-owned list is only sendable once the page shows the content set whose chess ids it holds
+    hold: () => {
+      if (target !== loadoutStore) return false;
+      const cs = adoptedViews.get(target.get().notOwned);
+      return cs !== undefined && !viewIsShown(cs);
+    },
     async prepare() {
       if (target === loadoutStore) {
         await migrateSettings();
@@ -657,9 +913,18 @@ export function installSkinsSync({ net, timers, target = skinsStore, notify, con
   return installPrefSync({
     net, timers, target, notify, content, app, gate, seatBound: false, key: SKINS_KEY, stateKey: SKINS_SYNC_KEY, msgType: 'room.skins', field: 'skins', tag: 'skins',
     lockedText: N_('这台服务器不接受皮肤选择，只有本机保存'),
-    async prepare() {
+    async prepare(fromEdit) {
       const all = parseStoredSkins(target.get()[SKINS_KEY]);
-      if (!Object.keys(all).length) return all; // nothing to filter: no data download for it
+      // ★ 本服 2026-11-01：一个皮肤选择都没有时，**只有玩家自己刚改出来的**（`fromEdit`，见 installPrefSync
+      // flush 里的 `edited`）才推出去；否则这一次不发（`null`，installPrefSync 记成 'error' 并跳过，不写任何东西）。
+      //
+      // 为什么：以前这里无条件 `return all`（空对象），于是 `welcome` 一来就把 `{}` 推给服务端。玩家清一次
+      // 浏览器数据（localStorage 里的 sp.pref.skins 没了）→ 本地空 → 一登录就把云端的皮肤选择覆盖成空，
+      // 2026-11-01 就是这样丢了 111 个干员的皮肤选择。
+      //
+      // 而 `fromEdit` 为真时的空 map 是另一回事：玩家把最后一个皮肤改回默认（clearSkin），那是主动取消，
+      // 必须推到服务端，否则云端那份永远删不掉、下次 pullPrefs 又把它拉回本地，玩家会以为"改不回来"。
+      if (!Object.keys(all).length) return fromEdit ? all : null;
       const ids = await operators();
       return ids ? Object.fromEntries(Object.entries(all).filter(([id]) => ids.has(id))) : all;
     },
@@ -765,10 +1030,15 @@ export function installDiySync({ net, timers, target = loadoutStore, notify, con
   const offKitContent = content ? content.subscribe(() => { const l = pickList(); if (l !== target.get().diyKitted) target.set({ diyKitted: l }); }) : null;
   const sync = installPrefSync({
     net, timers, target, notify, content, app, gate, key: 'diy', stateKey: 'diySync', msgType: 'room.diy', field: 'picks', tag: 'diy',
+    // 自选编队按版本分键：把「这一页是哪一版」一起报上去，服务端据此决定写进哪一格。
+    extra: () => ({ version: pageVersion() }),
     lockedText: N_('自选编队是局外设置，修改将在下一局生效'),
     async prepare() {
       if (target === loadoutStore) refreshViews(); // the picks of the version on screen
-      return cleanPicks(target.get().diy);
+      const picks = cleanPicks(target.get().diy);
+      // 墓碑随 picks 一起上报（服务端 checkDiyPicks 抽取后记进该版本的 bucket）。
+      const cleared = readDiyCleared();
+      return cleared.length ? { ...picks, [DIY_CLEARED]: cleared } : picks;
     },
   });
   return { flush: sync.flush, dispose() { offKit?.(); offKitContent?.(); sync.dispose(); } };

@@ -113,12 +113,26 @@ export function flightView(prevVk, vk) {
   };
 }
 
-/** '2d' | '3d' | 'auto' board preference: `?board=` in the page URL (dev), else the view option. */
+/** '2d' | '3d' | 'auto' board preference: `?board=` in the page URL (dev), else the saved board choice, else the view option. */
 export function boardPreference(opt) {
   let q = null;
   try { q = new URLSearchParams(globalThis.location?.search || '').get('board'); } catch { /* no location */ }
   const v = q || opt;
-  return v === '2d' || v === '3d' ? v : 'auto';
+  if (v === '2d' || v === '3d') return v;
+  try {
+    const saved = globalThis.localStorage?.getItem('sp.pref.board');
+    if (saved === '2d' || saved === '3d') return saved;
+  } catch { /* private mode */ }
+  return 'auto';
+}
+
+/**
+ * Whether the 3D board should be used. A low-power device (pure touch, ≤ 4 GB or ≤ 4 cores) falls back to the 2D
+ * atlas only while the choice is automatic ('auto'); an explicit '3d' is never downgraded by lowPower, and '2d'
+ * always wins. `gl3d` is the caller's WebGL2 probe result (render/app.js glStrict || glLax).
+ */
+export function want3dFor(boardPref, lowPower, gl3d) {
+  return boardPref !== '2d' && !(lowPower && boardPref === 'auto') && !!gl3d;
 }
 
 /**

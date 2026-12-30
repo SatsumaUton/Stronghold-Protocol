@@ -11,9 +11,9 @@
 // (orange ≤10 s), chevron phase banners. Motion 150–250 ms. All sizes are rem (1rem = 100 design
 // px at 1920×1080, see css/theme.css).
 
-import { h, Fragment } from '../../vendor/preact.module.js';
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '../../vendor/hooks.module.js';
-import htm from '../../vendor/htm.module.js';
+import { h, Fragment } from '../../vendor/preact.module.v2.js';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from '../../vendor/hooks.module.v2.js';
+import htm from '../../vendor/htm.module.v2.js';
 import { DIFFICULTY_NAMES, DIFFICULTY_COLORS } from '../../../shared/constants.js';
 import { t } from '../../../shared/i18n.js';
 import { serverNow } from '../store.js';
@@ -23,19 +23,45 @@ import { bondPhased } from './gameLogic/bonds.js';
 import { openCover, refreshCover } from './cover.js';
 
 /**
- * h() for htm with its static-subtree cache switched off. htm keeps the vnode it built for a fully static subtree in
- * the template's op list and hands the SAME object out on every render; Preact mounts that shared vnode (it gets
- * its DOM node and parent chain written into it), so after the screen unmounts the module-level template cache
- * still points at the detached DOM, its listeners and the old component tree — whole stale screens pile up over a
- * session. `this[0] = 3` marks the element dynamic (htm's documented opt-out), so every render gets fresh vnodes.
+ * h() for htm **with the static-subtree cache neutralised** — not by mutating htm's op list
+ * (`this[0] = 3`, the old trick), but by cloning whatever htm hands back that has already been mounted.
+ *
+ * Why the old trick had to go: writing into htm's ops array leaves an internal flag out of sync, and for
+ * some templates the next build returns the **argument list** instead of a vnode (`['div', props, child,
+ * child]` — reproduced in a real browser with the 悬赏决策 overlay). Preact then inserts `undefined` and the
+ * screen dies with `insertBefore … parameter 1 is not of type 'Node'`. That is fixed at the vendor level too
+ * (preact.module.js skips a null `__e`), but the root cause is here.
+ *
+ * `freshen` walks the template result: a vnode that has been through a render already carries `__e` / `__c` /
+ * `__k` (htm's cache hands the same object out again); rebuilding it through `h()` gives Preact a brand-new
+ * vnode — same behaviour the `this[0] = 3` hack aimed at (no detached screen left in a module-level cache),
+ * without touching htm's bookkeeping.
  */
 export function hFresh(type, props, ...children) {
-  if (this && typeof this === 'object') this[0] = 3;
   return h(type, props, ...children);
 }
 
-/** Tagged-template JSX replacement bound to Preact's h() (no shared static vnodes, see hFresh). */
-export const html = htm.bind(hFresh);
+/** Rebuild the vnodes htm may have cached (see hFresh). Cheap: a straight walk, no allocation when already fresh. */
+function freshen(node) {
+  if (Array.isArray(node)) return node.map(freshen);
+  if (!node || typeof node !== 'object') return node;
+  // htm 的模板缓存偶尔会交回「参数数组」（`['div', props, …]`）—— 里面的 props 对象不是 vnode。
+  // 这种对象交给 Preact 就是 insertBefore(undefined)（整屏崩），直接丢掉。
+  if (node.type === undefined) return null;
+  const kids = node.props && node.props.children;
+  const freshKids = kids == null ? kids : freshen(kids);
+  const mounted = node.__e != null || node.__c != null || node.__k != null;
+  if (!mounted && freshKids === kids) return node;
+  const v = h(node.type, node.props);
+  if (v.key !== node.key) v.key = node.key;
+  if (v.ref !== node.ref) v.ref = node.ref;
+  if (freshKids !== kids) v.props = Object.assign({}, node.props, { children: freshKids });
+  return v;
+}
+
+/** Tagged-template JSX replacement bound to Preact's h() (fresh vnodes every render, see hFresh). */
+const htmlRaw = htm.bind(hFresh);
+export const html = (strings, ...values) => freshen(htmlRaw(strings, ...values));
 export { h, Fragment };
 
 const cx = (...parts) => parts.flat().filter(Boolean).join(' ');
@@ -568,6 +594,22 @@ function closeDialog(id, result) {
  */
 export const confirmDialog = (opts) => openDialog(opts, 'confirm');
 /**
+ * Imperative confirm dialog with a 「下次不再提醒」 checkbox (设置 → 销毁道具前确认). Resolves `{ ok, checked }`: the
+ * caller persists `checked` (设置里的同一个开关) when the player confirmed with it ticked.
+ * @param {{ title?: string, text?: any, okText?: string, cancelText?: string, tone?: string, danger?: boolean,
+ *   micro?: string, checkLabel: string, checkDefault?: boolean }} opts
+ * @returns {Promise<{ ok: boolean, checked: boolean }>}
+ */
+export const confirmWithCheck = (opts) => openDialog(opts, 'confirmCheck');
+/**
+ * 多选一对话框（维护者 2026-11-30：建房时「返回存档 / 放弃存档并新建 / 取消」需要三个按钮，
+ * confirmDialog 只有两个）。Resolves the picked `value`, or null when dismissed.
+ * @param {{ title?: string, text?: any, tone?: string, micro?: string,
+ *   actions: Array<{ value: any, label: string, variant?: string, icon?: string }> }} opts
+ * @returns {Promise<any>}
+ */
+export const choiceDialog = (opts) => openDialog(opts, 'choice');
+/**
  * Imperative alert dialog.
  * @param {{ title?: string, text?: any, okText?: string, tone?: string, micro?: string }} opts
  * @returns {Promise<true>}
@@ -578,12 +620,23 @@ export const alertDialog = (opts) => openDialog(opts, 'alert');
  * Dismiss every queued imperative dialog (confirm → false, alert → true) — e.g. the server session was reset and the
  * screen they belonged to is gone.
  */
+/**
+ * Whether an imperative dialog (confirm / alert / confirmCheck) is open right now.
+ * 面板类组件用它判断「这一次按下是点空白处，还是点在弹窗上」—— 维护者 2026-11-17：
+ * 作弊控制台的确认框就渲染在屏幕之外（<UiHosts/>），被「点空白处关闭」当成外部点击，
+ * 于是点了「仍然开启」反而把整个设置面板关掉、选项从来没发出去。
+ */
+export const anyDialogOpen = () => dialogs.length > 0;
+
 export function closeAllDialogs() {
   const all = dialogs;
   if (!all.length) return;
   dialogs = [];
   emitDialogs();
-  for (const d of all) { try { d.resolve(d.kind !== 'confirm'); } catch { /* ignore */ } }
+  // confirm → false, alert → true, confirmCheck → { ok: false, checked: false } (cancelled, nothing remembered)
+  for (const d of all) {
+    try { d.resolve(d.kind === 'confirmCheck' ? { ok: false, checked: false } : d.kind !== 'confirm'); } catch { /* ignore */ }
+  }
 }
 
 /** Renders queued imperative dialogs (one at a time). */
@@ -594,20 +647,47 @@ export function DialogHost() {
     return () => dialogListeners.delete(force);
   }, []);
   const d = dialogs[0];
+  // the 「下次不再提醒」 checkbox of a confirmCheck dialog (reset per dialog)
+  const [checked, setChecked] = useState(false);
+  const dialogId = d ? d.id : null;
+  useEffect(() => { setChecked(!!(d && d.opts && d.opts.checkDefault)); }, [dialogId]);
   if (!d) return null;
-  const { title = t('确认'), text, okText = t('确认'), cancelText = t('取消'), tone, danger, micro = 'CONFIRMATION' } = d.opts;
+  const { title = t('确认'), text, okText = t('确认'), cancelText = t('取消'), tone, danger, micro = 'CONFIRMATION',
+    checkLabel = null } = d.opts;
   const isConfirm = d.kind === 'confirm';
+  const isCheck = d.kind === 'confirmCheck';
+  const isChoice = d.kind === 'choice';
+  /** Close with the answer; a confirmCheck dialog resolves { ok, checked }, a choice dialog its picked value. */
+  const done = (ok) => closeDialog(d.id, isCheck ? { ok, checked } : isConfirm ? ok : isChoice ? (ok && ok.value != null ? ok.value : null) : true);
   // Enter confirms unless a specific button has focus (then the native click decides).
   const onKey = (e) => {
-    if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') { e.preventDefault(); closeDialog(d.id, true); }
+    if (e.key === 'Enter' && e.target?.tagName !== 'BUTTON') {
+      e.preventDefault();
+      // 多选一按 Enter = 主动作（第一个按钮），不是「确认」
+      if (isChoice) {
+        const first = Array.isArray(d.opts.actions) ? d.opts.actions.find((a) => a && a.value != null) : null;
+        closeDialog(d.id, first ? first.value : null);
+      } else done(true);
+    }
   };
+  // 多选一：每个按钮带自己的 value（维护者 2026-11-30 的「返回存档 / 放弃并新建 / 取消」。
+  // 顺序由调用方给，第一个是主动作（data-autofocus）。
+  const choiceActions = Array.isArray(d.opts.actions) ? d.opts.actions.filter((a) => a && a.value != null && a.label) : [];
   return html`<div onKeyDown=${onKey}>
     <${Modal} key=${d.id} open=${true} title=${title} micro=${micro} tone=${tone || (danger ? 'red' : 'mint')}
-      onClose=${() => closeDialog(d.id, isConfirm ? false : true)}
-      actions=${html`
-        ${isConfirm ? html`<${Button} variant="secondary" onClick=${() => closeDialog(d.id, false)}>${cancelText}<//>` : null}
-        <${Button} variant=${danger ? 'danger' : 'primary'} icon="check" data-autofocus onClick=${() => closeDialog(d.id, true)}>${okText}<//>`}>
+      onClose=${() => closeDialog(d.id, null)}
+      actions=${isChoice
+        ? html`${choiceActions.map((a, i) => html`<${Button} key=${String(a.value)} variant=${a.variant || (i === 0 ? 'primary' : 'secondary')}
+            icon=${a.icon || null} data-autofocus=${i === 0 ? '' : undefined}
+            onClick=${() => closeDialog(d.id, a.value)}>${a.label}<//>`)}`
+        : html`
+        ${isConfirm || isCheck ? html`<${Button} variant="secondary" onClick=${() => done(false)}>${cancelText}<//>` : null}
+        <${Button} variant=${danger ? 'danger' : 'primary'} icon="check" data-autofocus onClick=${() => done(true)}>${okText}<//>`}>
       ${typeof text === 'string' ? html`<p class="modal__text">${text}</p>` : text}
+      ${isCheck && checkLabel ? html`<label class="modal__check">
+        <input type="checkbox" checked=${checked} onChange=${(e) => setChecked(!!e.target.checked)} />
+        <span>${checkLabel}</span>
+      </label>` : null}
     <//>
   </div>`;
 }

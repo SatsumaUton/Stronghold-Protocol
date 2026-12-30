@@ -31,15 +31,21 @@ export const HARMONY_BOND = 'maniShip';
 export const DEPUTY_BOND = 'deputShip';
 
 /**
- * Bonds of a chess piece: own bonds ∪ bonds granted by 变形同构体 pairings.
+ * Bonds of a chess piece: own bonds ∪ bonds granted by 变形同构体 pairings ∪ `extra` (a 「盟约投影」 bond).
  * @param {import('./gamedata.js').GameData} gd
  * @param {{ id: string, items?: Array<{ id: string }> }} piece
  * @param {Record<string, string>|null} [rules] the room's rule switches; omitted keeps the official pairing
+ * @param {string|null} [extra] a bond this piece counts as a member of without carrying it (盟约投影)
  * @returns {string[]}
  */
-export function pieceBonds(gd, piece, rules = null) {
+export function pieceBonds(gd, piece, rules = null, extra = null) {
   const c = gd.chess(piece.id);
   const out = c && Array.isArray(c.bonds) ? c.bonds.slice() : [];
+  // 「盟约投影」（深渊回响）：拿到投影之后，这个玩家的**每一名**干员都**真的**算那条核心盟约的成员 ——
+  // 和「变形同构体 + 对应核心盟约道具」达到的状态完全一样（维护者 2026-11-08）。
+  // 必须放在下面「没有装备就提前返回」**之前**：投影与装备无关，漏了它没有装备的干员就吃不到投影
+  // （metaBonds → ctx.pieceBonds 读的是这个函数，「获得时：自身所属盟约+N」会失灵）。
+  if (typeof extra === 'string' && extra && gd.bond(extra) && !out.includes(extra)) out.push(extra);
   const items = Array.isArray(piece.items) ? piece.items : [];
   if (items.length === 0) return out; // perf: nothing to pair (grantedBondsByMorph of an empty list yields nothing)
   const mode = ruleOption(rules, 'morphPairing');
@@ -74,6 +80,11 @@ function pieceInfo(gd, p, rules) {
 /**
  * Who carries which bond (computeBonds' and offBondCounts' shared first step): bondId → Set(baseId) on the board / in
  * the hand (the 5 temporary slots never count), bondId → Set(baseId|golden) on the board, and the elite chess on the board.
+ *
+ * 「盟约投影」（维护者 2026-11-08）：投影那条盟约算进**每一名干员的自身盟约**（`pieceBonds` 的 `extra`），
+ * 于是凡是从「这块棋子属于哪些盟约」出发的效果都一致 —— 人数 / 激活（本函数）、
+ * `<获得时>自身所属盟约+N` 特质（metaBonds）、排异的收回与部署拦截（echoPhase）、AI 摘要（aiDigest）。
+ * 以前只在**人数**上补一条，于是「忍冬吃到铃兰的『获得时』」不给投影加层，效果看上去是假的。
  */
 function membership(gd, ps) {
   const boardChess = [];
@@ -83,17 +94,35 @@ function membership(gd, ps) {
   const onBoardVariant = new Map();
   const inHand = new Map();
   const add = (m, bond, key) => { let s = m.get(bond); if (!s) m.set(bond, (s = new Set())); s.add(key); };
-  let goldenOnBoard = 0;
+  // 同一名干员只算一个激活名额 —— 集合按 baseId 收集，天然去重；激活 / 档位仍走原版人数门槛
+  // （countMode BOARD / BOARD_AND_DECK / BOARD_ALL_CHESS 不变，见 rawCount）。
+  const proj = projectionOf(gd, ps);
   for (const p of boardChess) {
-    const { base, golden, bonds } = pieceInfo(gd, p, ps.m?.rules);
-    if (golden) goldenOnBoard++;
-    for (const b of bonds) { add(onBoard, b, base); add(onBoardVariant, b, `${base}|${golden ? 1 : 0}`); }
+    const base = gd.baseIdOf(p.id);
+    const golden = gd.isGolden(p.id);
+    for (const b of pieceBonds(gd, p, ps.m?.rules, proj)) { add(onBoard, b, base); add(onBoardVariant, b, `${base}|${golden ? 1 : 0}`); }
   }
   for (const p of handChess) {
-    const { base, bonds } = pieceInfo(gd, p, ps.m?.rules);
-    for (const b of bonds) add(inHand, b, base);
+    const base = gd.baseIdOf(p.id);
+    // ★ 2026-11-30（维护者：盟约投影**只对部署到场上的干员**生效，整备区不算）：
+    //   以前这里也传了 `proj`，理由是「变形同构体对手牌里的干员也一样生效，投影要与它同口径」。
+    //   但投影的语义是「场上己方干员都算它的成员」—— 一个还躺在整备区、这一回合根本不上场的干员
+    //   不该因为它持有投影，就让「获得时：自身所属盟约 +N」这类效果在手上也算数。
+    //   现在整备区**不传投影**：只有场上的干员吃投影。
+    for (const b of pieceBonds(gd, p, ps.m?.rules, null)) add(inHand, b, base);
   }
-  return { onBoard, onBoardVariant, inHand, goldenOnBoard };
+  return { onBoard, onBoardVariant, inHand, goldenOnBoard: boardChess.filter((p) => gd.isGolden(p.id)).length };
+}
+
+/**
+ * 这个玩家的「盟约投影」盟约 id（没有 / 数据里不存在时 null）。
+ * @param {import('./gamedata.js').GameData} gd
+ * @param {{ echoProjection?: string|null }} ps
+ * @returns {string|null}
+ */
+export function projectionOf(gd, ps) {
+  const id = ps && typeof ps.echoProjection === 'string' ? ps.echoProjection : null;
+  return id && gd.bond(id) ? id : null;
 }
 
 /** A bond's member count by its counting mode (before 调和's +1), with the effects' per-bond count bonus. */
@@ -288,15 +317,19 @@ export function bondList(gd, bonds, { full = false, off = null, tempLayers = {},
  * makes them persistent. `bonds` itself when there is nothing to add; the persistent state is never touched.
  * @param {ReturnType<typeof computeBonds>} bonds
  * @param {Record<string, number>|null|undefined} gains
- * @param {import('./gamedata.js').GameData|null} [gd]
+ * @param {boolean} [uncapped] the room's experimental disableLayerCap (m.public experimental)
  */
-export function bondsWithGains(bonds, gains, gd = null) {
+export function bondsWithGains(bonds, gains, uncapped = false, gd = null) {
+  // 第 3 个参数有两种来源：上游 0.4.1 传 GameData（要查 noStack），
+  // 本服深潜传 layerCapOff 布尔（取消 999 层上限）。两者都要支持。
+  if (uncapped && typeof uncapped === 'object') { gd = uncapped; uncapped = false; }
   if (!gains || typeof gains !== 'object') return bonds;
   let out = null;
   for (const [id, n] of Object.entries(gains)) {
     const b = bonds && bonds[id];
+    // 规程：noStack 盟约不接受叠层（上游 0.4.1 补的守卫，本服合并时丢了）
     if (!b || (gd?.regulationLayers && gd.bond(id)?.noStack)) continue;
-    const add = layerGainRoom(b.layers, Math.floor(Number(n) || 0));
+    const add = layerGainRoom(b.layers, Math.floor(Number(n) || 0), uncapped);
     if (!(add > 0)) continue;
     if (!out) out = { ...bonds };
     out[id] = { ...b, layers: (b.layers || 0) + add };

@@ -107,7 +107,21 @@
   position: absolute; left: 0; right: 0; top: 0;
   display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start;
   padding: .2rem .3rem 0 .26rem; gap: .2rem; pointer-events: none;
+  /* ★ 2026-12-03 撤掉 z-index: 6（玩家：盟约栏被主题包压在下面，原版不是这样）：
+     这里一度加过 `z-index: 6`（理由见下），但它让整个顶栏——**包括主题包的 prefab 装饰**
+     （可露希尔的三台电视、乌萨斯的顶栏板）——变成一个 z-index 6 的层叠上下文，
+     于是原版那条「把盟约栏放到主题包之上」的规则 `game-reghud.css`
+     `.gtop--pf ~ .gm__bonds { z-index: 2 }` 就失效了：兄弟之间比较的是 .gtop(6) 与
+     .gm__bonds(2)，盟约栏反过来被装饰盖住，BONDS 与「部署干员以激活盟约」看不清。
+     官方 0.4.1 的 `.gtop` 是 z-index auto，盟约栏靠 .gm__bonds 自己的 2 与 DOM 顺序取胜。
+     当初加 6 是为了「顶栏压在 buff 栏之上」，但那件事已经由 `game-panels.css` 把
+     `.echo-buffbar` 挪到盟约栏下沿之下（top: 2.3rem）解决，两栏纵向不再重叠，
+     不需要再用层级去抢。若将来又出现 buff 栏盖住顶栏按钮，请抬高**具体控件**
+     （.gtop__left / .gtop__center / .gtop__right 里的按钮），不要抬高 .gtop 本身。 */
 }
+/* 三个栏位都要能收缩：窄屏上 `minmax(0,1fr)` 允许被压到 0，但子元素如果自带 min-width
+   就会溢出到隔壁栏、盖住别人的按钮（手机布局「挤压后点不到」的成因之一）。 */
+.gtop__left, .gtop__center, .gtop__right { min-width: 0; }
 .gtop > * { pointer-events: auto; }
 .gtop__left { display: flex; align-items: center; gap: .16rem; }
 .gtop__meta { display: flex; flex-direction: column; align-items: flex-start; gap: .06rem; }
@@ -188,6 +202,18 @@
 @media (max-width: 767px) {
   .gtop__band { grid-template-columns: minmax(1.2rem, auto) auto minmax(1.2rem, auto); }
   .gtop__half { padding: 0 .14rem; }
+  .gtop__decotxt { display: none; }
+}
+/* ★ 2026-12-01（维护者：「手机布局有些位置因为挤压」）：竖屏手机的可用设计宽度只有 9–10rem
+   （`html` 字号按 19.2rem 设计宽度算，390px 屏 = 9.75rem），顶栏三栏挤在一起时
+   左右两个栏位会被压到 0，里面的按钮溢出到隔壁栏、盖住别人的按钮。
+   这里在**很窄**的屏上再收一档内外边距与栏间距，把空间还给按钮本身。
+   （`.gtop__left/__center/__right { min-width: 0 }` 已经在上面保证它们能被压窄而不是溢出。） */
+@media (max-width: 520px) {
+  .gtop { padding: .18rem .14rem 0 .12rem; gap: .1rem; }
+  .gtop__band { grid-template-columns: minmax(.9rem, auto) auto minmax(.9rem, auto); }
+  .gtop__half { padding: 0 .08rem; }
+  .gtop__left { gap: .08rem; }
   .gtop__decotxt { display: none; }}
 /* the two official 🔍 buttons (ui/hud.js CheckBtn): btn_check_player (mint, left) and btn_check_enemy (amber, right);
    sprites are 35×29 (plain) / 61×29 (with chevrons) → .555rem / .967rem × .46rem */
@@ -472,7 +498,73 @@
 
 /* ---- bond strip ---------------------------------------------------------------------------------------- */
 .gm__bonds { position: absolute; left: 1.56rem; top: 1rem; right: 5.2rem; pointer-events: none;
+  /* ★ 2026-12-01 撤掉（维护者：「电脑端的盟约显示会被界面主题遮挡，你是不是动了原来的盟约显示的位置」）：
+     这里一度加过 `z-index: 5`（理由是「让盟约压在 buff 栏之上」）。**那是个错误**：
+     `game-reghud.css` 里有一条主题专用规则 `.gtop--pf ~ .gm__bonds { z-index: 2; }` ——
+     它把盟约栏放在可露希尔那三台电视装饰（`group_hud`，悬在顶栏下方 ~.65rem）**之上**，
+     2026-11-14 维护者反馈「还会挡住盟约那一行」时定下来的。
+     我加的 5 覆盖掉它，主题装饰重新盖住盟约栏，于是整行盟约看不见。
+     两栏本来就靠纵向位置分开（buff 栏在 2.3rem），不需要用层级去抢；
+     buff 栏与盟约栏的重叠风险由 `ui/echoStatus.js` 运行时测量下沿来保证（见那边的注释）。 */
   display: flex; align-items: flex-start; gap: max(.1rem, calc(8px * var(--sp-ui, 1))); }
+/* Only the bond discs (and the +N chip) take the pointer: the strip's box spans the width under the top bar, where the
+   top board row's units stand (row 12 at 16:9 / 21:9 / 720p / phones, the boss field's row 5 in a boss prep) — it used
+   to swallow the taps and drags on them (review of user playtest #2 item 8: every own unit reachable). */
+.gm__bonds > *, .gm__bonds .bstrip { pointer-events: none; }
+.gm__bonds .bslot, .gm__bonds .bstrip__more { pointer-events: auto; }
+.gm__bond-list { min-width: 0; }
+/* The hidden list leaves no hit area over the board; only this compact tab can reopen it (GitHub #142). */
+/* A bare arrow (the owner's request after 0.2.0: the boxed 「收起」 tab looked heavy): transparent, half-visible until
+   hovered or focused; the 44 × 44 touch target stays (an invisible hit area), the name is the aria-label. */
+.gm__bonds .bonds-toggle { pointer-events: auto; flex: none; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 44px; min-height: 44px; padding: 0; color: var(--text-hi); background: transparent; border: 0; cursor: pointer;
+  opacity: .55; transition: opacity var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out); line-height: 1; }
+.bonds-toggle .icon { width: max(.22rem, 18px); height: max(.22rem, 18px); filter: drop-shadow(0 0 2px rgba(0, 0, 0, .85)); }
+.bonds-toggle[aria-expanded="false"] { opacity: .8; }
+.bonds-toggle:hover, .bonds-toggle:focus-visible { opacity: 1; color: var(--mint-500); }
+.bonds-toggle:focus-visible { outline: 2px solid var(--mint-500); outline-offset: -4px; }
+.bstrip { display: flex; align-items: flex-start; gap: .1rem; flex-wrap: nowrap; }
+.bstrip.is-frozen .bslot { opacity: .5; filter: saturate(.4); }
+.bstrip--empty { display: inline-flex; align-items: center; gap: .12rem; padding: .08rem .16rem; font-size: .15rem; color: var(--text-dim); background: rgba(8, 11, 10, .6); background: color-mix(in srgb, var(--bg-ink) 60%, transparent); border: 1px dashed var(--line-2); }
+/* a watched teammate's bonds (DESIGN §20.15): an amber "👁 name" pill in front of the discs, amber rings. Horizontal at
+   every width with a pixel floor (a vertical .12rem name was ~6-8 px per glyph on desktop / tablet, ~5 px on phones
+   where 1rem is clamped at 40 px); centred on the discs, clear of the team panel below */
+.bstrip__owner { align-self: center; flex: none; display: inline-flex; flex-direction: row; align-items: center; gap: max(.04rem, calc(3px * var(--sp-ui, 1)));
+  padding: max(.03rem, calc(2px * var(--sp-ui, 1))) max(.06rem, calc(4px * var(--sp-ui, 1))); border: 1px solid rgba(246, 163, 41, .5); background: rgba(40, 26, 6, .7); }
+.bstrip__owner .micro { color: var(--amber); font-size: max(.15rem, 10px); letter-spacing: .04em; max-width: max(1.3rem, calc(72px * var(--sp-ui, 1)));
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.bstrip__eye { color: var(--amber); font-size: max(.17rem, 11px); flex: none; }
+.bstrip--empty .bstrip__owner .micro { max-width: max(1.6rem, calc(80px * var(--sp-ui, 1))); }
+.bstrip--empty.is-other { border-color: rgba(246, 163, 41, .5); }
+@media (max-width: 767px) {
+  .bstrip__owner .micro { font-size: max(.12rem, 9px); }
+  .bstrip__eye { font-size: max(.15rem, 10px); }
+}
+.bstrip.is-other .bond__core { box-shadow: 0 0 0 1px rgba(246, 163, 41, .45); }
+.bstrip__more { align-self: center; font-size: .16rem; color: var(--text-lo); padding: .04rem .08rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .7); background: color-mix(in srgb, var(--bg-ink) 70%, transparent); }
+.bslot { position: relative; display: flex; flex-direction: column; align-items: center; width: .74rem; }
+/* ★ 2026-12-01（维护者：「很多盟约时依然会挡住 BUFF 栏」）：盟约名**不许换行**。
+   换行会让 `.bslot` 变高 → 整条盟约栏的下沿越过 `HUD_REM.bondStripBottom`，
+   一直长到 buff 栏那一带，把它整片压住（盟约栏 z-index 5 > buff 栏 2）。
+   名字本来就有 title 气泡给全名，这里截断成一行即可，栏高恒定。 */
+.bslot .bond__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.bslot .bond { --disc: .52rem; }
+.bslot .bond__name { font-size: .14rem; font-weight: 500; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
+.bslot__count {
+  position: absolute; top: -.04rem; right: .02rem; font-size: .13rem; font-weight: 700; color: var(--text-hi);
+  background: rgba(8, 11, 10, .92); background: color-mix(in srgb, var(--bg-ink) 92%, transparent); border: 1px solid var(--line-2); padding: 0 .04rem; line-height: 1.35;
+}
+.bslot__count small { color: var(--text-dim); font-size: .11rem; }
+.bslot__count.is-max { border-color: var(--mint-700); color: var(--mint-400); }
+.bslot.is-active .bslot__count { border-color: var(--mint-700); }
+.bslot.is-open .bond__core { box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem rgba(23, 249, 183, .6); box-shadow: 0 0 0 2px var(--mint-400), 0 0 .2rem color-mix(in srgb, var(--mint-glow) 60%, transparent); }
+/* a bond the mode never activates, with members (the server's `off` entry): the briefing's grey ✕ disc, the chips'
+   struck name, 本局禁用 under it instead of the count */
+.bslot.is-off .bond__name { color: var(--text-dim); text-decoration: line-through; text-decoration-color: rgba(255, 84, 84, .6); }
+.bslot.is-off .bslot__off {
+  position: static; margin-top: .02rem; font-size: .11rem; font-weight: 500; color: var(--text-dim); white-space: nowrap;
+  background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px dashed rgba(255, 255, 255, .25);
+}
 
 /* ---- team panel ------------------------------------------------------------------------------------------- */
 .team { position: absolute; left: .22rem; top: 2.36rem; display: flex; flex-direction: column; gap: .14rem; pointer-events: none; }
@@ -490,6 +582,11 @@
   background: rgba(8, 11, 10, .90); background: color-mix(in srgb, var(--bg-ink) 90%, transparent); color: var(--text-lo); border: 1px solid var(--line-2);
 }
 .team__ai { position: absolute; z-index: 3; right: -.04rem; bottom: -.04rem; font-family: var(--font-num); font-size: .11rem; font-weight: 700; padding: 0 .04rem; background: #a9c3d8; color: #0b1520; }
+/* ★ 2026-12-03：掉线接管的徽章（.team__ai--offline）。和房间里的 AI 队友用同一颗角标，
+   但要一眼分得开：托管是「人还在名单里、AI 替打」，用琥珀色、并允许两字宽度。
+   不带 --font-num（那是给数字用的），改 inherit 让「托管」按界面中文字体排。 */
+.team__ai--offline { font-family: inherit; font-size: .1rem; letter-spacing: .02em; padding: 0 .05rem;
+  background: var(--amber, #f6a329); color: #1a1105; white-space: nowrap; }
 .team__you { position: absolute; z-index: 3; right: -.08rem; top: -.08rem; width: .22rem; height: .22rem; display: grid; place-items: center; background: var(--mint-500); color: var(--text-on-mint); clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%); }
 .team__you .icon { width: .14rem; height: .14rem; }
 .team__info { display: flex; flex-direction: column; gap: .02rem; min-width: 0; padding: .04rem .12rem .04rem .06rem; background: linear-gradient(90deg, rgba(8, 11, 10, .82), rgba(8, 11, 10, 0)); background: linear-gradient(90deg, color-mix(in srgb, var(--bg-ink) 82%, transparent), color-mix(in srgb, var(--bg-ink) 0%, transparent)); }
@@ -738,15 +835,19 @@
 .pavatar__x .icon, .pavatar__door .icon { width: 60%; height: 60%; filter: drop-shadow(0 0 4px #000); }
 
 /* ---- effects ---------------------------------------------------------------------------------------------- */
+/* ---- effects ---------------------------------------------------------------------------------------------- */
 /* The strategy column (its commands are dragged or clicked) starts under the top bar's right column: 2.4rem under the
    hand-made clock; under an official pack's countdown and the ready face on it, .3rem below their foot (--gm-cd-foot,
    ui/prefab/hud.js countdownFoot; .3rem = the top bar's .2rem top padding + a .1rem gap). 可露希尔's TV reaches 3.15rem
-   and its ready face (z-index 3) lay over the command and the first icon. */
-.gm__effects { position: absolute; right: .3rem; top: max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem)); }
+   and its ready face (z-index 3) lay over the command and the first icon.
+   ★ 0.4.2 合并采用上游（本服 2026-11-08 的 flex 方案被上游 --gm-cd-foot 方案替代；手机防压屏的 .effects 滚动上限保留）。 */
+.gm__effects { position: absolute; right: .3rem; top: max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem), calc(var(--gm-right-foot, 0rem) + .1rem)); }
 /* 准备就绪 refused (the temp row holds pieces): its reason shows under the button and pushes the ready count down —
    the effects column follows, or the count runs into it on phones */
-.gm.has-readywhy .gm__effects { top: calc(max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem)) + max(.3rem, calc(16px * var(--sp-ui, 1)))); }
-.effects { display: flex; flex-direction: column; align-items: flex-end; gap: .08rem; }
+.gm.has-readywhy .gm__effects { top: calc(max(2.4rem, calc(var(--gm-cd-foot, 0rem) + .3rem), calc(var(--gm-right-foot, 0rem) + .1rem)) + max(.3rem, calc(16px * var(--sp-ui, 1)))); }
+.effects { display: flex; flex-direction: column; align-items: flex-end; gap: .08rem;
+  max-height: min(26vh, 3.6rem); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent; }
 .effect {
   position: relative; width: .5rem; height: .5rem; display: grid; place-items: center;
   background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent); border: 1px solid var(--line-2);
@@ -766,15 +867,31 @@
 .efftip p { font-size: .15rem; line-height: 1.55; color: var(--text-md); }
 
 /* ---- corner: emote + settings --------------------------------------------------------------------------------- */
-.gm__corner { position: absolute; left: .24rem; bottom: .24rem; display: flex; align-items: flex-end; gap: .1rem; }
+/* ★ 2026-12-01（维护者：「手机布局有些位置因为挤压，例如左下角的设置按钮」）：
+   左下角这一排（设置 / 玩法说明 / 全屏 / 暂离 / 表情 / 待命面板）在竖屏手机上很难点：
+     · `html` 的字号是 `clamp(40px, min(100vw/19.2, 100vh/10.8), 240px)` —— 界面按 **19.2rem 宽**设计，
+       而 390px 的竖屏手机只有 **9.75rem**（360px 的安卓只有 9.0rem），整个 HUD 被挤进一半宽度；
+     · 于是 `.gm__gear` 的 `.56rem` 只剩 **22px**（触屏建议 ≥44px），按钮之间的间距只有 4px ——
+       手指按下去经常落到隔壁，或被后画的元素盖住。
+   三件事：
+     ① `z-index: 8`：压在 buff 栏(2) / 盟约栏(5) 、顶栏(6) 之上，只有详情面板(9) 能盖它（那是正常的面板层级）；
+     ② `max-width` + `flex-wrap: wrap-reverse`：按钮一多就**往上换行**，绝不横向溢出屏幕；
+     ③ 触屏（pointer: coarse）上把按钮放大到至少 40px 并拉开间距（见下面的媒体查询），保证点得中。 */
+.gm__corner { position: absolute; left: .24rem; bottom: .24rem; display: flex; align-items: flex-end; gap: .1rem;
+  z-index: 8; max-width: calc(100% - .48rem); flex-wrap: wrap-reverse; }
 .gm__gear {
   width: .56rem; height: .56rem; display: grid; place-items: center; background: rgba(8, 11, 10, .85); background: color-mix(in srgb, var(--bg-ink) 85%, transparent);
   border: 1px solid var(--line-2); color: var(--text-lo); transition: color var(--t-fast), border-color var(--t-fast);
 }
 .gm__gear .icon { width: .28rem; height: .28rem; }
 .gm__gear:hover { color: var(--mint-400); border-color: var(--mint-700); }
-
-.gm__metrics[aria-expanded="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-900); }
+/* ★ 2026-12-01（维护者：「左下角的设置按钮」点不中）：触屏 / 窄屏上把这一排按钮放大到能点的尺寸。
+   桌面（精确指针 + 宽屏）完全不受影响 —— `.56rem` 在 1920px 下是 56px，本来就够大。 */
+@media (pointer: coarse), (any-pointer: coarse), (max-width: 820px) {
+  .gm__corner { gap: max(.1rem, 6px); left: max(.24rem, 8px); bottom: max(.24rem, 8px); }
+  .gm__gear { width: max(.56rem, 32px, calc(40px * var(--sp-ui, 1))); height: max(.56rem, 32px, calc(40px * var(--sp-ui, 1))); }
+  .gm__gear .icon { width: max(.28rem, 20px); height: max(.28rem, 20px); }
+}
 
 /* Local combat meter, docked above the corner's actual height (including mobile wrapped rows). */
 .combat-metrics {
@@ -874,6 +991,7 @@
   .combat-metrics__values b { font-size: max(calc(.18 * var(--t)), 9px); }
   .combat-metrics__note { padding: max(.06rem, calc(6px * var(--sp-ui, 1))) max(.12rem, calc(8px * var(--sp-ui, 1))); font-size: max(calc(.14 * var(--t)), 8px); }}
 
+.gm__metrics[aria-expanded="true"] { color: var(--mint-400); border-color: var(--mint-700); background: var(--mint-900); }
 .ewheel { position: relative; }
 .ewheel__btn {
   display: flex; align-items: center; gap: .08rem; height: .56rem; padding: 0 .2rem 0 .14rem;
@@ -925,15 +1043,16 @@
 
 /* ---- ticker -------------------------------------------------------------------------------------------- */
 /* a slim strip hugging the bottom of the top bar; the bond strip starts right below it (.gm__bonds top) */
-.ticker { position: absolute; top: 1.0rem; left: 50%; transform: translateX(-50%); width: 7.6rem; height: .3rem; overflow: hidden; pointer-events: none; z-index: 4; }
+.ticker { position: absolute; top: 1.0rem; left: 50%; transform: translateX(-50%); width: 7.6rem; height: .38rem; overflow: hidden; pointer-events: none; z-index: 4; }
 .ticker__line {
-  position: absolute; right: 0; top: 0; height: 100%; display: flex; align-items: center; gap: .1rem; white-space: nowrap;
-  padding: 0 .24rem; font-size: .16rem; color: var(--text-hi);
+  position: absolute; right: 0; top: 0; height: 100%; display: flex; align-items: center; gap: .1rem; white-space: normal;
+  padding: 0 .24rem; font-size: .15rem; line-height: 1.12; color: var(--text-hi);
   background: linear-gradient(90deg, transparent, rgba(10, 14, 12, .97) 10%, rgba(10, 14, 12, .97) 90%, transparent);
   border-top: 1px solid rgba(255, 198, 0, .35); border-bottom: 1px solid rgba(255, 198, 0, .35);
   animation: ticker-in 420ms var(--ease-out), ticker-out 380ms var(--ease-in-out) 4.8s forwards;
   left: 0; justify-content: center;
 }
+.ticker__line .rt { min-width: 0; text-align: center; }
 .ticker__icon { width: .22rem; height: .22rem; color: var(--gold); flex: none; }
 @keyframes ticker-in { from { transform: translateX(80%); opacity: 0; } }
 @keyframes ticker-out { to { transform: translateX(-40%); opacity: 0; } }
@@ -1043,6 +1162,15 @@
 /* square (the lobby's gear alone): the label box drops out so the gear sizes and centres against the button, like an `icon` */
 .settings-btn.btn--square .btn__label { display: contents; }
 .settings-btn.btn--square .btn__icon { width: 62%; height: 62%; } /* the gear glyph is drawn smaller in its box than the book */
+/* 2026-12-02：上面的 62% 在「按钮本身被压小」时会把齿轮缩得几乎看不见（维护者：大厅看设置按钮图标很小）。
+   给它一个绝对下限，与 0.4.1 的 44px 最小点击区一致：无论父级多小，齿轮都画到至少 20px。 */
+.settings-btn .btn__icon,
+.settings-btn.btn--square .btn__icon {
+  width: max(62%, max(.22rem, 20px));
+  height: max(62%, max(.22rem, 20px));
+  min-width: max(.22rem, 20px);
+  min-height: max(.22rem, 20px);
+}
 .set-list { display: flex; flex-direction: column; gap: .16rem; padding-top: .06rem; }
 .set-row { display: grid; grid-template-columns: minmax(0, 3.3rem) minmax(0, 1fr) auto; align-items: center; gap: .18rem; min-height: .44rem; }
 /* The label column may shrink (the label wraps) instead of pushing its control out of the modal: at 设置 →「文字大小」
@@ -1382,3 +1510,488 @@
 .cmd-aim.is-plain .cmd-aim__c { -webkit-mask: none; mask: none; clip-path: polygon(50% 0, 100% 72%, 100% 100%, 50% 32%, 0 100%, 0 72%); }
 .command-draft { display: flex; gap: .16rem; flex-wrap: wrap; }
 .command-draft__card { flex: 1 1 1.8rem; padding: .16rem; border: 1px solid #7fffc966; }
+
+
+/* 本服：5–20 人房 / 手机 / 花名册折起时的表情弹幕样式（从 merge-040 原样搬回） */
+/* ---- emotes as field danmaku (reference team.css; used by the 5+ roster) ------------------------------------------ */
+/* this fork's scale is --sp-ui (界面大小): the lane floor keeps 32 px unscaled and scales above it */
+.gm__hud > .danmaku {
+  --dm-lane-h: max(.5rem, 32px, calc(40px * var(--sp-ui, 1)));
+  position: absolute; left: 0; right: 0; top: 2.16rem; height: calc(var(--dm-lanes, 3) * var(--dm-lane-h));
+  overflow: hidden; pointer-events: none;
+}
+.danmaku__item {
+  position: absolute; left: 100%; top: calc(var(--dm-lane, 0) * var(--dm-lane-h) + 2px); height: calc(var(--dm-lane-h) - 4px);
+  display: flex; align-items: center; gap: 6px; padding: 0 8px 0 2px; white-space: nowrap;
+  background: rgba(8, 11, 10, .66); background: color-mix(in srgb, var(--bg-ink) 66%, transparent); border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: calc(var(--dm-lane-h) / 2);
+  animation: danmaku-fly var(--dm-dur, 6000ms) linear forwards; will-change: transform;
+}
+.danmaku__item.is-self { border-color: var(--mint-500); background: rgba(13, 44, 36, .78); }
+.danmaku__who { display: flex; flex: none; }
+.danmaku__who .pavatar { --pa: calc(var(--dm-lane-h) - 10px); border-radius: 50%; overflow: hidden; }
+.danmaku__who .pavatar + .pavatar { margin-left: -12px; }
+.danmaku__name { max-width: 7em; overflow: hidden; text-overflow: ellipsis; font-size: max(calc(.15 * var(--t)), 13px); font-weight: 500; color: var(--text-hi); text-shadow: 0 1px 2px #000; }
+.danmaku__n { font-size: max(calc(.15 * var(--t)), 13px); color: var(--gold); }
+.danmaku__art { flex: none; width: calc(var(--dm-lane-h) - 6px); height: calc(var(--dm-lane-h) - 6px); display: grid; place-items: center; }
+@keyframes danmaku-fly { from { transform: translateX(0); } to { transform: translateX(calc(-100vw - 100%)); } }
+.danmaku--still .danmaku__item { left: 50%; transform: translateX(-50%); will-change: auto;
+  animation: danmaku-out 1ms linear calc(var(--dm-dur, 3000ms) - 1ms) forwards; }
+@keyframes danmaku-out { to { opacity: 0; } }
+
+
+/* 联防预算条（本服 UniteBudgetNote；0.4.0 没有这段 UI） */
+.gtop__budget { grid-column: 1 / -1; justify-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: .1rem .3rem; font-size: calc(.15 * var(--t)); color: var(--text-md); pointer-events: none; }
+.gtop__budget span { overflow-wrap: anywhere; }
+
+
+/* boss 血条上的护盾条（本服 v2；0.4.0 没有这段） */
+.bossbar.has-shield { position: relative; }
+.bossbar__shield { position: absolute; inset: 0 auto 0 0; background: repeating-linear-gradient(135deg, rgba(120, 190, 255, .45) 0 .04rem, rgba(120, 190, 255, .18) .04rem .08rem); pointer-events: none; }
+
+.gtop__budget { grid-column: 1 / -1; justify-self: center; display: flex; flex-wrap: wrap; justify-content: center; gap: .04rem .2rem; max-width: 100%; font-size: max(calc(.14 * var(--t)), calc(12px * var(--ui))); line-height: 1.4; color: var(--text-md); text-align: center; text-shadow: 0 1px 3px rgba(0, 0, 0, .9); }
+
+.gm--unite-budget .gm__bonds { top: 1.8rem; }
+
+.gm--unite-budget .ticker { top: 1.55rem; }
+
+.gm--unite-budget .team { top: 2.85rem; }
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .gm--expanded .gtop { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "connection clock" "phase phase"; padding-inline: 16px; gap: .18rem; }
+
+  .gm--expanded .gtop__left { grid-area: connection; min-width: 0; }
+
+  .gm--expanded .gtop__center { grid-area: phase; justify-self: center; max-width: 100%; }
+
+  .gm--expanded .gtop__right { grid-area: clock; }
+
+  .gm--expanded .ticker { top: 2.7rem; max-width: calc(100% - 32px); }
+
+  .gm--expanded .gm__bonds { top: 3.2rem; right: .3rem; }
+
+  .gm--expanded .team { top: 4.1rem; }
+
+  .gm--expanded.gm--unite-budget .gtop { grid-template-areas: "connection clock" "phase phase" "budget budget"; }
+
+  .gm--expanded .gtop__budget { grid-area: budget; }
+
+  .gm--expanded.gm--unite-budget .ticker { top: 3.7rem; }
+
+  .gm--expanded.gm--unite-budget .gm__bonds { top: 4.2rem; }
+
+  .gm--expanded.gm--unite-budget .team { top: 5.1rem; }
+}
+
+/* ★ 2026-12-03（检查上游组件时发现）：这里原本还有一份 `.team--many` 定义
+   （bottom / overflow / pointer-events）和 `.team--many { padding-block }`，
+   与下方 `.team__*` 规则群里的那份**逐字重复**，是多次改动累积的冗余，已删除。
+   `.team--many` 的唯一权威定义在 `.team__chev` 之后（带选中框外扩的说明）。 */
+/* ★ 2026-12-01（维护者：「安卓手机中，左下角设置那几个按钮会遮挡 4 个人时的玩家信息」）：
+   队伍面板按 `--dock-team-rows: 4` 设计，**4 行**正好占 `top 2.36 → 5.98rem`。
+   可每行的实际高度不止 `.8rem`（头像高度）：带上「预约盟约」标签、救援按钮、前往查看按钮
+   的一行能到 ~1.3rem，4 行就顶到 ~7.98rem。而矮屏（安卓横屏 + 浏览器工具栏时可视高度
+   常常只有 300–460px = 7.5–11.5rem）上，这个下沿会一路长到左下角那排按钮上
+   （按钮：bottom .24rem + 高 40px = 上沿距底 1.24rem）—— `.gm__corner` 层级更高，
+   于是玩家的名字 / 生命就被按钮盖住了。
+   `--many`（>4 人）本来就有「封顶 + 内部滚动」这套处理，这里把它同样应用到
+   **人少但屏幕矮**的情形：封顶在按钮上沿之上，超出就滚动。桌面（高 ≥ 620px）完全不受影响。 */
+@media (max-height: 620px) {
+  /* 先把行距与头像收一档：常见尺寸下靠这一条就够，根本不会触发滚动 */
+  .team { gap: max(.08rem, 4px); }
+  .team .pavatar { --pa: max(.6rem, 26px); }
+  /* ★ 2026-12-01（维护者：「横屏，第三和第四个玩家，当玩家死亡时显示框更长」）：
+     阵亡的玩家那一行会多出一个**救援块**（`ui/revival.js` 的 ReviveAction）：
+     按钮 min-height `.32rem` + margin-top `.04rem`，非精简模式再加一条原因小字 ——
+     一行从 `.8rem` 长到 **1.16–1.33rem**。4 个人全倒时整栏能到 **8.09rem**，
+     而安卓横屏（360px）只有 **9.0rem**，左下角按钮的上沿在 1.24rem 处 —— 正好被压住，
+     而且倒下的越多、越靠下的人（第 3、4 行）越先撞上。
+     这里把救援块本身收小（按钮改成一枚方形图标钮），让死亡行只比普通行高一点点。 */
+  .team-rescue-action { margin-top: max(.02rem, 2px); gap: 0; max-width: none; }
+  .team-rescue-action .btn { min-height: max(.26rem, 20px); }
+  .team-rescue-action > small { display: none; }
+  .team-rescue-action--closed { display: none; }
+}
+@media (max-height: 520px) {
+  /* 再矮就硬封顶：永远停在左下角那排按钮上方（1.55rem > 按钮上沿 1.24rem） */
+  .team {
+    bottom: 1.55rem; max-height: none; overflow-y: auto; overflow-x: hidden;
+    padding-right: .06rem; overscroll-behavior: contain; touch-action: pan-y;
+    -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent;
+    pointer-events: auto;
+  }
+}
+/* ★ 2026-12-01（维护者：「横屏，第三和第四个玩家，当玩家死亡时显示框更长」）：
+   上面那几条是按设计值算的上限。可一局里倒下的人越多，救援块越多、行高越难预测；
+   极端情况（4 人都倒 + 中文名换行 + 高 DPI）仍可能溢出。
+   所以再补一道**与具体数值无关**的兜底：用视口高度直接限制住队伍面板，
+   让它永远横跨不了左下角那排按钮（按钮最高 1.9rem 封顶）。
+   这一条覆盖所有矮屏，不依赖任何内容假设。 */
+@media (max-height: 620px) {
+  .team {
+    bottom: max(1.9rem, calc(100% - 2.36rem - 11rem));
+    max-height: none; overflow-y: auto; overflow-x: hidden;
+    padding-right: .06rem; overscroll-behavior: contain; touch-action: pan-y;
+    -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent;
+    pointer-events: auto;
+  }
+}
+
+.team--many .team__bubble { left: auto; right: .08rem; max-width: calc(100% - .16rem); }
+
+
+/* === 本服新增（0.4.0 基板回填）：本服新增：2 倍速投票 / 暂停投票 / 放弃深潜浮层 / 花名册折起 / 卡池分组 / 预约盟约 / 管理员工具 / 顶栏胶囊等高 === */
+/* 战斗 2 倍速 (ui/hud.js SpeedVote): the pause button's dark plate, mint once a battle runs at it */
+.speedvote {
+  display: inline-flex; align-items: center; gap: .08rem; height: .38rem; padding: 0 .12rem; flex: none;
+  background: rgba(10, 14, 12, .88); border: 2px solid rgba(242, 242, 242, .45); color: var(--text-md);
+  font-size: max(calc(.17 * var(--t)), calc(11px * var(--ui))); line-height: 1; white-space: nowrap;
+  box-shadow: 0 .04rem .16rem rgba(0, 0, 0, .55);
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
+}
+.speedvote__glyph { font-style: normal; font-size: .8em; letter-spacing: -.12em; margin-right: .04rem; }
+.speedvote__count { font-family: var(--font-num); font-weight: 700; }
+.speedvote:hover:not(:disabled) { background: rgba(255, 255, 255, .14); border-color: #fff; color: #fff; }
+.speedvote.is-called { border-color: var(--mint-600); color: #fff; }
+.speedvote.is-mine { border-color: var(--mint-400); color: var(--mint-400); }
+.speedvote.is-on { background: var(--mint-500); border-color: var(--mint-400); color: var(--text-on-mint); box-shadow: 0 0 .22rem rgba(var(--mint-rgb), .45); }
+.speedvote.is-busy { opacity: .6; }
+.speedvote:disabled { cursor: default; }
+
+/* 「暂停游戏」的全员投票（ui/hud.js PauseVote，维护者 2026-11-08）：和 2 倍速那颗同一块深色牌子，
+   投过票变蓝、暂停中整块变蓝并不可点（继续要在浮层里点） */
+.pausevote {
+  display: inline-flex; align-items: center; gap: .08rem; height: .38rem; padding: 0 .12rem; flex: none;
+  background: rgba(10, 12, 16, .88); border: 2px solid rgba(242, 242, 242, .45); color: var(--text-md);
+  font-size: max(calc(.17 * var(--t)), calc(11px * var(--ui))); line-height: 1; white-space: nowrap;
+  box-shadow: 0 .04rem .16rem rgba(0, 0, 0, .55);
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast), box-shadow var(--t-fast);
+}
+.pausevote__glyph { font-style: normal; font-size: .72em; letter-spacing: -.06em; margin-right: .04rem; }
+.pausevote__label { font-weight: 600; }
+.pausevote__count { font-family: var(--font-num); font-weight: 700; }
+.pausevote:hover:not(:disabled) { background: rgba(255, 255, 255, .14); border-color: #fff; color: #fff; }
+.pausevote.is-mine { border-color: var(--mint-400); color: var(--mint-400); }
+.pausevote.is-paused { background: var(--mint-500); border-color: var(--mint-400); color: var(--text-on-mint); box-shadow: 0 0 .22rem rgba(var(--mint-rgb), .45); }
+.pausevote.is-busy { opacity: .6; }
+.pausevote:disabled { cursor: default; }
+
+/* 暂停浮层（screens/game/overlays.js PauseVoteOverlay）：沿用 awayov 的骨架，只补「谁确认了」那一列 */
+.pausevote__box { min-width: 4.6rem; }
+.pausevote__list { display: flex; flex-direction: column; gap: .04rem; margin: .08rem 0 0; padding: 0; list-style: none; }
+.pausevote__who {
+  display: flex; align-items: center; gap: .08rem; padding: .03rem .08rem;
+  background: rgba(255, 255, 255, .04); border-left: 2px solid rgba(255, 255, 255, .18);
+  font-size: max(calc(.15 * var(--t)), calc(11px * var(--ui)));
+}
+.pausevote__who.is-ok { border-left-color: var(--mint-400); background: rgba(var(--mint-rgb), .12); }
+.pausevote__who em { margin-left: auto; font-style: normal; opacity: .8; }
+.pausevote__mark { font-style: normal; width: .18rem; text-align: center; }
+.pausevote__countline { margin: .06rem 0 0; opacity: .85; }
+.pausevote__note { margin: .02rem 0 0; font-size: .9em; }
+
+/* 「放弃深潜」的全员投票浮层（screens/game/overlays.js GiveUpVoteOverlay，维护者 2026-11-08）：
+   和暂停浮层同一套骨架 / 名单样式，只多一个红色动作区（放弃是不可逆的）。
+   以前这块只在放大镜抽屉最下面，发起之后面板一关就看不见了。 */
+.giveup__box { min-width: 5.2rem; }
+.giveup__acts { display: flex; align-items: center; justify-content: center; gap: .14rem; flex-wrap: wrap; margin-top: .12rem; }
+.giveup__timer { font-variant-numeric: tabular-nums; }
+.pausevote__who.is-no { border-left-color: #e07474; background: rgba(224, 116, 116, .12); }
+.pausevote__who.is-no em { color: #f3c9c9; }
+
+.team__players { display: flex; flex-direction: column; gap: .14rem; min-height: 0; }
+.team__players[hidden] { display: none; }
+.team__head { pointer-events: auto; }
+.team__toggle { display: inline-flex; align-items: center; gap: .06rem; height: .3rem; padding: 0 .1rem; border: 1px solid var(--line-2); background: rgba(8, 11, 10, .82); background: color-mix(in srgb, var(--bg-ink) 82%, transparent); color: var(--text-md); font: inherit; font-size: .13rem; cursor: pointer; }
+.team__toggle .icon { width: .15rem; height: .15rem; }
+.team__toggle b { color: var(--mint-400); font-family: var(--font-num); }
+.team__chev { transform: rotate(90deg); transition: transform var(--t-fast); }
+.team.is-folded .team__chev { transform: rotate(0); }
+.team--many { bottom: 2.9rem; max-height: none; overflow-y: auto; overflow-x: hidden; padding-right: .08rem; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; scrollbar-width: thin; scrollbar-color: var(--mint-800) transparent; pointer-events: auto; }
+/* 选中框 (.team__frame) 用 inset: -.07rem 向行外扩，而 .team--many 的 overflow-y: auto 会把这个
+   外扩裁掉：第一行的框上沿被裁、相邻两行的框互相压住（4 人房是 overflow: visible，所以看不出来）。
+   给滚动容器补上下内边距，外扩部分才有地方画。 */
+.team--many { padding-block: .07rem; }
+.team--many::-webkit-scrollbar { width: .05rem; }
+.team--many::-webkit-scrollbar-thumb { background: var(--mint-800); border-radius: 1rem; }
+.team__pool { display: inline-flex; align-items: center; height: .21rem; padding: 0 .05rem; border: 1px solid rgba(var(--mint-500-rgb), .3); border-radius: .04rem; color: var(--mint-400); font-size: .12rem; line-height: 1; white-space: nowrap; }
+.team__pool-summary { display: flex; align-items: center; gap: .05rem; max-width: 100%; padding: .04rem .08rem; border: 1px solid rgba(var(--mint-500-rgb), .18); background: rgba(8, 11, 10, .6); background: color-mix(in srgb, var(--bg-ink) 60%, transparent); color: var(--text-dim); font-size: .12rem; line-height: 1.4; pointer-events: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team__pool-summary b { color: var(--mint-400); font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.team__notice:empty { display: none; }
+
+.team__plan { flex: none; border-color: rgba(var(--mint-500-rgb), .25); background: rgba(12, 15, 14, .6); background: color-mix(in srgb, var(--bg-0) 60%, transparent); }
+.team__plan .bglyph { width: .18rem; height: .18rem; }
+
+/* ===== 管理员工具（本服新增 2026-10-31）=====
+   入口：对局中点击左上角延迟胶囊。只有登录 owner/admin 账号时才渲染（server welcome.adminTools）。
+   风格对齐游戏本体：深色玻璃卡片 + 金色描边，和测试房那个 ami 黄块面板区分开。 */
+.admintools {
+  /* 面板必须相对**视口**定位，不能相对 .gtop。
+     .gtop 是 display:grid，之前用 absolute + grid-area:1/1 让它以第一个网格单元为参照 ——
+     那个单元是 1fr，超宽屏上左边缘会飘到屏幕外（维护者截图里整个面板跑出屏幕）。
+     现在用 fixed，并给它自己的最小宽度保护。 */
+  position: fixed;
+  right: 16px;
+  top: 76px;
+  z-index: 60;
+  width: min(440px, calc(100vw - 32px));
+  max-height: min(78vh, 720px);
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px 10px;
+  background: linear-gradient(180deg, rgba(10,16,18,.97), rgba(6,10,12,.98));
+  border: 1px solid var(--gold-a20); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,198,0,.06);
+  color: var(--text-md); font-size: 12px;
+  overflow: hidden;
+}
+/* 包住面板的宿主：display:contents 会让子元素重新进入 .gtop 的网格，
+     所以这里用 absolute + 0 尺寸把面板托住，宿主自己不占任何网格轨道。 */
+/* 包住面板的宿主：必须是**零尺寸且完全脱离流**的盒子。
+   .admintools 自己虽然是 absolute，但宿主若参与布局（哪怕 0 宽但仍在 grid 里），
+   也会因为 grid 的自动轨道计算让 gtop__left 变宽/变窄 —— 于是「开没开面板」
+   节点状态胶囊的横坐标就不一样。下面把宿主钉死在 1/1 格、0 尺寸、不占轨道。 */
+.admintools-host {
+  /* 宿主只用来把面板从 .gtop 的 grid 里摘出来。
+     不能写 grid-area —— 写了就等于「参与网格定位」，超宽屏上会被推到屏幕外。
+     position:fixed + 零尺寸 + pointer-events:none，对布局零影响。 */
+  position: fixed; left: 0; top: 0; width: 0; height: 0;
+  overflow: visible; pointer-events: none;
+  z-index: 60;
+}
+.admintools-host > .admintools { pointer-events: auto; }
+.admintools-host > .admintools { pointer-events: auto; }
+
+.admintools__head { display: flex; align-items: center; gap: 8px; }
+.admintools__head b { color: var(--gold); font-size: 13px; letter-spacing: .04em; }
+.admintools__hint { color: var(--text-dim); font-size: 11px; }
+.admintools__x { margin-left: auto; width: 22px; height: 22px; display: grid; place-items: center;
+  background: transparent; border: 1px solid var(--gold-a20); border-radius: 6px; color: var(--text-lo); cursor: pointer; }
+.admintools__x:hover { color: var(--gold); border-color: var(--gold); }
+.admintools__tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+/* 页签变多（干员/装备/盟约/策略/悬赏/数值/阶段/召唤/商店/机变/深渊回响 = 11 个）：保持 4 列、每格最小宽度足够放两个字，面板变窄时自动换行。 */
+.admintools__tabs--wide { grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); }
+.admintools__tab { padding: 5px 3px; background: rgba(255,198,0,.05); border: 1px solid var(--gold-a20);
+  border-radius: 6px; color: var(--text-lo); cursor: pointer; font-size: 12px; line-height: 1.3; white-space: normal; }
+.admintools__tab.is-on { background: var(--gold-a20); border-color: var(--gold); color: var(--gold); font-weight: 600; }
+.admintools__search { padding: 5px 8px; background: #0b1214; border: 1px solid #27393b; border-radius: 6px;
+  color: var(--text-hi); font-size: 12px; }
+.admintools__search:focus { outline: none; border-color: var(--gold-a20); }
+.admintools__list { flex: 1 1 160px; min-height: 120px; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 2px; padding-right: 2px; }
+/* 字段与多按钮操作组（数值 / 阶段 / 深渊回响*）：统一大小，避免浏览器默认按钮把新功能操作区压得很小。 */
+.admintools__field { display: flex; flex-direction: column; gap: 4px; color: var(--text-lo); font-size: 11px; line-height: 1.4; }
+.admintools__field > input,
+.admintools__field > select { width: 100%; min-width: 0; box-sizing: border-box; padding: 5px 8px;
+  background: #0b1214; border: 1px solid #27393b; border-radius: 6px; color: var(--text-hi); font-size: 12px; }
+.admintools__field > select { cursor: pointer; }
+.admintools__row3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 6px; }
+.admintools__row3 > button:not(.admintools__row) { min-height: 30px; padding: 6px 8px; cursor: pointer;
+  background: rgba(255,198,0,.08); border: 1px solid var(--gold-a20); border-radius: 6px;
+  color: var(--text-hi); font-size: 12px; line-height: 1.3; }
+.admintools__row3 > button:not(.admintools__row):hover:not(:disabled) {
+  background: var(--gold-a20); border-color: var(--gold); color: var(--gold); }
+.admintools__row3 > button:disabled { opacity: .45; cursor: default; }
+.admintools__row3 > .admintools__search { width: 100%; min-width: 0; box-sizing: border-box; }
+.admintools__row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; text-align: left;
+  background: transparent; border: 1px solid transparent; border-radius: 5px; color: var(--text-md); cursor: pointer; }
+.admintools__row:hover:not(:disabled) { background: rgba(255,198,0,.08); border-color: var(--gold-a20); color: var(--text-hi); }
+.admintools__row:disabled { opacity: .45; cursor: default; }
+.admintools__row.is-on { background: rgba(255,198,0,.14); border-color: var(--gold-a20); color: var(--text-hi); }
+.admintools__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.admintools__tier { flex: none; color: var(--gold); font-size: 11px; }
+.admintools__empty { padding: 12px 0; text-align: center; color: var(--text-dim); }
+.admintools__funds { display: flex; gap: 6px; }
+.admintools__funds input { flex: 1 1 auto; min-width: 0; padding: 5px 8px; background: #0b1214;
+  border: 1px solid #27393b; border-radius: 6px; color: var(--text-hi); }
+.admintools__funds button { flex: none; padding: 5px 10px; background: var(--gold-a20);
+  border: 1px solid var(--gold); border-radius: 6px; color: var(--gold); cursor: pointer; font-weight: 600; }
+/* 日志不再占操作区高度：底部只常驻最新一条（最多两行），完整历史放进浮层，点「日志」展开。 */
+.admintools__status { position: relative; flex: none; display: flex; align-items: center; gap: 6px;
+  padding-top: 8px; border-top: 1px solid #1b2a2c; min-height: 34px; }
+.admintools__latest { flex: 1 1 auto; min-width: 0; font-size: 11.5px; line-height: 1.5;
+  color: var(--text-lo); white-space: normal; word-break: break-word; overflow: hidden;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.admintools__latest.is-ok { color: var(--mint-600); }
+.admintools__latest.is-bad { color: var(--red-premium); }
+.admintools__log { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 2;
+  list-style: none; margin: 0; padding: 6px 8px; max-height: 180px; overflow-y: auto;
+  background: rgba(8,14,16,.98); border: 1px solid var(--gold-a20); border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.55); font-size: 11.5px; }
+.admintools__log li { padding: 4px 0; color: var(--text-lo); line-height: 1.6;
+  white-space: normal; word-break: break-word; }
+.admintools__log li.is-ok { color: var(--mint-600); }
+.admintools__log li.is-bad { color: var(--red-premium); background: rgba(255,90,90,.08);
+  border-left: 2px solid var(--red-premium); padding-left: 6px; border-radius: 3px; }
+.admintools__note { margin: 0; color: var(--text-lo); font-size: 12px; line-height: 1.6; }
+.admintools__msg { color: var(--amber); font-size: 12px; }
+/* 二次确认开关：常驻一行；勾上后出现警示文字与「恢复确认」，避免静默免确认。 */
+.admintools__warn { display: flex; align-items: center; gap: 8px; padding: 2px 2px 6px; font-size: 12px; }
+.admintools__chk { display: inline-flex; align-items: center; gap: 6px; color: var(--text-lo); cursor: pointer; }
+.admintools__chk input { margin: 0; accent-color: var(--amber); }
+.admintools__warnon { color: var(--amber); font-weight: 600; }
+.admintools__mini { margin-left: auto; padding: 2px 10px; font-size: 12px; cursor: pointer;
+  background: transparent; color: var(--gold); border: 1px solid var(--gold-a20); border-radius: 6px; }
+.admintools__mini:hover { background: var(--gold-a20); }
+
+
+/* 游戏内管理员工具的入口按钮（本服 2026-10-31）。
+   挂在 .gtop__meta 里难度标签前面：比延迟胶囊显眼 —— 胶囊上只有 "45ms"，
+   玩家（包括服主本人）根本不会想到去点它。金色描边与面板同色系。 */
+.gtop__admintool {
+  display: inline-flex; align-items: center; gap: 4px; flex: none;
+  height: 22px; padding: 0 8px; cursor: pointer;
+  background: rgba(255, 198, 0, .10); color: var(--gold);
+  border: 1px solid var(--gold-a20); border-radius: 999px;
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; line-height: 1;
+  transition: background .12s, border-color .12s;
+}
+.gtop__admintool .icon { width: 12px; height: 12px; }
+.gtop__admintool:hover { background: var(--gold-a20); border-color: var(--gold); }
+.gtop__admintool:active { background: rgba(255, 198, 0, .28); }
+/* 小屏（对局 HUD 在手机上是精简的）：只留图标，省横向空间 */
+@media (max-width: 560px) { .gtop__admintool span { display: none; } .gtop__admintool { padding: 0 6px; } }
+/* 验证码授权区块（本服 2026-10-31）。owner/admin 登录游戏即已授权，
+   所以这块默认折叠成一行，点「换码」才展开输入框。 */
+.admintools__code { border-top: 1px solid #1b2a2c; padding-top: 6px; margin-top: 2px; }
+.admintools__codehead { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-lo); }
+.admintools__stick--on { color: var(--mint-400); font-weight: 600; }
+.admintools__stick--off { color: var(--text-dim); font-weight: 600; }
+.admintools__stick--id { color: var(--text-dim); font-size: 11px; }
+/* 延迟胶囊与节点状态胶囊必须严格等高：两处都读同一个变量，
+   谁都不许自己定高。.32rem 是延迟胶囊原本的高度，这里把它提出来共用。 */
+.gtop__net { --gtop-pill-h: .32rem; }
+.gtop__net > .ping,
+.gtop__net > #mm-nodes,
+.gtop__net > #mm-nodes > .chip {
+  box-sizing: border-box;
+  height: var(--gtop-pill-h);
+  min-height: var(--gtop-pill-h);
+  max-height: var(--gtop-pill-h);
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  line-height: 1;
+}
+/* .ping 必须与节点胶囊同高：padding 置零、高度锁到同一个变量，
+   否则它的 min-height:.32rem + 上下 1px padding 会和节点胶囊差 2px。 */
+.gtop__net > .ping { padding-top: 0; padding-bottom: 0; height: var(--gtop-pill-h); min-height: var(--gtop-pill-h); max-height: var(--gtop-pill-h); box-sizing: border-box; align-self: center; }
+.gtop__net > #mm-nodes > .chip { padding-top: 0; padding-bottom: 0; justify-content: center; }
+/* ═══ 对局顶栏：延迟胶囊 / 节点状态胶囊 必须严格等高同线（2026-10-31） ═══
+   历史遗留：.ping 有 min-height:.32rem + 上下 1px padding（两条规则互相覆盖），
+   节点胶囊是内容高（图标 14px 或圆点 7px）。两者差 10px 以上，肉眼明显。
+   这里用 !important 一次性压死所有来源，两种身份的胶囊读同一个高度。 */
+.gtop .gtop__net { --gtop-pill-h: .32rem; align-items: center; }
+.gtop .gtop__net > .ping,
+.gtop .gtop__net > #mm-nodes,
+.gtop .gtop__net > #mm-nodes > .chip {
+  box-sizing: border-box !important;
+  height: var(--gtop-pill-h) !important;
+  min-height: var(--gtop-pill-h) !important;
+  max-height: var(--gtop-pill-h) !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  align-self: center !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  vertical-align: middle !important;
+}
+/* ═══ 超宽屏（带鱼屏）下的胶囊对齐（2026-10-31）═══
+   带鱼屏上 1rem 由 100vw/19.2 推高，.32rem 可到 40px 以上；
+   .ping 里的数字与单位（ms）字号更大，容易把固定高度撑破，
+   而节点胶囊的字号是另一套 —— 两者基线随之错开。
+   这里不锁像素，改成「跟随内容、但两边用同一套行高与字号比例」。 */
+@media (min-aspect-ratio: 21/9) {
+  .gtop .gtop__net { align-items: center; }
+  .gtop .gtop__net > .ping,
+  .gtop .gtop__net > #mm-nodes,
+  .gtop .gtop__net > #mm-nodes > .chip {
+    height: auto !important;
+    min-height: var(--gtop-pill-h) !important;
+    max-height: none !important;
+    align-self: center !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    line-height: 1 !important;
+  }
+  /* 两边的字号统一到同一条基准，避免数字 vs 中文的基线差异 */
+  .gtop .gtop__net > .ping,
+  .gtop .gtop__net > #mm-nodes > .chip { font-size: calc(.16 * var(--t)) !important; }
+}
+/* ═══ 对局顶栏胶囊等高：最终裁决（2026-10-31，实测数据驱动）═══
+   实测带鱼屏 3440×1440：1rem = 179.17px，.32rem = 57.33px，
+   .ping 的实际高度就是 57.34px。节点胶囊（#mm-nodes，由 mm/client.js 注入）
+   若不跟着这个值，就会差几十像素。
+   这里不再用「内容撑高」，三个元素全部锁定到同一个 .32rem。 */
+.gtop .gtop__net > .ping,
+.gtop .gtop__net > #mm-nodes,
+.gtop .gtop__net > #mm-nodes > .chip {
+  box-sizing: border-box !important;
+  height: .32rem !important;
+  min-height: .32rem !important;
+  max-height: .32rem !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  align-self: center !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  line-height: 1 !important;
+}
+/* ═══ 胶囊视觉对齐微调（2026-10-31）═══
+   .ping 里是「27 ms」（数字+拉丁字母），.chip 里是中文「汐斯塔 · 正常」。
+   两者盒子实测完全等高（top/bottom 逐位相同），但**中文的视觉重心比数字高** ——
+   字形方块顶到行盒顶部，而数字上下留白多，看起来就像节点胶囊「偏上」。
+   这里给中文那侧一点上行补偿，让两边的视觉中心落到同一条线上。 */
+.gtop .gtop__net > #mm-nodes > .chip #mm-nodes-text,
+.gtop .gtop__net > #mm-nodes > .chip > span {
+  transform: translateY(.5px);
+}
+.gtop .gtop__net > #mm-nodes > .chip > svg {
+  transform: translateY(.5px);
+}
+
+
+/* === 本服新增（深潜/盟约 UI，第二批）：救援栏 / 观战提示行 / 退出保存说明 / 深潜色相（官方精灵图转紫） === */
+.team-rescue { pointer-events: auto; max-width: 2.75rem; display: flex; flex-wrap: wrap; align-items: center; gap: .04rem .12rem; padding: .1rem .12rem; color: var(--mint-400); background: rgba(13, 26, 21, .95); border-left: 2px solid var(--mint-500); font-size: .14rem; }
+.team-rescue > strong { display: flex; gap: .06rem; align-items: center; }
+.team-rescue > small { flex-basis: 100%; font-size: .12rem; color: var(--text-lo); }
+.team-rescue-action { display: flex; flex-direction: column; align-items: flex-start; gap: .02rem; margin-top: .04rem; max-width: 1.8rem; pointer-events: auto; }
+.team-rescue-action > small { color: var(--text-dim); font-size: .11rem; line-height: 1.35; }
+.team-rescue-action .btn { min-height: .32rem; }
+/* ★ 2026-12-13（维护者：「已经过了被复活的时间，就应该显示不能被复活的状态」）：
+   死亡结算后不再画禁用的复活按钮，只留这一行状态；下一回合连它也不画（ReviveAction 直接返回空）。 */
+.team-rescue-action--closed { margin-top: .02rem; }
+.team-rescue-status { color: var(--text-dim); font-size: .11rem; line-height: 1.35; }
+
+/* 战斗中观战队友 (维护者 2026-11-07): a quieter line under the observing pill — the own battle keeps running off screen */
+.chud__msg--note { padding: .04rem .2rem; font-size: .15rem; color: var(--text-md); border-color: rgba(var(--mint-500-rgb), .25); }
+.chud__msg--note .icon { width: .17rem; height: .17rem; color: var(--text-md); }
+
+/* 「这一局会替你留着」：单人房的 24 小时保存说明（维护者 2026-11-08）。一眼能看见、又不抢按钮的注意力 */
+.exitm__save {
+  display: flex; flex-direction: column; gap: .02rem;
+  padding: .1rem .12rem;
+  border: 1px solid rgba(140, 226, 190, .38);
+  border-left: 3px solid rgba(140, 226, 190, .8);
+  border-radius: .05rem;
+  background: rgba(30, 62, 50, .35);
+}
+.exitm__save-t { color: #b9f0d4; font-size: 1em; letter-spacing: .02em; }
+.exitm__save-d { color: #9fc7b6; font-size: .92em; line-height: 1.55; }
+
+/* 官方精灵图里的绿色图标（放大镜按钮、棋子/战场图标等）：颜色画在 PNG 里，改不了 fill，
+   只能用滤镜把绿色相转成紫色。和 theme.css 里 .bglyph img 用的是同一套思路。 */
+html.sp-deepecho .gtop__iconbtn img,
+html.sp-deepecho .gtop__iconbtn svg,
+html.sp-deepecho .gtop__iconbtn .sprite,
+html.sp-deepecho .roundbox img,
+html.sp-deepecho .rs-pill img,
+html.sp-deepecho .edrawer__ico img,
+html.sp-deepecho .etag img,
+html.sp-deepecho .gicon img {
+  filter: hue-rotate(120deg) saturate(1.6) brightness(1.05);
+}
+
+/* 0.4.1: 规程的「为何不能准备」提示把特效列往下推（上游 game.css 原样） */

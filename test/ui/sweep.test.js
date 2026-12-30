@@ -82,6 +82,20 @@ test('codexEnemies: one per 图鉴 number, no summon-only enemy, by number; boss
   assert.deepEqual(bossEnemyKeys(null), []);
 });
 
+test('敌方图鉴：我方装置「模拟宝藏」不会作为敌对目标出现在怪物列表里', async () => {
+  const versioned = JSON.parse(read('data/versions/act3autochess-v3_1_1/enemies.json'));
+  assert.ok(versioned.enemy_9038_achest, '前提：数据里有模拟宝藏记录');
+  const list = codexEnemies(Object.values(versioned));
+  assert.equal(list.some((e) => e.key === 'enemy_9038_achest'), false, '模拟宝藏是我方装置，不进敌方图鉴');
+  const { isFriendlyEnemyRecord, groupEnemies } = await import('../../public/js/ui/gameLogic.js');
+  assert.equal(isFriendlyEnemyRecord(versioned.enemy_9038_achest), true);
+  assert.equal(isFriendlyEnemyRecord('enemy_9038_achest'), true);
+  assert.equal(isFriendlyEnemyRecord('act3autochess-v3_1_1:enemy_9038_achest'), true);
+  assert.equal(isFriendlyEnemyRecord(versioned.enemy_1005_yokai), false);
+  assert.equal(groupEnemies([{ enemyKey: 'enemy_9038_achest', count: 1 }], (k) => (k === 'enemy_9038_achest' ? versioned.enemy_9038_achest : null)).length, 0,
+    '敌方情报列表也不列它');
+});
+
 test('the report is read-only and a full-screen Modal; the lobby opens it (source contract)', () => {
   const src = read('public/js/screens/sweep.js');
   assert.match(src, /<\$\{Modal\} open=\$\{true\} onClose=\$\{onClose\} class="sw"/);

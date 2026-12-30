@@ -358,7 +358,7 @@ export class FunnelFx {
       if (!f) continue;
       if (p.body) U.attachN = Math.max(U.attachN, Math.min(m.funnels.length, p.n - 1));
       const g = f.hits[0] || [];
-      for (const key of g) if (this.w.playOn(key, v, { flipFrom: U.v || undefined })) drew = true;
+      for (const key of g) if (this.w.playOn(key, v, { flipFrom: U.v || undefined, skinView: U.v || undefined })) drew = true;
       const o = U.out.get(`${p.mode}|${f.i}`);
       if (o) o.until = Math.max(o.until, this.w.ofx.time + LUNGE_S);
       else if (m.idle && k < this._count(U, m)) this._leave(U, p.mode, f, this.w.ofx.time + LUNGE_S);
@@ -415,7 +415,7 @@ export class FunnelFx {
         else if (fx.jit) return;
         fx.anchor[0] += j[0]; fx.anchor[1] += j[1]; fx.anchor[2] += j[2]; fx.jit = true;
       } : null;
-      const h = this.w.playOn(key, tgt, { flipFrom: v, loop: true, important: true, track });
+      const h = this.w.playOn(key, tgt, { flipFrom: v, loop: true, important: true, track, skinView: v || U.v || undefined });
       if (h) { drew = true; o.hit = h; }
     }
     return drew || g.some((k) => this._has(k));
@@ -464,8 +464,9 @@ export class FunnelFx {
 
   /** A dispersed unit's flying effect, placed each frame at the unit and turned along its heading. */
   _flight(U, dr) {
-    const key = dr.unit?.main;
-    if (!this._has(key)) return null;
+    const base = dr.unit?.main;
+    const key = base && this._has(base) ? this.w.skinKey(base, U.v) : null;
+    if (!key || !this._has(key)) return null;
     const def = this.w.ofx.lib.def(key);
     const pos = this._flyPos(dr);
     return this.w.ofx.spawn(key, { pos, groundZ: pos[2], rootRot: [0, 0, 0, 1] }, {
@@ -505,20 +506,20 @@ export class FunnelFx {
     }
     if (!best) return true;
     if (best.t && !alive(best.t)) this._lost(U, best);
-    this._marks(best, null);
+    this._marks(best, null, U.v);
     best.t = tgt || null;
     best.phase = tgt ? 'chase' : 'seek';
     best.v = S3.chase.v0;
     best.orbit = null;
-    if (tgt && this._has(U.plan.dispersed.marks.trace)) best.trace = this.w.playOn(U.plan.dispersed.marks.trace, tgt, { follow: true, loop: true, important: true });
+    if (tgt && this._has(U.plan.dispersed.marks.trace)) best.trace = this.w.playOn(U.plan.dispersed.marks.trace, tgt, { follow: true, loop: true, important: true, skinView: U.v || undefined });
     return true;
   }
 
   /** Stop a dispersed unit's marks (and start the latched one on `tgt`). */
-  _marks(dr, latchOn) {
+  _marks(dr, latchOn, skinView = null) {
     if (dr.trace && !latchOn) { dr.trace.stop(); dr.trace = null; }
     if (dr.latched) { dr.latched.stop(); dr.latched = null; }
-    if (latchOn && this._has(dr.latchedKey)) dr.latched = this.w.playOn(dr.latchedKey, latchOn, { follow: true, loop: true, important: true });
+    if (latchOn && this._has(dr.latchedKey)) dr.latched = this.w.playOn(dr.latchedKey, latchOn, { follow: true, loop: true, important: true, skinView: skinView || undefined });
   }
 
   /** A unit's target fell or left: it reappears near that spot and waits for its next lock (the sim's draw is its own). */
@@ -528,7 +529,7 @@ export class FunnelFx {
     dr.x = at.x + (rnd(U.id, dr.seed * 7 + 1) * 2 - 1) * h;
     dr.y = at.y + (rnd(U.id, dr.seed * 7 + 2) * 2 - 1) * h;
     dr.seed += 3;
-    this._marks(dr, null);
+    this._marks(dr, null, U.v);
     dr.t = null; dr.phase = 'seek'; dr.orbit = null; dr.idleT = 0;
   }
 
@@ -568,7 +569,7 @@ export class FunnelFx {
           continue;
         }
         dr.phase = 'lock';
-        this._marks(dr, dr.t);
+        this._marks(dr, dr.t, U.v);
       }
       if (dr.phase === 'lock' && dr.t) { dr.x = dr.t.x; dr.y = dr.t.y; }
     }
@@ -588,8 +589,8 @@ export class FunnelFx {
       if (d < bd) { bd = d; best = dr; }
     }
     if (best) {
-      if (best.phase === 'chase') { best.phase = 'lock'; this._marks(best, best.t); }
-      for (const key of best.unit?.hits?.[0] || []) this.w.playOn(key, best.t, { flipFrom: U.v || undefined });
+      if (best.phase === 'chase') { best.phase = 'lock'; this._marks(best, best.t, U.v); }
+      for (const key of best.unit?.hits?.[0] || []) this.w.playOn(key, best.t, { flipFrom: U.v || undefined, skinView: U.v || undefined });
       return U.s3.drawable;
     }
     // a free unit's pulse (the sim's place, once a second): the nearest one drifts halfway there
@@ -606,7 +607,7 @@ export class FunnelFx {
   /** The skill ended (or the unit left): the dispersed units vanish, their marks stop. */
   _endS3(U) {
     if (!U.s3) return;
-    for (const dr of U.s3.drones) { dr.h?.stop(); this._marks(dr, null); }
+    for (const dr of U.s3.drones) { dr.h?.stop(); this._marks(dr, null, U.v); }
     U.s3 = null;
     U.appearNext = true;
   }
@@ -753,7 +754,7 @@ export class FunnelFx {
     for (const o of U.out.values()) o.hit?.stop();
     U.out.clear();
     U.pend.clear();
-    if (U.s3) { for (const dr of U.s3.drones) { dr.h?.stop(); this._marks(dr, null); } U.s3 = null; }
+    if (U.s3) { for (const dr of U.s3.drones) { dr.h?.stop(); this._marks(dr, null, U.v); } U.s3 = null; }
     U.overload = false;
     U.lastT = null;
     if (reset) { U.attachN = 0; U.skillOn = null; U.remoteN = 0; U.appearNext = false; }

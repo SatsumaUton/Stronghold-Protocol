@@ -81,6 +81,10 @@ function harness({ versions = versionStub(), versionHosts = null, plugins = null
   const frames = new Map();
   const player = (name) => {
     const s = registry.create(name);
+    // 本服规则：游客不能建房（server/lobby.js create）。这个 harness 造的都是「已登录」玩家，
+    // 否则每条建房用例都只会拿到「游客不能创建同盟模拟房间，请先登录」。
+    s.guest = false;
+    s.accountId = `acc_${s.playerId}`;
     s.connected = true;
     s.disconnectedAt = null;
     const box = [];
@@ -427,6 +431,7 @@ test('room.create: unknown or disabled → VERSION_UNKNOWN; a version without th
   // a lobby without the service knows 第二期下半 alone
   const bare = new Lobby({ registry: new SessionRegistry(), log: quiet, MatchClass: Rec, getData });
   const s = bare.registry.create('X');
+  s.guest = false; s.accountId = `acc_${s.playerId}`;
   s.connected = true;
   refused(bare.create(s, { mode: 'solo', version: 'act1autochess' }), ERR.VERSION_UNKNOWN);
   ok(bare.create(s, { mode: 'solo', version: DEFAULT_VERSION }));
@@ -513,6 +518,10 @@ test('gameplay plugins: refused in a version room and for a proposal while on; c
   h.clock.t += 1000;
   const g = h.player('Guest');
   room.mode = 'coop'; // (a second human for a vote)
+  // 本服容量与座位数组都是建房时算好的（Room 构造：new Array(capacity)）；只改 mode 不会扩容，
+  // 于是 freeSeat() 仍是 -1 → join 回 ROOM_FULL。这里把两者一起扩到 4。
+  room.capacity = 4;
+  room.seats = [...room.seats, null, null, null];
   ok(h.lobby.join(g, { code: room.code }));
   ok(h.lobby.proposeVersion(p, { version: 'act1autochess' }));
   plugins.resolve = (ids, opts) => (opts.version !== DEFAULT_VERSION ? { error: ERR.PLUGIN_BLOCKED } : resolve(ids, opts));
@@ -664,6 +673,46 @@ test('seatSettings: a setting checked for another version keeps only the chess i
   h2.lobby.shutdown();
 });
 
+test('seatSettings: 自选编队按房间版本取平表再校验——内容集/版本不同不会把 picks 整份清空', () => {
+  const T5A = 'chess_char_5_diy1_a';
+  const PICK = { charId: 'char_112_siege', skillIndex: 2, uniEquipId: 'uniequip_002_siege' };
+  // 大厅里按默认版本配的 picks（session.diyCs = 默认版本 cs），进第一期房间（房间 cs 不同）
+  const h = harness();
+  const p = h.player('A');
+  ok(h.lobby.diy(p, { picks: { [T5A]: PICK } }));
+  ok(h.lobby.create(p, { mode: 'solo', difficulty: 'NORMAL', version: 'act1autochess' }));
+  ok(h.lobby.contentReady(p, { cs: CS.act1autochess }));
+  const room = h.lobby.getRoom(p.roomCode);
+  room.seatOf(p.playerId).content = 'ready';
+  Rec.last = null;
+  ok(h.lobby.start(p));
+  assert.deepEqual(Rec.last.seats[0].diy, { [T5A]: PICK }, '版本分键 map 先取出平表，不会被 checkDiyPicks 当成非法槽位清空');
+  h.lobby.shutdown();
+
+  // 在非默认版本里配的 picks（存在该版本 bucket），再进默认版本房间：也应按房间版本回退 / 取出
+  const h2 = harness();
+  const q = h2.player('B');
+  ok(h2.lobby.diy(q, { picks: { [T5A]: PICK }, version: 'act1autochess' }));
+  ok(h2.lobby.create(q, { mode: 'solo', difficulty: 'NORMAL' }));
+  Rec.last = null;
+  ok(h2.lobby.start(q));
+  assert.deepEqual(Rec.last.seats[0].diy, { [T5A]: PICK });
+  h2.lobby.shutdown();
+
+  // 版本切换清空了座位设置，页面还没来得及重发 room.diy 就开局：回退会话里按版本分键的 picks
+  const h3 = harness();
+  const r = h3.player('C');
+  ok(h3.lobby.diy(r, { picks: { [T5A]: PICK } }));
+  ok(h3.lobby.create(r, { mode: 'solo', difficulty: 'NORMAL' }));
+  ok(h3.lobby.proposeVersion(r, { version: 'act1autochess' }));
+  assert.equal(h3.lobby.getRoom(r.roomCode).seatOf(r.playerId).diy, null, 'switch clears the seat settings');
+  ok(h3.lobby.contentReady(r, { cs: CS.act1autochess }));
+  Rec.last = null;
+  ok(h3.lobby.start(r));
+  assert.deepEqual(Rec.last.seats[0].diy, { [T5A]: PICK });
+  h3.lobby.shutdown();
+});
+
 test('startMatch: a version room plays in its version host (version + requireCs); a default room keeps today\'s opts', () => {
   const hosted = [];
   const versionHosts = { create(cs, opts) { assert.equal(opts.simPool, undefined, "a live pool must not cross the match-host boundary"); hosted.push([cs, opts]); return { hosted: true, start() {}, dispose() {} }; } };
@@ -687,10 +736,16 @@ test('startMatch: a version room plays in its version host (version + requireCs)
   ok(h.lobby.start(q));
   assert.equal(hosted.length, 1);
   const keys = Object.keys(Rec.last).sort();
-  assert.deepEqual(keys, ['aiPicksLast', 'broadcast', 'cs', 'data', 'difficulty', 'hostId', 'log', 'matchNo', 'mode', 'modeId', 'now', 'onEnd', 'roomCode', 'seats', 'seed', 'send', 'spectators']);
+  // hiddenSpectators：本服的隐身观战（room.state 的 players/spectators 之外的那一类座位），一直在这个 opts 里
+  // 本服新增的三个键（线上一直在传，属既有行为）：
+  //   hiddenSpectators —— 隐身观战；
+  //   onIdleKick       —— 挂机移出（2026-10-31 接上，之前是空操作）；
+  //   onCheckpoint     —— 断点续玩的安全点（选人开始 / 备战结束 / 选秀开始）。
+  assert.deepEqual(keys, ['aiPicksLast', 'broadcast', 'cs', 'data', 'difficulty', 'hiddenSpectators', 'hostId', 'log', 'matchNo', 'mode', 'modeId', 'now', 'onCheckpoint', 'onEnd', 'onIdleKick', 'roomCode', 'seats', 'seed', 'send', 'spectators']);
   // a version room without a version host, and the real Match class: never in this process
   const lone = new Lobby({ registry: new SessionRegistry(), log: quiet, content: { cs: VANILLA }, getData, versions: versionStub() });
   const s = lone.registry.create('C');
+  s.guest = false; s.accountId = `acc_${s.playerId}`;
   s.connected = true;
   ok(lone.create(s, { mode: 'solo', version: 'act1autochess' }));
   ok(lone.contentReady(s, { cs: CS.act1autochess }));
@@ -706,6 +761,7 @@ test('the real version service: a room of 第一期上半 names its real cs and 
   const registry = new SessionRegistry();
   const lobby = new Lobby({ registry, log: quiet, MatchClass: Rec, content: { cs: vanilla.cs }, getData, versions });
   const s = registry.create('A');
+  s.guest = false; s.accountId = `acc_${s.playerId}`;
   s.connected = true;
   ok(lobby.create(s, { mode: 'coop', difficulty: 'ABYSS', version: 'act1autochess@V1_1' }));
   const room = lobby.getRoom(s.roomCode);

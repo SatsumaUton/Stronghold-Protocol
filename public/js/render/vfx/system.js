@@ -28,6 +28,18 @@ import { mat4, mat4Mul } from './math.js';
 export const TIERS = Object.freeze(['off', 'lite', 'full']);
 export const MAX_EFFECTS = Object.freeze({ lite: 90, full: 220 });
 export const MAX_PARTICLES = Object.freeze({ lite: 2500, full: 6000 });
+/**
+ * 敌方**循环**特效的独立预算（2026-12-12 维护者：「很多特效的敌对目标特别卡」）。
+ *
+ * 循环特效按设计不占一次性的 MAX_EFFECTS：一个光环/天赋循环要一直跟着单位，不能因为场上
+ * 命中特效多就被挤掉。但深潜一次能同时有 160~240 个敌人，每个都带 1~2 个循环时，循环数
+ * 会远超 220 的普通预算 —— 每个循环都还有粒子系统，PC/手机都会掉帧。这里给敌方循环单独
+ * 设一个硬上限：超出的**新**循环不再创建（玩家/首领已有的循环不受影响），并让 TalentFx
+ * 在 0.5 秒后再试，避免每帧重复撞预算。
+ */
+export const MAX_ENEMY_LOOPS = Object.freeze({ lite: 40, full: 80 });
+const isEnemyOwner = (v) => !!(v && (v.isEnemy === true || v.info?.side === 'enemy'));
+
 /** Battle seconds a pending one-shot may start late (its prefab still loading) before it is dropped. */
 export const LATE_START = 0.6;
 /** Finished instances kept per prefab for reuse (at most; `_preloadCnt` sets the share of each). */
@@ -98,6 +110,11 @@ export function heightfield(heightAt, rows = 19, cols = 21, bias = 0.02) {
  * global uniforms while our program is still bound (WebGL INVALID_OPERATION).
  */
 export function resetPixi(renderer) {
+  // ★ 2026-11-18：raw GL 画完之后要把我们自己改过的 GL 状态交还给 Pixi，
+  //   否则下一帧 Pixi 的批次会带着被我们关掉的 SCISSOR/STENCIL 状态继续画。
+  //   renderer.state.reset() 会恢复 Pixi 记录的状态；SCISSOR_TEST 不在 Pixi 的记录里，所以显式再关一次。
+  try { renderer.gl?.disable(renderer.gl.SCISSOR_TEST); } catch { /* ignore */ }
+  try { renderer.gl?.disable(renderer.gl.STENCIL_TEST); } catch { /* ignore */ }
   try { renderer.shader.reset(); } catch { /* ignore */ }
   try { renderer.batch.reset(); } catch { /* ignore */ }
   try { renderer.geometry.reset(); } catch { /* ignore */ }
@@ -135,6 +152,8 @@ export class OfficialFx {
     this.needDepth = false;
     this.particles = 0;
     this.dropped = 0;
+    this.loops = 0;          // active looping effects (def.loops)
+    this.enemyLoops = 0;     // of those, owned by an enemy view
     this.hfSig = null;
     this.paused = false;
     this.vpB = mat4(); this.vpU = mat4();
@@ -162,6 +181,19 @@ export class OfficialFx {
 
   get lite() { return this.tier === 'lite'; }
 
+  /**
+   * Whether a new **enemy looping** effect may start now: under MAX_ENEMY_LOOPS and below the particle budget.
+   * Pending loads count too, so a burst of 80 spawns in one frame cannot all pass before the first update.
+   */
+  canSpawnEnemyLoop() {
+    const cap = MAX_ENEMY_LOOPS[this.tier] || 64;
+    if (this.enemyLoops >= cap) return false;
+    if (this.particles >= (MAX_PARTICLES[this.tier] || 5000)) return false;
+    let pending = 0;
+    for (const h of this.pending) if (h.opts?.loop && isEnemyOwner(h.opts.owner)) pending++;
+    return this.enemyLoops + pending < cap;
+  }
+
   setTier(t) {
     const tier = TIERS.includes(t) ? t : 'off';
     if (tier === this.tier) return;
@@ -186,6 +218,10 @@ export class OfficialFx {
     const important = !!opts.loop || !!opts.important;
     // [ASSUMED] Author loops never bypass tier budgets; pending plugin loads also count toward 128 instances.
     if (k.startsWith('plugin:') && (this.effects.length + this.pending.length >= Math.min(128, lim) || this.particles >= (MAX_PARTICLES[this.tier] || 5000))) { this.dropped++; return null; }
+    // 敌方循环单独限流：MAX_EFFECTS 的“循环不占预算”只应保护少量光环，不该让 80+ 只敌人各带一套。
+    // 首领的循环永远保留（数量少、且是玩家判断技能的关键视觉）。
+    if (opts.loop && isEnemyOwner(opts.owner) && opts.owner?.isBoss !== true
+      && !this.canSpawnEnemyLoop()) { this.dropped++; return null; }
     if (!important && (this.effects.length >= lim || this.particles >= (MAX_PARTICLES[this.tier] || 5000))) { this.dropped++; return null; }
     const handle = new FxHandle(this, k, place, opts);
     const def = this.lib.def(k);
@@ -214,6 +250,12 @@ export class OfficialFx {
       if (i >= 0) this.effects.splice(i, 1)[0].kill();
     }
     this.effects.push(fx);
+    // Count immediately: a burst of already-loaded enemy loops must hit the budget in the same frame,
+    // not only after the next update recomputes it.
+    if (fx.def.loops) {
+      this.loops++;
+      if (isEnemyOwner(fx.owner)) this.enemyLoops++;
+    }
   }
 
   /** Advance every effect by dt battle seconds. */
@@ -221,14 +263,17 @@ export class OfficialFx {
     const d = dt > 0 ? Math.min(dt, 0.25) : 0;
     this.time += d;
     this.frameNo++;
-    let w = 0, parts = 0;
+    let w = 0, parts = 0, loops = 0, enemyLoops = 0;
     for (const fx of this.effects) {
       if (d > 0) fx.update(d);
       if (fx.done) { if (fx.handle) { fx.handle.effect = null; fx.handle.done = true; } this._recycle(fx); continue; }
       for (const s of fx.sys) if (s) parts += s.count;
+      if (fx.def.loops) { loops++; if (isEnemyOwner(fx.owner)) enemyLoops++; }
       this.effects[w++] = fx;
     }
     this.effects.length = w;
+    this.loops = loops;
+    this.enemyLoops = enemyLoops;
     for (const [owner, bucket] of this.unitBack) {
       if (owner.root?.destroyed || !this.effects.some(fx => fx.owner === owner)) {
         if (!bucket.container.destroyed) bucket.container.destroy();
@@ -331,6 +376,8 @@ export class OfficialFx {
     this.pending.length = 0;
     for (const bucket of this.unitBack.values()) if (!bucket.container.destroyed) bucket.container.destroy();
     this.unitBack.clear();
+    this.loops = 0;
+    this.enemyLoops = 0;
   }
 
   /** Raw-GL geometry already uses world coordinates; the container contributes only its owner's painter order. */
@@ -374,9 +421,37 @@ export class OfficialFx {
     const sink = (e) => {
       e.seq = seq++;
       if (e.mat.state.zTest) depth = true;
+      const layer = e.unitBack ? 'unitBack' : e.ground ? 'ground' : 'over';
       (e.unitBack ? this._unitBackground(e.effect.owner) || g : e.ground ? g : o).push(e);
+      // ★ 2026-11-18：每个 entry 最终进了哪一层 —— ground 层画在**单位之下**，
+      //   贴地的大面积技能特效一旦被判为 isFlatParticles&&nearGround 就会被地形/单位盖住。
+      const key = e.effect?.def?.key;
+      if (key) {
+        const rec = (this._dbgLayer || (this._dbgLayer = new Map())).get(key) || { ground: 0, over: 0, unitBack: 0 };
+        rec[layer]++;
+        this._dbgLayer.set(key, rec);
+      }
     };
-    for (const fx of this.effects) fx.gather(basis, sink);
+    // ★ 2026-11-18（玩家：银灰 S3 / 遥 / 塔露拉的特效看不到）：
+    //   取一次快照永远可能撞上「特效已经播完」（parts=0、gathered=0，能看到的与看不到的读数一模一样）。
+    //   所以改在**每一帧**累计每个 key 的峰值：本帧 gather 收集了多少 entry、粒子峰值多少。
+    //   只要某 key 的 peakEntries 曾经 > 0，它就进过绘制列表；一直是 0 才是渲染层的问题。
+    this._dbgPeak = this._dbgPeak || new Map();
+    for (const fx of this.effects) {
+      const before = seq;
+      fx.gather(basis, sink);
+      const key = fx.def?.key;
+      if (!key) continue;
+      let parts = 0;
+      for (const sy of fx.sys) if (sy && sy.count) parts += sy.count;
+      const e = seq - before;
+      const rec = this._dbgPeak.get(key) || { frames: 0, peakEntries: 0, peakParts: 0, zero: 0 };
+      rec.frames++;
+      if (e > rec.peakEntries) rec.peakEntries = e;
+      if (parts > rec.peakParts) rec.peakParts = parts;
+      if (e === 0 && parts > 0) rec.zero++;
+      this._dbgPeak.set(key, rec);
+    }
     const lists = [g, ...[...this.unitBack.values()].map(bucket => bucket.items), o];
     for (const list of lists) list.sort(byUnityOrder);
     // geometry in draw order: neighbours of one material and kind become one draw (their ranges are contiguous)
@@ -400,6 +475,11 @@ export class OfficialFx {
 
   /** Draw one pass from inside Pixi's render (see the header). */
   renderPass(pass, renderer, selectedItems = null) {
+    // ★ 2026-11-18：诊断每层实际画了多少次、多少件 —— 若 ground 层一直有 draw 而画面看不到，
+    //   就是「画在单位之下被盖住」。这里的计数与 fxPeaks 的分层计数配套使用。
+    this._dbgPass = this._dbgPass || {};
+    const pk = pass === 'unitBack' ? 'unitBack' : pass;
+    this._dbgPass[pk] = (this._dbgPass[pk] || 0) + 1;
     if (!this.active || (!this.effects.length && !this.warmQueue.length)) return;
     const gl = renderer.gl;
     // a lost context draws nothing (a phone's screen off): its objects are dropped when Pixi restores it (contextLost)
@@ -417,8 +497,19 @@ export class OfficialFx {
       if (this.prepared !== this.frameNo) this._prepare(renderer);
       const items = selectedItems || this.items[pass];
       if (this.needDepth && this.depthDone !== this.frameNo) { this.glr.depthPrepass(this.vpB); this.depthDone = this.frameNo; }
-      if (items.length) this.glr.draw(items, { vp: this.vpU, cam: this.camU, time: this.time, half: this.lite, pass: this.frameNo * 3 + (pass === 'over' ? 2 : pass === 'unitBack' ? 1 : 0) });
+      if (items.length) {
+        this._dbgDrawn = this._dbgDrawn || {};
+        this._dbgDrawn[pk] = (this._dbgDrawn[pk] || 0) + items.length;
+        this.glr.draw(items, { vp: this.vpU, cam: this.camU, time: this.time, half: this.lite, pass: this.frameNo * 3 + (pass === 'over' ? 2 : pass === 'unitBack' ? 1 : 0) });
+      }
     } catch (err) {
+      // ★ 2026-11-18（玩家：官方特效全都看不到，只有我们的程序化泡泡能看见）：
+      //   这里以前只 console.error 一次就永久静默 —— 而 _prepare() 的第一行已经把 prepared 设成本帧，
+      //   抛错后每帧都跳过 _prepare，items 永远是空的，整个官方特效层就此死掉。
+      //   现在：把错误记进诊断、并把 prepared 复位让它下一帧重试，同时每次都记计数。
+      this._renderErr = String(err && err.stack || err);
+      this._renderErrCount = (this._renderErrCount || 0) + 1;
+      this.prepared = -1;
       if (!this._warned) { this._warned = true; console.error('[fx] render failed', err); }
     } finally {
       resetPixi(renderer);
@@ -432,7 +523,74 @@ export class OfficialFx {
       tier: this.tier, available: this.available, effects: this.effects.length, pending: this.pending.length, particles: this.particles, reused: this.pooled,
       systems, dropped: this.dropped, draws: this.glr ? this.glr.stats.draws : 0, programs: this.glr ? this.glr.stats.programs : 0,
       textures: this.glr ? this.glr.stats.textures : 0, texMB: this.glr ? Math.round(this.glr.stats.texBytes / 1048576) : 0,
+      // ★ 2026-11-18：被静默跳过的绘制，以及 program 编译失败的原因 —— 这些才是「特效在跑、画面却没有」的出口。
+      skipNoProg: this.glr ? this.glr.stats.skipNoProg : 0,
+      skipNoTex: this.glr ? this.glr.stats.skipNoTex : 0,
+      skipNoMesh: this.glr ? this.glr.stats.skipNoMesh : 0,
+      progFail: this.glr ? this.glr.stats.progFail : 0,
+      failLog: this.glr ? this.glr.stats.failLog : [],
     };
+  }
+
+  /**
+   * ★ 2026-11-18（玩家：银灰 S3 / 遥 / 塔露拉的特效「看不到」，但 effects/systems/particles 都有值）：
+   * json_effect.js 的 gather() 有四个**静默早退** —— state === 'done'、ctime < 0（还没到播放时刻）、
+   * hidden、pausedBy（被 PauseAnotherEffect 暂停）。任何一个成立，特效就在跑、却不画。
+   * 这里把每个 fx 的这四项、活跃粒子数、以及 gather() 实际会收集到的 entry 数量报出来，
+   * 一眼就能看出是哪一个条件把它吞了。仅供控制台诊断（__SP_FX_DEBUG__()）。
+   */
+  /** Per-key peaks accumulated every frame (see _prepare): the timing-proof version of fxDetail. */
+  fxPeaks() {
+    const out = {};
+    for (const [k, r] of this._dbgPeak || []) out[k] = { ...r, ...((this._dbgLayer || new Map()).get(k) || {}) };
+    return out;
+  }
+
+  /** Render-pass counters: how often each layer ran and how many items it drew this battle. */
+  fxPasses() {
+    return {
+      passes: { ...(this._dbgPass || {}) },
+      drawn: { ...(this._dbgDrawn || {}) },
+      // gl.js 里所有「静默跳过绘制」的出口：program 失败 / 贴图没就绪 / 网格缺失
+      skip: this.glr ? { noProg: this.glr.stats.skipNoProg, noTex: this.glr.stats.skipNoTex, noMesh: this.glr.stats.skipNoMesh, missingTex: this.glr.stats.missingTex, texFail: this.lib.texFail || 0, texFailKeys: this.lib.texFailKeys || [] } : null,
+      progFail: this.glr ? this.glr.stats.progFail : 0,
+      failLog: this.glr ? this.glr.stats.failLog : [],
+      // ★ 2026-11-18：按 key 的累计绘制量 —— 时机无关，打完一局任何时候读都有效。
+      drawnByKey: this.glr ? this.glr.stats.drawnByKey : {},
+      lastSpawn: this.glr ? this.glr.stats.lastSpawn : {},
+      glQuads: this.glr ? this.glr.stats.quads : 0,
+      glTris: this.glr ? this.glr.stats.tris : 0,
+      // ★ 2026-11-18：渲染层抛错的原文与次数 —— 以前它只 console.error 一次就永久静默。
+      // probe: 一次性前后像素对比结果（__SP_FX_DEBUG__().probe() 置位后的下一帧）
+      probe: this.glr ? this.glr.stats.probe || null : null,
+      err: this._renderErr || null,
+      errCount: this._renderErrCount || 0,
+    };
+  }
+
+  fxDetail() {
+    const out = [];
+    for (const fx of this.effects) {
+      let parts = 0, hier = 0;
+      for (const s of fx.sys) if (s && s.count) parts += s.count;
+      for (let i = 0; i < (fx.def?.n || 0); i++) if (fx.hier?.[i]) hier++;
+      // gather 实际收多少（一次只读遍历，不改状态）
+      let gathered = 0;
+      try {
+        fx.gather({ pos: [0, 0, 0] }, () => { gathered++; });
+      } catch { gathered = -1; }
+      out.push({
+        key: fx.def?.key ?? null,
+        state: fx.state, ctime: fx.ctime, hidden: !!fx.hidden, pausedBy: !!fx.pausedBy,
+        parts, hier, gathered,
+        n: fx.def?.n ?? 0,
+        lite: !!fx.lite,
+        zTest: undefined,
+        ownerId: fx.owner?.id ?? fx.owner?.info?.id ?? null,
+      });
+      if (out.length >= 40) break;
+    }
+    return out;
   }
 
   /** Per-frame counters reset (draw counts are per frame). */
@@ -464,6 +622,10 @@ export class FxHandle {
     this.sys = sys;
     this.key = key;
     this.placeArgs = place || {};
+    // 统一缩放：playOn/spawn 的 opts.scale 折进 placeArgs，Effect.place 会读取（塔露拉车道拖尾用）。
+    if (opts && typeof opts.scale === 'number' && opts.scale > 0 && opts.scale !== 1) {
+      this.placeArgs = { ...this.placeArgs, scale: opts.scale };
+    }
     this.opts = opts;
     this.effect = null;
     this.cancelled = false;
@@ -481,9 +643,15 @@ export class FxHandle {
     fx.handle = this;
     // a one-shot nobody stops is capped: its authored duration (plus its linger), else ONE_SHOT_TTL; a looping prefab
     // nobody owns (the wiring stops it at its end event) ends after LOOP_TTL at the latest
-    if (!this.opts.loop && !this.opts.important) {
+    // ★ 2026-11-18（玩家截图：银灰 S3 的地面范围把半个战场糊成一片蓝白）：
+    //   important 以前同时免掉了 LATE_START 与这里 —— 于是一个 **循环** prefab（range_01 的 isLoop=true）
+    //   被 one-shot 播却永远不会 done：每攻击一次就永久多一份，几击之后整片战场被叠加成一大片。
+    //   现在 important 只绕过 LATE_START（spawn 里那一处），不再免于寿命上限。
+    if (!this.opts.loop) {
       const d = Number(def.stats?.duration);
-      fx.ttl = def.isLoop ? LOOP_TTL : Number.isFinite(d) && d > 0 ? Math.min(ONE_SHOT_TTL * 2, d + def.delayToPlay + 0.5) : ONE_SHOT_TTL;
+      // 循环 prefab 被 one-shot 播（银灰 S3 的地面贴花就是这种）：用更短的 ONE_SHOT_TTL，
+      // 否则 8 秒的上限会让它同时叠 4~8 份，整片战场被糊住。
+      fx.ttl = def.isLoop ? (this.opts.important ? ONE_SHOT_TTL : LOOP_TTL) : Number.isFinite(d) && d > 0 ? Math.min(ONE_SHOT_TTL * 2, d + def.delayToPlay + 0.5) : ONE_SHOT_TTL;
     }
     fx.data = this.opts.data ?? null;
     if (this.opts.onFinish) fx.onFinish = this.opts.onFinish;

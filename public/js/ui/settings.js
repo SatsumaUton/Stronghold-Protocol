@@ -26,7 +26,7 @@
 // 界面主题 (docs/THEMES.md): a pack this browser imported. The choice is `uiTheme` (empty = 卫戍协议终端). Nothing is
 // uploaded. uiTheme.js must not import this file; the store is handed over with bindThemeSettings.
 
-import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Modal, Button, Icon, MicroLabel, Tooltip, confirmDialog } from './components.js';
 import { GIcon } from './gameComponents.js';
 import { useStore, savePref, store } from '../store.js';
@@ -36,8 +36,7 @@ import { sanitizeSettings, HOTKEY_ACTIONS, DEFAULT_HOTKEYS, hotkeyLabel, rebindH
 import { audio } from '../audio.js';
 import { openGuide } from './guide.js';
 import { detectFeatures, isIOS } from './device.js';
-import { LangToggle, machineTranslationNote, communityTranslationNote } from './lang.js';
-import { SettingsBrowser } from './settingsBrowser.js';
+import { LangToggle, machineTranslationNote , communityTranslationNote } from './lang.js';
 import { t, tc, tParts, N_ } from '../../../shared/i18n.js';
 import { errorCount, currentBattle, diagnosticsText } from '../diag.js';
 import { copyText } from './clipboard.js';
@@ -56,16 +55,20 @@ import { fxAvailable } from '../render/vfx/available.js';
 import { resolveOfficialFx } from '../render/vfx/tier.js';
 import { ScreenFitSection } from './screenFit.js';
 import { ThemeSection } from './themeSettings.js';
-import { openThemeScreen } from '../screens/themeScreen.js';
 import {
   applyUiTheme, bindThemeSettings, bootUiThemes, composeLocalManifest, importedThemeGroups, onImportedThemeGroups, syncThemeVoiceVolume,
 } from '../uiTheme.js';
 import { data } from '../data.js';
-import { shopCapability } from './shop/gate.js';
+// ★ 2026-12-02（维护者：设置了「骷髅手指光标」却看不到）：0.4.1 的 settings.js 在这里
+//   import 了 applyCursor 并在设置变更/启动时各调一次；本服合并时把这条接线丢了，
+//   ui/cursor.js 变成死代码，所以开关打开了也没有任何效果。按上游补回。
+import { applyCursor } from './cursor.js';
 import { askPersistStorage, importSupport, storagePersisted } from '../assetCache.js';
 import { assetImport, pruneImportedAssets } from '../assetPack.js';
 import { cosmetics } from '../cosmetics.js';
-import { applyCursor } from './cursor.js';
+import { openThemeScreen } from '../screens/themeScreen.js';
+import { shopCapability } from './shop/gate.js';
+import { SettingsBrowser } from './settingsBrowser.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
@@ -91,8 +94,6 @@ settingsStore.subscribe((s) => {
   audio.setVolumes(s);
   audio.setVoiceLang(s.voiceLang, s.voiceOverrides);
   audio.setVoiceNative(s.voiceNative);
-  // 显示其他玩家的皮肤 also decides whose outfit a teammate's operator speaks in (#733: as it is drawn)
-  audio.setOtherSkins(s.otherSkins);
   applyTextSize(s.textSize);
   applyCursor(s.arknightsCursor);
   applyUiTheme(s.uiTheme);
@@ -101,11 +102,9 @@ settingsStore.subscribe((s) => {
 audio.setVolumes(settingsStore.get());
 audio.setVoiceLang(settingsStore.get().voiceLang, settingsStore.get().voiceOverrides);
 audio.setVoiceNative(settingsStore.get().voiceNative);
-audio.setOtherSkins(settingsStore.get().otherSkins);
 // before the first render (main.js boot renders after its imports ran): the stored step is on screen without a flash
 applyTextSize(settingsStore.get().textSize);
 applyCursor(settingsStore.get().arknightsCursor);
-
 /** @param {Partial<ReturnType<typeof sanitizeSettings>>} patch */
 export function updateSettings(patch) {
   settingsStore.set(sanitizeSettings({ ...settingsStore.get(), ...patch }));
@@ -117,7 +116,7 @@ export const useSettings = () => useStore((s) => s, Object.is, settingsStore);
 /**
  * The label of the key a rebindable shortcut has right now ('R', 'Space' …) — the HUD's key hints (shop bar, ready /
  * pause, underframe). Read at render: the game screen re-renders when the settings dialog closes.
- * @param {'buy'|'refresh'|'freeze'|'levelUp'|'retreat'|'sell'|'ready'} action
+ * @param {'buy'|'refresh'|'freeze'|'levelUp'|'retreat'|'sell'|'destroy'|'ready'} action
  */
 export const hotkeyLabelOf = (action) => hotkeyLabel(settingsStore.get().keys?.[action]);
 
@@ -131,10 +130,10 @@ function Slider({ label, micro, value, onInput, icon }) {
   </label>`;
 }
 
-function Toggle({ label, micro, value, onChange, testId }) {
+function Toggle({ label, micro, value, onChange }) {
   return html`<div class="set-row">
     <span class="set-row__label">${label}<${MicroLabel}>${micro}<//></span>
-    <button type="button" class=${`set-toggle${value ? ' is-on' : ''}`} role="switch" data-testid=${testId} aria-checked=${value ? 'true' : 'false'}
+    <button type="button" class=${`set-toggle${value ? ' is-on' : ''}`} role="switch" aria-checked=${value ? 'true' : 'false'}
       onClick=${() => onChange(!value)}><i></i><span>${value ? tc('toggle', '开启') : tc('toggle', '关闭')}</span></button>
   </div>`;
 }
@@ -164,7 +163,7 @@ const VOICE_LANG_NAMES = { cn: '中文', jp: '日本語', en: 'English', kr: '�
 const VOICE_LANG_TAGS = { cn: 'zh', jp: 'ja', en: 'en', kr: 'ko' };
 /** The rebindable shortcuts' names (msgids), by action. */
 const HOTKEY_NAMES = { buy: N_('购买鼠标指向的商品'), refresh: N_('刷新商店'), freeze: N_('冻结 / 解冻商店'), levelUp: N_('升级调度中心'), retreat: N_('撤退干员（选中优先）'),
-  sell: N_('出售干员（选中优先）'), ready: N_('准备就绪 / 暂停（独立模拟）') };
+  sell: N_('出售干员（选中优先）'), destroy: N_('销毁道具（选中优先）'), ready: N_('准备就绪 / 暂停（独立模拟）') };
 
 /**
  * 快捷键: each shortcut with its key. Click its key (or Enter / Space on it) and press the new one: Esc cancels (the
@@ -174,13 +173,13 @@ const HOTKEY_NAMES = { buy: N_('购买鼠标指向的商品'), refresh: N_('刷�
  * attached keyboard still uses it).
  * @param {{ keys: Record<string, string>, touchUi: boolean }} props
  */
-function HotkeySection({ keys, touchUi, active = true }) {
+function HotkeySection({ keys, touchUi }) {
   const [waiting, setWaiting] = useState(null); // the action waiting for its new key
   const [note, setNote] = useState(null);       // { text, warn }: the result line
   // a layout effect: the key listener is on as soon as the key shows that it waits (an Esc right after the click must
   // end the wait, never reach the dialog's own Esc)
   useLayoutEffect(() => {
-    if (!waiting || !active) return undefined;
+    if (!waiting) return undefined;
     const name = t(HOTKEY_NAMES[waiting]);
     const onKey = (e) => {
       const r = captureHotkey(e);
@@ -213,8 +212,7 @@ function HotkeySection({ keys, touchUi, active = true }) {
     window.addEventListener('keydown', onKey, true);
     window.addEventListener('pointerdown', onDown, true);
     return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('pointerdown', onDown, true); };
-  }, [waiting, active]);
-  useLayoutEffect(() => { if (!active) setWaiting(null); }, [active]);
+  }, [waiting]);
 
   const status = note ? note.text : waiting ? t('请按下「{action}」的新按键（Esc 取消）', { action: t(HOTKEY_NAMES[waiting]) }) : '';
   const list = html`<ul class="set-keys__list">
@@ -279,7 +277,7 @@ function DiagSection() {
   };
   return html`<section class="set-diag" aria-labelledby="set-diag-title">
     <${SetHead} id="set-diag-title" title=${t('问题反馈')} micro="DIAGNOSTICS">
-      <${Button} variant="ghost" size="sm" icon="copy" class="set-diag__copy" data-testid="diag-copy" onClick=${copy}>${t('复制诊断信息')}<//>
+      <${Button} variant="ghost" size="sm" class="set-diag__copy" data-testid="diag-copy" onClick=${copy}>${t('复制诊断信息')}<//>
     <//>
     <p class="set-hint">${t('遇到问题时，复制诊断信息并粘贴到 GitHub issue 中，开发者就能看到出错时的情况。诊断信息只在本机生成，不会自动上传；玩家名和房间号会被替换。')}</p>
     <div class="set-diag__meta">
@@ -470,7 +468,13 @@ function StorageSection() {
   </section>`;
 }
 
-/** A settings block title uses the same typography as a setting label. `children` are its actions. */
+/** The result screen's button plate. A missing sprite falls back to the same CSS wash. */
+/** A settings block title in the S.W.E.E.P. section-caption shape. `children` are the row's actions. */
+// ★ 2026-12-02（维护者：设置界面要和 0.4.1 一致）：本服曾给每个分区加一个
+//   `sw-sec__glyph` 图标（key / warn / image / copy）。那套 `.sw-sec__*` 是 sweep
+//   扫荡页的样式，被借过来后靠 `transform: translate(-50%, -62%)` 把图标顶到分隔线
+//   上方，且 Icon 组件没有这几个名字 → 显示成灰底破图方块。现已按上游还原：
+//   不加图标、不加 sw-sec__* 类、标题恢复成 0.4.1 的 `[ 标题 ]` 形式。
 function SetHead({ id, title, micro, children }) {
   return html`<div class="set-keys__head">
     <span class="set-row__label" id=${id || undefined}>${title}${micro ? html`<${MicroLabel}>${micro}<//>` : null}</span>

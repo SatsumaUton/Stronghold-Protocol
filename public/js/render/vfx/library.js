@@ -16,9 +16,19 @@
 
 import { compileEffect } from './effect.js';
 import { FX_LIST_URL, loadFxList } from './available.js';
+import { loadSkinFxMap } from './skinfx.js';
 import { setIndexVersion } from './mounts.js';
 import { mergePluginFx } from './pluginLibrary.js';
-const MAX_PARALLEL = 8;
+// ★ 本服 2026-11-01：特效文件（prefab / mesh / texture）同时下载的上限，8 → 4。
+// 浏览器对同一域名只开 6 个 HTTP 连接，而这个库在进战斗时会一次性排一整场的特效
+// （wiring.begin：每个干员约 15 个 prefab，20 人房约 294 个文件）。并发设成 8 时，
+// 这 294 个请求会把 6 个连接全部占满，同一时刻要下的 .skel（单个可达 540 KB）、
+// 干员贴图和语音只能排在后面 —— 玩家看到的就是「资源加载突然变慢」，5–20 人房尤其明显
+// （2026-11-01 用 nginx 的 assets.log 定位：同一秒内 5 个 prefab 一起等 2.2–3.7 s，
+// 而服务器磁盘读同样的文件只要 0.15 ms，src 全是本机直读）。
+// 降到 4 之后特效自己慢一点（本来就不阻塞渲染，app.js 的 begin 没有 await），
+// 但给模型/贴图/音频留出 2 个连接，整体体感更好。改大之前先想清楚这一点。
+const MAX_PARALLEL = 4;
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
@@ -204,7 +214,9 @@ export class FxLibrary {
 
   /** URL of a file-list entry. */
   url(group, key) {
-    const e = this.groups?.[group]?.[key];
+    // 2026-11-18：清单键混合大小写（hudun_GeoSphere001-74515470）而引用是小写——
+    // 精确查不到就走小写索引，否则网格/贴图永久取不到。
+    const e = this._groupEntry(group, key);
     if (isObj(e) && typeof e.path === 'string') return e.path;
     const kind = group === 'fx/prefabs' ? 'prefabs' : group === 'fx/mesh' ? 'meshes' : null;
     if (kind) for (const s of this.sources.values()) { const u = s[kind][key]; if (typeof u === 'string') return u; }
@@ -229,6 +241,13 @@ export class FxLibrary {
       return j;
     }).catch(() => null);
     return this._index;
+  }
+
+  /** 皮肤专属特效的替换表（data/skin-fx.json；没有该文件时 null —— 播放走基础特效）。 */
+  skinFx() {
+    if (this._skinFx) return this._skinFx;
+    this._skinFx = loadSkinFxMap(this.fetch || this._defaultFetch || globalThis.fetch).catch(() => null);
+    return this._skinFx;
   }
 
   /** textures.json entries (wrap / filter / mips by texture key). */
@@ -316,6 +335,22 @@ export class FxLibrary {
     return null;
   }
 
+  /**
+   * 清单里 fx/tex 与 fx/mesh 的键是混合大小写，而描述符引用的是小写 ——
+   * 精确命中优先，未命中再查小写索引。
+   * 2026-11-18：以前精确查表，大小写不匹配就永久缓存 null，
+   * 导致该贴图/网格在整局里不可用，引用它的特效每帧被 draw() 静默跳过。
+   */
+  _groupEntry(name, key) {
+    const g = this.groups?.[name];
+    if (!g || !key) return null;
+    const exact = g[key];
+    if (exact) return exact;
+    this._lowerIdx = this._lowerIdx || new Map();
+    let idx = this._lowerIdx.get(name);
+    if (!idx) { idx = new Map(); for (const k of Object.keys(g)) idx.set(k.toLowerCase(), g[k]); this._lowerIdx.set(name, idx); }
+    return idx.get(String(key).toLowerCase()) || null;
+  }
   loadTexture(key, half) {
     const id = `${key}|${half ? 1 : 0}`;
     const revision = this.pluginRevision || 0;
@@ -325,7 +360,7 @@ export class FxLibrary {
     let p = this.imageLoads.get(id);
     if (!p) {
       p = Promise.all([this.init(), this.texInfo()]).then(async ([, infos]) => {
-        const e = this._texEntry(key);
+        const e = this._texEntry(key) || this._groupEntry('fx/tex', key);
         const url = isObj(e) ? (half && typeof e.half === 'string' ? e.half : e.path) : null;
         if (!url) return null;
         const img = await this._limit(() => this._image(url));
@@ -335,8 +370,16 @@ export class FxLibrary {
         this.images.set(id, r); this._notify(); return r;
       }, (err) => {
         if (stale()) return null;
-        console.warn('[fx] texture failed', key, err?.message || err);
-        this.images.set(id, null);
+        // 2026-11-18：以前这里把失败写进 images 缓存（值为 null），于是永久失效 ——
+        // texture() 命中这个 null 之后永远返回 null，一次网络抖动就让这张贴图
+        // 在整个会话里彻底不可用，引用它的特效每帧都被 draw 里的 !ready 静默跳过
+        // （items 照常计数、tris 恒 0、changed 恒 0、dropped 恒 0，几乎无法察觉）。
+        // 现在不写缓存，只让 in-flight 记录失效，下一次 texture() 会重新加载。
+        console.warn('[fx] texture failed (will retry)', key, err?.message || err);
+        this.texFail = (this.texFail || 0) + 1;
+        this.texFailKeys = this.texFailKeys || [];
+        if (this.texFailKeys.length < 20 && !this.texFailKeys.includes(key)) this.texFailKeys.push(key);
+        this.imageLoads.delete(id);
         return null;
       });
       this.imageLoads.set(id, p);

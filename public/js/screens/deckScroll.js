@@ -3,7 +3,7 @@
 // follows the deck's height; the hooks live here because screens/loadout.js imports the 自选编队 screens, so neither may
 // import the other.
 
-import { useLayoutEffect, useRef } from '../../vendor/hooks.module.js';
+import { useLayoutEffect, useRef } from '../../vendor/hooks.module.v2.js';
 
 /**
  * Mouse drag scrolls the sideways deck (a desktop has no swipe): past a few pixels the press becomes a drag and the click

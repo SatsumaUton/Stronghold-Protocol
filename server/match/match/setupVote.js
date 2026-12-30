@@ -7,8 +7,11 @@
 import { PHASE, ERR, SETUP_REROLL_COOLDOWN_MS as REROLL_COOLDOWN_MS } from '../../../shared/constants.js';
 import { createRng, deriveSeed } from '../../sim/rng.js';
 import { setupMatchWaves } from '../waves.js';
-import { drawDisabledBonds, SharedPool } from '../pool.js';
+import { drawDisabledBonds, SharedPool, createPoolGroups, createItemPools } from '../pool.js';
 import { OK, fail } from './common.js';
+
+/** Yes votes a vote needs of `n` voters: ceil(0.75 × n) — the 3/4 bar shared by 重刷本局 and 战斗 2 倍速. */
+export const rerollNeed = (n) => Math.ceil(0.75 * n);
 
 // One start per seat per cooldown: the vote freezes the INFO_CHECK countdown, so an endless restart loop would stall
 // the opening. A completed reroll starts a new opening and therefore a new window. (SETUP_REROLL_COOLDOWN_MS, 30 s, lives
@@ -92,18 +95,45 @@ export class MatchSetupVote {
       const setup = setupMatchWaves(this.gd, rng);
       const stage = setup.stageId ? this.gd.stage(setup.stageId) : null;
       const bans = drawDisabledBonds(this.gd, rng);
-      const pool = new SharedPool(this.gd, { banned: bans.banned });
-      if (!pool.entries.size) throw new Error('rerolled chess pool is empty');
+      let poolGroups = null;
+      let playerPools = null;
+      let pool;
+      if (this.capacityExperiment) {
+        poolGroups = createPoolGroups(this.gd, this.order, { banned: bans.banned,
+          experimental: true, independent: this.disableSharedPool, fixedChunks: this.twentyPlayerMode,
+          plan: this.poolPlan });
+        pool = this.disableSharedPool ? new SharedPool(this.gd, { banned: bans.banned }) : poolGroups[0].pool;
+        if (!pool.entries.size || poolGroups.some((g) => !g.pool.entries.size)) throw new Error('rerolled chess pool is empty');
+        playerPools = this.disableSharedPool || this.capacityExperiment
+          ? new Map(poolGroups.flatMap((g) => g.playerIds.map((id) => [id, g.pool]))) : null;
+      } else {
+        // 非 5–20 人大厅也要建编组：**独立卡池 / 手动编组**的房间靠 poolGroups 生成 playerPools。
+        // 以前这里只 new 一个 SharedPool，而下面的赋值整段被 if (capacityExperiment) 包着，
+        // 于是「重刷本局」之后 this.playerPools 仍指向开局那一池 ——
+        // 新禁用的盟约干员照样能被商店抽到（维护者 2026-11-05 实测：深渊回响 独立卡池）。
+        poolGroups = createPoolGroups(this.gd, this.order, {
+          banned: bans.banned,
+          experimental: false,
+          independent: this.disableSharedPool,
+          fixedChunks: this.twentyPlayerMode,
+          plan: this.poolPlan,
+        });
+        pool = this.disableSharedPool ? new SharedPool(this.gd, { banned: bans.banned }) : poolGroups[0].pool;
+        if (!pool.entries.size) throw new Error('rerolled chess pool is empty');
+        playerPools = this.disableSharedPool || this.poolPlan
+          ? new Map(poolGroups.flatMap((g) => g.playerIds.map((id) => [id, g.pool])))
+          : null;
+      }
       const off = new Set([...bans.drawn, ...bans.staticOff]);
       const stocks = this.order.map((ps) => ps.buildDiyStock(off));
-      prepared = { setup, stage, bans, pool, stocks };
+      prepared = { setup, stage, bans, pool, poolGroups, playerPools, stocks };
     } catch (e) {
       this.reportError('reroll setup', e);
       this.cancelSetupVote();
       return fail(ERR.INTERNAL);
     }
     // All data-dependent work succeeds before any opening or player state changes.
-    const { setup, stage, bans, pool, stocks } = prepared;
+    const { setup, stage, bans, pool, poolGroups, playerPools, stocks } = prepared;
     this.stageId = setup.stageId;
     this.stage = stage;
     this.factions = setup.factions;
@@ -114,6 +144,12 @@ export class MatchSetupVote {
     this.staticInactiveBonds = bans.staticOff;
     this.bannedChess = bans.banned;
     this.pool = pool;
+    // 无条件重建（对齐 Match 构造时的初始化）：独立卡池 / 手动编组 / 物品池都要跟着新的 bans 走，
+    // 不然重刷后商店还在用开局那一池（维护者 2026-11-05 实测：禁用盟约的干员仍能刷出来）。
+    this.poolGroups = poolGroups;
+    this.playerPools = playerPools;
+    this.playerItemPools = createItemPools(this.gd, poolGroups, (id) => this.players.get(id));
+    this.itemPool = this.playerItemPools.get(poolGroups[0].playerIds[0]);
     this._botPath = null;
     for (const [i, ps] of this.order.entries()) {
       ps.diyStock = stocks[i].stock;

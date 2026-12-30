@@ -122,6 +122,36 @@ test('inPeriodOrder: version lists run 第一期 → 第二期 → 第三期, �
   for (const v of VERSIONS) assert.ok(V.VERSION_PERIODS[v.id], `${v.id} has an official period`);
 });
 
+test('ECHO_VERSIONS 按官方时期从早到晚排列，排行榜版本按钮也按这个顺序', () => {
+  const periods = ['act1autochess@V1_1', 'act1autochess', 'act2autochess@V2_1', 'act2autochess', 'act3autochess@V3_1', 'act3autochess@V3_1_1'];
+  assert.deepEqual([...V.ECHO_VERSIONS], periods, '第一期上半在最前，第二期下半不再排第一');
+  assert.deepEqual(V.inPeriodOrder(V.ECHO_VERSIONS), periods);
+  const lobby = fs.readFileSync(path.join(ROOT, 'public/js/screens/lobby.js'), 'utf8');
+  assert.match(lobby, /inPeriodOrder\(ECHO_VERSIONS\)\.map\(/, '排行榜版本按钮按时期顺序渲染');
+});
+
+test('echoLobbyVersion: 深潜榜/我的最佳跟房间版本，其次大厅版本（支持深潜时），否则第二期下半', () => {
+  const list = V.sanitizeVersions([
+    { id: 'act2autochess', cs: CS('a') },
+    { id: 'act1autochess', cs: CS('b') },
+    { id: 'act3autochess@V3_1', cs: CS('c') },
+    { id: 'act3autochess@V3_1_1', cs: CS('d'), default: true },
+  ]);
+  const V311 = 'act3autochess@V3_1_1';
+  const V31 = 'act3autochess@V3_1';
+  // a room's version comes first (the board is written by the room's version)
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: V311, room: { version: V31 } }), V31);
+  // outside a room: the lobby's choice when it supports deep echo
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: V311 }), V311);
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: V31 }), V31);
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: 'act2autochess' }), 'act2autochess');
+  // no preference: the server's default (第三期下半), not a hard-coded 第二期下半
+  assert.equal(V.echoLobbyVersion({ versions: list }), V311);
+  // 2026-12-27：全部正式版本都支持深潜，第一期也用自己的榜；未知 / 缺省才回落第二期下半
+  assert.equal(V.echoLobbyVersion({ versions: list, lobbyVersion: 'act1autochess' }), 'act1autochess');
+  assert.equal(V.echoLobbyVersion({}), 'act2autochess');
+});
+
 test('the client renders no research texts of the data (spec / implFormula / howToPlay / note)', () => {
   const files = [];
   const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const p = path.join(dir, e.name); if (e.isDirectory()) walk(p); else if (p.endsWith('.js')) files.push(p); } };
@@ -144,7 +174,13 @@ test('the client renders no research texts of the data (spec / implFormula / how
   // the one allowed: 突变细胞's rule line (data/items.json `note`, tools/build-data.mjs ITEM_RULES — a corrected Chinese rule,
   // the same in every version's build), shown on the detail card on purpose
   const allowed = (h) => /^public\/js\/ui\/detailPanel\.js:\d+: \$\{item\.note \?/.test(h);
-  assert.deepEqual(hits.filter((h) => /\.(implFormula|howToPlay|note)\b/.test(h) && !allowed(h)), [], 'no research text is read');
+  // 本服自己的 `note` 不是资料文本：大厅「邀请附言」把它带给落地页（sp.joinNote），
+  // 深渊图鉴的每个分页也有自己的一句说明（echoCodex 的 sections[].note）。
+  const unrelated = (h) => /^public\/js\/screens\/lobby\.js:\d+: if \(opts\.note\) sessionStorage\.setItem\('sp\.joinNote'/.test(h)
+    || /^public\/js\/ui\/echoCodex\.js:\d+: <p class="echo-codex__note">\$\{t\(current\.note\)\}<\/p>/.test(h)
+    // 本服深渊引导的 r.note 同样是深潜数据自己的分页说明（不是版本资料的英文注记）
+    || /^public\/js\/ui\/echoDeepGuide\.js:\d+: <span class="echo-guide__note">\$\{r\.note\}<\/span>$/.test(h);
+  assert.deepEqual(hits.filter((h) => /\.(implFormula|howToPlay|note)\b/.test(h) && !allowed(h) && !unrelated(h)), [], 'no research text is read');
 });
 
 test('versionContentStatus / roomPluginCs: a 规程 room with gameplay plugins counts its plugin set (§37.210)', () => {

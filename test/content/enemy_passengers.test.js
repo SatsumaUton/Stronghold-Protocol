@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { makeBattle } from '../helpers/battleHarness.js';
 import * as enemies from '../../server/sim/content/enemies.js';
+import { unitInfo } from '../../server/sim/snapshot.js';
 
 const CAMEL = 'enemy_10159_mntrjn', BUS = 'enemy_1302_ymtro_2';
 const DOG = 'enemy_1000_gopro_2';
@@ -205,6 +206,64 @@ test('camel unload matches across two battles with the same seed', () => {
   const b = run(11);
   assert.deepEqual(a, b);
   assert.ok(a.every((row) => Math.abs(row[0] - 7) <= 0.2 && Math.abs(row[1] - 9) <= 0.2));
+});
+
+test('木驮兽 changes Spine skin form at half capacity and at the cap (half → full → half → default)', () => {
+  const h = arena();
+  h.step();
+  const e = spawn(h, CAMEL);
+  const formFx = () => h.eventsOf('fx')
+    .filter((ev) => ev[1] === 'phase' && ev[4] && ev[4].id === e.id && Object.hasOwn(ev[4], 'form'))
+    .map((ev) => ({ kind: ev[4].kind, form: ev[4].form }));
+  assert.equal(e.form, null);
+  assert.equal(unitInfo(e).form, undefined);
+  h.events.length = 0;
+
+  spawn(h, DOG); h.step();                                  // 1 passenger: still default
+  assert.equal(e.form, null);
+  assert.equal(unitInfo(e).form, undefined);
+  assert.deepEqual(formFx(), []);
+
+  h.events.length = 0;
+  spawn(h, DOG); h.step();                                  // 2 = bus.half_cnt: Half
+  assert.equal(e.form, 'half');
+  assert.equal(unitInfo(e).form, 'half');
+  assert.deepEqual(formFx(), [{ kind: 'half', form: 'half' }]);
+
+  h.events.length = 0;
+  spawn(h, DOG); h.step();
+  spawn(h, DOG); h.step();                                  // 3, 4: Half unchanged
+  assert.equal(e.form, 'half');
+  assert.deepEqual(formFx(), [], 'no form fx while the skin stays the same');
+
+  spawn(h, DOG); h.step();                                  // 5 = bus.max_cnt: Full
+  assert.equal(e.form, 'full');
+  assert.equal(unitInfo(e).form, 'full');
+  assert.deepEqual(formFx(), [{ kind: 'full', form: 'full' }]);
+
+  h.events.length = 0;
+  const riders = seats(e);
+  h.b.kill(riders[0]); h.step();                            // 5 → 4: Half again
+  assert.equal(e.form, 'half');
+  assert.deepEqual(formFx(), [{ kind: 'half', form: 'half' }]);
+
+  h.events.length = 0;
+  for (const p of seats(e).slice(0, 3)) h.b.kill(p);        // 4 → 1: default look
+  h.step();
+  assert.equal(e.form, null);
+  assert.equal(unitInfo(e).form, undefined);
+  assert.deepEqual(formFx(), [{ kind: null, form: null }]);
+});
+
+test('“越长尘” has no passenger skin form (its skeleton has only the default skin)', () => {
+  const h = arena();
+  h.step();
+  const e = spawn(h, BUS);
+  for (let i = 0; i < 4; i++) { spawn(h, DOG); h.step(); }
+  assert.equal(seats(e).length, 4);
+  assert.equal(e.form, null);
+  assert.equal(unitInfo(e).form, undefined);
+  assert.deepEqual(h.eventsOf('fx').filter((ev) => ev[1] === 'phase' && ev[4] && ev[4].id === e.id && Object.hasOwn(ev[4], 'form')), []);
 });
 
 test('passenger bus does not call Math.random', () => {

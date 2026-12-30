@@ -23,7 +23,7 @@
 // (the own row's "you" marker moves to the bottom-left corner while it shows), the leader-damage scan over the avatar
 // during a leader fight; `badges` = { pack, still } (the theme's avatar prefabs, else ac_n_initial's; null pack: CSS).
 
-import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { PHASE } from '../../../shared/constants.js';
 import { html, Icon, Tooltip, BondDisc } from './components.js';
 import { PlayerAvatar, LpTower, GIcon, LocalSprite, UnitThumb, BandIcon, RichText } from './gameComponents.js';
@@ -35,6 +35,11 @@ import { WinStreakBadge, BossDamageBadge, avatarBadgeTips } from './avatarBadges
 import { localAsset, data } from '../data.js';
 import { bondIconUrl } from './assetUrls.js';
 import { t } from '../../../shared/i18n.js';
+import { ReviveAction, RevivalNotice } from './revival.js';
+import { KickAction, KickVoteNotice } from './kickVote.js';
+import { BondPlanTag } from './bondPlan.js';
+import { diveTeam, isDivePub } from './diveWords.js';
+import { PHONE_QUERY, teamDensity, teamEmoteMode } from './teamLayout.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
 
@@ -52,6 +57,8 @@ const STATUS_SPRITE = { ready: 'icon_ready', deciding: 'icon_waiting', done: 'ic
  * @param {{ uniteLocal?: Record<string, number> | null, cap?: number }} [opts]
  * @returns {{ lp: number|null, pending: number, unite: boolean, left: number|null }}
  */
+const POOL_BADGE = '池';  // i18n-ignore: 角标字形
+
 export function rowLp(p, pub, self = null, { uniteLocal = null, cap = 10 } = {}) {
   const pubLp = Number.isFinite(p?.lp) ? p.lp : null;
   if ((pub?.phase !== PHASE.COMBAT && pub?.phase !== PHASE.UNITE) || p?.alive === false) return { lp: pubLp, pending: 0, unite: false, left: null };
@@ -477,11 +484,14 @@ function BondsFlyout({ players, myId, open, onBond = null, flyOps = null, seatBo
  *     它的干员列只显示屏上的战场）
  *   online: 连接是否在线 —— false → true 的边沿会收起浮窗（服务端此时已丢弃订阅）
  */
-export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = false, observe = null, self: selfLive = null, cap = 10, uniteLocal = null, spMarks = null, flyOps = null, seatBonds = null, onBond = null, onOp = null, layersDisabled = false, onFlyToggle = null, online = null, badges = null }) {
+export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = false, observe = null, self: selfLive = null, cap = 10, uniteLocal = null, spMarks = null, flyOps = null, seatBonds = null, onBond = null, onOp = null, layersDisabled = false, onFlyToggle = null, online = null, onRosterOpen = null, badges = null }) {
   const [openPid, setOpenPid] = useState(null);
   const [bondsOpen, setBondsOpen] = useState(false);
   const [rowH, setRowH] = useState({});
   const aside = useRef(null);
+  const [rosterOpen, setRosterOpen] = useState(true);
+  // 花名册开合状态交给 game.js：折起时表情改走弹幕（ui/danmaku.js），行内气泡让位
+  useEffect(() => { onRosterOpen?.(rosterOpen); }, [rosterOpen]);
   // the playerId whose avatar just called onWatch, so the other click of a double-click does not open the view again
   const askedAt = useRef(/** @type {{ id: string|null, at: number }} */ ({ id: null, at: 0 }));
   // the teammate whose avatar opened 同盟盟约速查 and when (toggleFly below; a hook, so it sits above the early return)
@@ -511,6 +521,14 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     onlineRef.current = online;
     if (online === true && was === false) setBondsOpen(false);
   }, [online]);
+  // ★ 2026-12-03：5–20 人房（.team--many）的花名册可以折起（rosterOpen）。行一旦 `hidden`，
+  // `.team__row[data-pid]` 的高度就量成 0，而浮窗的行高是照着这些行镜像的 ——
+  // 于是浮窗会留在原地、和 0 高度的行错位，还挡住整块战场。
+  // 行都看不见了就没法点头像，这里直接把这次速查收起（服务端订阅也就随之解除）。
+  useEffect(() => {
+    if (rosterOpen) return;
+    setBondsOpen(false);
+  }, [rosterOpen]);
   const players = sortedPlayers(pub);
   // The flyout rows sit beside the roster rows: mirror their measured heights, so an expanded 「前往查看」 row (or a
   // line wrapping in a name) moves the flyout too instead of shifting every row after it. ResizeObserver covers the
@@ -600,9 +618,19 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     return () => document.removeEventListener('pointerdown', onDown, true);
   }, [bondsOpen]);
   if (!players.length) return null;
+  // 「深渊回响」不是同盟：面板标题和折叠头都要说深潜（维护者 2026-11-08）
+  const teamName = diveTeam(isDivePub(pub));
+  const poolGroups = Array.isArray(pub?.poolGroups) ? pub.poolGroups.filter((g) => g && Array.isArray(g.playerIds) && g.playerIds.length) : [];
+  const poolSummary = Number(pub?.playerCapacity) > 4 && poolGroups.length
+    ? poolGroups.every((g) => g.playerIds.length === 1)
+      ? t('独立卡池 · 每人 1 池')
+      : poolGroups.map((g) => `${t('池')}${g.id}(${g.playerIds.length})`).join(' · ')
+    : null;
   // a boss round: the viewer's pair framed in green from the round's start (item 51 — the official bg_team_border,
   // tinted like the official green; a plain green ring without the local art)
   const team = teamFrameIds(pub, myId);
+  // 5–20 人房 / 手机 / 折起的花名册：表情改走弹幕，行内不再挂气泡（ui/teamLayout.js teamEmoteMode）
+  const rowBubbles = teamEmoteMode({ density: teamDensity({ count: players.length, phone: globalThis.matchMedia?.(PHONE_QUERY)?.matches }), open: rosterOpen }) === 'bubble' ? bubbles : null;
   const frameArt = team.size ? localAsset('ui/battle', 'bg_team_border') : null;
   const askedRecently = (p) => askedAt.current.id === p?.playerId && Date.now() - askedAt.current.at < AVATAR_CLICK_GAP_MS;
   const noteAsked = (p) => { askedAt.current = { id: p.playerId, at: Date.now() }; };
@@ -643,13 +671,23 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
     noteAsked(p);
     onWatch(p);
   };
-  return html`<aside ref=${aside} class=${cx('team', compact && 'team--compact', bondsOpen && 'has-fly')} aria-label=${t('同盟成员')}>
+  return html`<aside class=${cx('team', compact && 'team--compact', players.length > 4 && 'team--many', !rosterOpen && 'is-folded')} aria-label=${teamName}>
+    ${players.length > 4 ? html`<div class="team__head">
+      <button type="button" class="team__toggle" aria-expanded=${String(rosterOpen)} aria-controls="team-roster"
+        onClick=${() => setRosterOpen((v) => !v)}>
+        <${Icon} name="users" /><span>${teamName}</span><b class="num">${players.length}</b>
+        <${Icon} name="chevronRight" class="team__chev" />
+      </button>
+    </div>` : null}
+    ${poolSummary ? html`<div class="team__pool-summary" title=${poolSummary}><span>${t('卡池')}</span><b>${poolSummary}</b></div>` : null}
+    <div class="team__notice"><${RevivalNotice} pub=${pub} /><${KickVoteNotice} pub=${pub} /></div>
+    <div class="team__players" id="team-roster" hidden=${!rosterOpen}>
     ${players.map((p) => {
       const self = p.playerId === myId;
       const status = p.alive === false ? 'dead' : p.status;
       const meta = STATUS_META[status] || STATUS_META.acting;
       const watched = teammateFieldShown(watching, p);
-      const bubble = bubbles?.get(p.playerId);
+      const bubble = rowBubbles?.get(p.playerId);
       const offline = p.connected === false && !p.isBot;
       const open = !!observe && openPid === p.playerId && !self;
       const back = !!observe && self && observe.observing;
@@ -667,6 +705,12 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
           ${inTeam ? html`<span class=${cx('team__frame', !frameArt && 'team__frame--plain')} style=${frameArt ? `--frame:url("${frameArt}")` : undefined} aria-hidden="true"></span>` : null}
           <span class="team__seat num">P${(p.seat ?? 0) + 1}</span>
           ${p.isBot ? html`<span class="team__ai">AI</span>` : null}
+          ${/* ★ 2026-12-03（玩家：「默认由 AI 接管，也没有看到」）：掉线接管的**真人座位**和 AI 座位不同 ——
+             `p.isBot` 仍是 false（座位是人的，只是由 AI 代打），所以上面那个「AI」徽章不会亮，
+             队伍栏上完全看不出谁被接管了。服务端早已下发 `offlineTakeover: true`
+             （views.js：掉线 + 已接管，与「投票移出」同一口径），这里把它显示出来。
+             徽章写成「托管」而不是「AI」：这是掉线代打，不是房间里的 AI 队友。 */ null}
+          ${p.offlineTakeover === true ? html`<span class="team__ai team__ai--offline" title=${t('该博士已掉线，由 AI 托管其席位')}>${t('托管')}</span>` : null}
           ${self ? html`<span class=${cx('team__you', streakLevel > 0 && 'is-low')}><${Icon} name="user" /></span>` : null}
           ${streakLevel > 0 ? html`<${WinStreakBadge} pack=${badges?.pack || null} level=${streakLevel} streak=${p.winStreak} still=${!!badges?.still} />` : null}
           ${spMarks?.get(p.playerId) === 'done' ? html`<span class="team__spmark is-done" title=${t('已完成选择')}><${Icon} name="check" /></span>`
@@ -675,7 +719,8 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
         <div class="team__info">
           <span class="team__name">${p.name || t('博士')}</span>
           <div class="team__line">
-            <${LpTower} value=${lp.lp} size="sm" tone=${Number.isFinite(lp.lp) && lp.lp - lp.pending <= 5 ? 'danger' : null} pending=${lp.pending}
+            ${Number(pub?.playerCapacity) > 4 ? html`<span class="team__pool" title=${t('卡池分组 {n}', { n: p.poolGroup || 1 })}>${POOL_BADGE}${p.poolGroup || 1}</span>` : null}
+            <${LpTower} value=${lp.lp} size="sm" tone=${Number.isFinite(lp.lp) && lp.lp - lp.pending <= 5 ? 'danger' : null} pending=${lp.pending} dive=${!!pub?.echo}
               tip=${rowLpTip(lp, cap)} />
             ${lp.left != null ? html`<${MissTag} n=${lp.left} name=${self ? null : p.name || t('博士')} />` : null}
             <${Tooltip} text=${offline ? t('连接已断开') : t(meta.text)} placement="right">
@@ -685,16 +730,28 @@ export function TeamPanel({ pub, myId, watching, bubbles, onWatch, compact = fal
                   : html`<${GIcon} name=${meta.glyph} />`}
               </span>
             <//>
+            ${/* 预约盟约：进对局以后在队友行上也看得见（和 bandDraft 的选人顺序行同一个标记）。
+                 AI 不会预约，所以只有真人会带这个图标；compact 只出图标不出名字。 */ null}
+            ${p.bondPlan ? html`<${BondPlanTag} bondId=${p.bondPlan} compact=${true} class="team__plan" />` : null}
             ${watched && !self ? html`<span class="team__eye" title=${t('正在查看')}><${GIcon} name="eye" /></span>` : null}
           </div>
           ${open ? html`<button type="button" class="btn btn--primary btn--sm team__ob"
             onClick=${() => { setOpenPid(null); onWatch(p); }}><span class="btn__label">${t('前往查看')}</span></button>` : null}
           ${back ? html`<button type="button" class="btn btn--secondary btn--sm team__back"
             onClick=${() => observe.onBack()}><span class="btn__label">${t('返回战场')}</span></button>` : null}
+          <${ReviveAction} pub=${pub} myId=${myId} target=${p} compact=${players.length > 4} />
+          <${KickAction} pub=${pub} myId=${myId} target=${p} compact=${players.length > 4} />
         </div>
         ${bubble ? html`<${EmoteBubble} key=${bubble.seq} id=${bubble.id} class="team__bubble" />` : null}
       </div>`;
     })}
+    </div>
+    ${/* ★ 2026-12-03（玩家：「新增『同盟盟约速查』…这个功能我没有看到」）：官方 0.4.1 的
+       「同盟盟约速查」浮窗在这里渲染（PR #922 / §37.347、§37.380、§37.384、§37.386）。
+       本服此前整段漏掉：BondsFlyout 函数写着（第 380 行）却从没被调用；
+       加上 game.js 也没传 onFlyToggle / flyOps / seatBonds / onBond / onOp ——
+       两道断点叠在一起，点队友头像什么都不出现。
+       .team__fly-bg 是那块「从屏幕左边连到队伍栏后面」的深色底板，必须和浮窗一起渲染。 */ null}
     ${bondsOpen ? html`<div class="team__fly-bg" aria-hidden="true"></div>` : null}
     <${BondsFlyout} players=${players} myId=${myId} open=${bondsOpen}
       onBond=${onBond} flyOps=${flyOps} seatBonds=${seatBonds} onOp=${onOp} rowH=${rowH} layersDisabled=${layersDisabled} />

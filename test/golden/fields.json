@@ -1188,10 +1188,10 @@
       "killed": 3,
       "total": 3,
       "unspawned": 0,
-      "bossHpLeft": 2155377,
+      "bossHpLeft": 2146816,
       "rngDraws": 95,
       "errors": {"count":0,"kinds":[]},
-      "players": {"p1":{"killed":3,"total":3,"perfect":true,"leaks":0,"leaksUncounted":0,"coins":0,"dmg":2518390,"bossDmg":644623,"heal":85522,"deaths":6,"layerGains":{}}},
+      "players": {"p1":{"killed":3,"total":3,"perfect":true,"leaks":0,"leaksUncounted":0,"coins":0,"dmg":2552187,"bossDmg":653184,"heal":85457,"deaths":6,"layerGains":{}}},
       "units": [
         ["p1",1,"op","chess_char_5_08_b",2,"uniequip_002_horn",3052.5,1,1,1,377204,9557,0,127,4],
         ["p1",2,"op","chess_char_5_11_b",1,"uniequip_002_demkni",5285.28,1,3,0,914,1755,31451,19,31],
@@ -1200,8 +1200,8 @@
         ["p1",5,"op","chess_char_5_13_b",1,"uniequip_002_ghost2",3874.99,1,9,0,81840,10720,2127,97,3],
         ["p1",6,"op","chess_char_5_07_b",2,"uniequip_002_surtr",3359.18,1,41,0,18476,31758,9807,32,3],
         ["p1",7,"op","chess_char_5_02_b",2,"uniequip_002_titi",1582.9,1,5,0,8981,0,3747,36,1],
-        ["p1",8,"op","chess_char_5_03_b",2,"uniequip_002_blaze2",404.8,1,6,0,133349,1214,0,163,5],
-        ["p1",9,"op","chess_char_5_10_b",2,"uniequip_002_lisa",1628,1,40,0,2362,15210,5442,14,6],
+        ["p1",8,"op","chess_char_5_03_b",2,"uniequip_002_blaze2",404.8,1,6,0,167145,1214,0,163,5],
+        ["p1",9,"op","chess_char_5_10_b",2,"uniequip_002_lisa",1628,1,40,0,2362,15145,5377,14,6],
         ["p1",10,"op","chess_char_5_12_b",0,"uniequip_002_dusk",1965.7,1,2,0,173934,0,0,49,38],
         ["p1","~1","token","token_10039_ulpia_block",null,null,3290,0,22,0,0,210,0,0,null],
         ["p1","~2","token","token_10039_ulpia_block",null,null,3330,0,28,0,0,170,0,0,null],
@@ -1211,15 +1211,15 @@
         "enemy_10067_ftsjc": [1,1,0,1161,21565],
         "enemy_5601_entlec": [8,6,0,0,267247],
         "enemy_9007_acelem": [2,2,0,843,119439],
-        "enemy_9017_achunt_2": [1,0,0,33701,644623],
-        "enemy_9018_actrpa": [1,0,0,22995,457639],
-        "enemy_9019_actrpb": [1,0,0,19699,403618],
-        "enemy_9020_actrpc": [1,0,0,17945,604259]
+        "enemy_9017_achunt_2": [1,0,0,33636,653184],
+        "enemy_9018_actrpa": [1,0,0,22995,461920],
+        "enemy_9019_actrpb": [1,0,0,19699,409026],
+        "enemy_9020_actrpc": [1,0,0,17945,619805]
       },
-      "hooks": [1,43,6000,909,909,3291,7858,5724,15,20,100,97,105,24577,2871,2,15,0,1,138,0,7,0],
-      "events": {"atk":1455,"cast":17,"deploy":28,"die":20,"dmg":7043,"engage":10,"fx":1636,"heal":446,"rate":132,"skill":197,"spawn":28,"status":279},
-      "fx": {"achuntHit":794,"anchor":4,"aoe":3,"beam":21,"burst":7,"candle":8,"charge":7,"dash":12,"ember":2,"explode":1,"healAoe":31,"link":597,"overload":4,"phase":13,"reborn":1,"revive":2,"shieldBreak":11,"splash":105,"substitute":3,"swap":3,"teleport":7},
-      "snaps": "71141e76 ae36788d f3898275 72db52e9 08a86e9b d95f4b69 240aee86 6f326928 2c6cd06b 6aa3adf7 d5fea5f8 0a59f5f6 0360ab01 e74fa377 9c6a5dda 8fbbe500 f182e5ff c58e5efd 2fa2bf9a 6b548f15"
+      "hooks": [1,43,6000,909,909,3307,7946,5699,15,20,100,97,105,24577,2871,2,15,0,1,138,0,7,0],
+      "events": {"atk":1455,"cast":17,"deploy":28,"die":20,"dmg":7126,"engage":10,"fx":1623,"heal":446,"rate":137,"skill":197,"spawn":28,"status":279},
+      "fx": {"achuntHit":781,"anchor":4,"aoe":3,"beam":21,"burst":7,"candle":8,"charge":7,"dash":12,"ember":2,"explode":1,"healAoe":31,"link":597,"overload":4,"phase":13,"reborn":1,"revive":2,"shieldBreak":11,"splash":105,"substitute":3,"swap":3,"teleport":7},
+      "snaps": "71141e76 ae36788d f3898275 72db52e9 08a86e9b d95f4b69 240aee86 6f326928 2c6cd06b 6aa3adf7 d5fea5f8 0a59f5f6 0360ab01 e74fa377 9c6a5dda 8fbbe500 d1c15a99 f3f8da8c caceed81 656df33e"
     },
     "hidden-boss_10-pair": {
       "about": "假想敌：管 pair pool 15200000: chess_char_5_19_b chess_char_4_01_b chess_char_5_14_b chess_char_5_17_b chess_char_5_15_b chess_char_5_20_b chess_char_5_21_b chess_char_5_22_b chess_char_5_23_b chess_char_4_02_b | chess_char_4_11_b chess_char_4_04_b chess_char_4_07_b chess_char_4_16_b chess_char_4_09_b chess_char_4_06_b chess_char_4_10_b chess_char_4_12_b chess_char_4_13_b chess_char_4_14_b token_10041_cathy_catsld token_10041_cathy_catsld",

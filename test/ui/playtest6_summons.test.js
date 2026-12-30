@@ -128,6 +128,18 @@ const allText = (v) => {
   return typeof v === 'object' ? allText(v.props?.children) : '';
 };
 
+test('模拟宝藏点击后按我方装置卡展示（不是敌方详情，也不显示敌方侵蚀词条）', async () => {
+  const unit = { id: -20, uid: -20, kind: 'enemy', side: 'ally', defId: 'enemy_9038_achest', name: '“模拟宝藏”' };
+  const d = resolveDetail({ kind: 'unit', unit, prepMapChar: true, uid: -20 }, new Map());
+  assert.ok(d, '能解析出详情');
+  assert.equal(d.type, 'device', '不按敌对目标解析');
+  assert.equal(d.device.name, '“模拟宝藏”');
+  assert.notEqual(d.type, 'enemy');
+  // 数据里敌方图鉴用的那条记录也认成友方
+  const { isFriendlyEnemyRecord } = await import('../../public/js/ui/gameLogic.js');
+  assert.equal(isFriendlyEnemyRecord({ key: 'enemy_9038_achest', abilities: [{ text: '友方单位' }] }), true);
+});
+
 test('GitHub #260: Touch / 预备干员-医疗 cards say 干员 · 医疗 and show the skill, talents and 特性 of their record; 恳切福音 says what the sim does (低于一半)', async () => {
   await data.loadAll('tokens', 'assets');
   for (const [id, want] of [

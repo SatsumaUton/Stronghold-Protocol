@@ -29,11 +29,9 @@
 //   * Merge: 3 normal copies (风丸 2) on board/hand/temp → 1 elite; equipment returns to the hand; a
 //     reward offer of 3 different free chess of tier min(level+1, 6) is queued (never one operator twice — user
 //     playtest #6 item 19; a short tier tops up from the tier below; the player's stocked 自选 of that tier joins,
-//     §30.23; pick 1; like every queued offer it lapses unpicked at the end of the prep in which the player could
-//     act on it — an offer earned after Ready or after the prep (onPrepEnd, SETTLE / Final Assault effects) is shown
-//     in the next prep and lapses at its end [ASSUMED]: offerDue, the official tip 「晋级的特殊奖励无法被刷新、冻结，也不会保留至下一
-//     回合」, §37.339). Where the elite goes (PRTS
-//     卫戍协议/帮助 "发送1名【精锐】状态的该干员至手牌区（若消耗已部署至作战区的干员，则发送至作战区对应位置）", user
+//     §30.23; pick 1, expires at prep end; an offer earned
+//     after the prep — SETTLE / Final Assault effects — is kept for the next prep). Where the elite goes (PRTS
+//     Stronghold-Protocol/帮助 "发送1名【精锐】状态的该干员至手牌区（若消耗已部署至作战区的干员，则发送至作战区对应位置）", user
 //     playtest #6 follow-up): when a consumed copy stood on the board, onto that copy's tile with its facing (of several,
 //     the one that deploys first — board.js mergeTile, [ASSUMED]); it replaces a deployed copy, so the deploy count
 //     never grows, and it gets its own summon stack (grantTokensFor). Otherwise to the hand, overflow temp — also
@@ -156,11 +154,42 @@ export class PlayerState {
     this.name = seat.name;
     this.isBot = !!seat.isBot;
     this.connected = this.isBot ? true : !!seat.connected;
+    // 管理员（adminAuth 用 .secrets/watch-secret 验签 adminToken 得出，net.js → seat.admin）：
+    // 允许在**普通房间**里使用 g.test 测试指令（本服的管理员工具，见 testCommands.js）。
+    // 缺键即 false —— 普通玩家永远是 false，行为与上游一致。
+    this.admin = seat.admin === true;
+    // 管理员**身份**（账号角色 owner/admin，不看 tools.game 与验证码）。
+    // 维护者 2026-11-05：惩罚机制（挂机移出 / 消极游戏）按身份豁免，见 MatchIntents._isPunishImmune。
+    // 老存档 / 老数据里没有 seat.adminId 时退回 seat.admin —— 豁免只决定「踢不踢」，
+    // 不会额外给任何权限，所以宁可宽松一点。
+    this.adminId = seat.adminId === true || seat.admin === true;
     this.left = false;
     this.autoplay = false;
     this.alive = true;
+    // 挂机移出（消极游戏，server/match/match/platform.js 的 _checkIdle）：
+    //   afkActed  —— 自上次判定以来有没有**实质**操作（common.js AFK_ACTIONS 里任一条）。
+    //                每次判定后清回 false。
+    //   afkRounds —— 连续多少回合没有实质操作；掉线 / AI 托管 / 有操作都归零。
+    // 两个字段必须跟着存档走（snapshot.js 的 PLAYER_FIELDS.saved 已列出）——
+    // 否则断点续玩回来，挂机计数被清零，挂机的人可以靠重启洗掉记录。
+    this.afkActed = false;
+    this.afkRounds = 0;
+    // 掉线由 AI 接管（OFFLINE_TAKEOVER_ROUNDS，platform.js 的 _checkOffline；维护者 2026-11-06 移植参考版）：
+    //   offlineRounds   —— 连续多少个「备战结束」时该座位处于掉线；在线即归零。
+    //   offlineAutoplay —— 是否由「掉线接管」交给 AI 打（区别于玩家自己开的 AI 托管）；
+    //                      **只有它为 true 的座位才能被投票移出**。重连即收回。
+    // 两个字段跟着存档走（snapshot.js PLAYER_FIELDS.saved），否则读档后接管状态丢失。
+    this.offlineRounds = 0;
+    this.offlineAutoplay = false;
     this.lp = 0;
     this.bandId = null;
+    /**
+     * 预约盟约（g.bondPlan，纯显示）：玩家声明这一局打算走哪个核心盟约。
+     * m.public 的 players[].bondPlan 下发，队友和观战者都看得见。
+     * ★ 没有任何规则、AI、计时或挂机判定读它 —— 它只是「说一声」。
+     * 必须跟着存档走（snapshot.js 的 PLAYER_FIELDS.saved），否则断点续玩回来预约就丢了。
+     */
+    this.bondPlan = null;
     this.command = null;
     this.commandMarks = [];
     this.commandDrafts = [];
@@ -238,6 +267,17 @@ export class PlayerState {
     /** computed bond states */
     this.bonds = {};
     /**
+     * 这一局**用过的最多盟约 / 最高层数**（{ cores: string[], bonds: number, maxLayers: number, top: string|null,
+     * topLayers: number }）。深潜排行榜要它（维护者 2026-11-05：榜上一律「无核心 · 最高 0 层」）——
+     * 团灭时 `eliminate()` 会把棋盘退回卡池，`bonds` 全归零，只有这个峰值还在。
+     * 由 `round.js _trackBondPeak()` 在每次 recompute 后往上记（只增不减）。
+     *
+     * `top` / `topLayers`（维护者 2026-11-07 晚）：**已激活**的核心盟约里层数最高的那**一个**。
+     * 排行榜只显示它 —— 以前把用过的核心盟约全列出来（`cores`），没激活的、只放了一两个干员的也会上榜，
+     * 玩家反馈「没有激活的盟约也会出现在上面」。
+     */
+    this.bondPeak = { cores: [], bonds: 0, maxLayers: 0, top: null, topLayers: 0 };
+    /**
      * this round's IN_BATTLE layer gains of the finished normal battle ({ [bondId]: n }, Match._finishCombat) until
      * settle() makes them persistent — the views add them (bondsView, DESIGN §20.15); null otherwise
      */
@@ -261,6 +301,14 @@ export class PlayerState {
     this.round = { refreshes: 0, buys: 0, sells: 0, spent: 0, gainedChess: 0, arts: 0 };
     this.deployCapBonus = 0;
     this.deployCapMin = 0;
+    /**
+     * 「深渊祭坛 · 献祭永久」买过几次（整局累计）。维护者 2026-11-05：本局最多买 1 次 = +1 部署位。
+     * 和 `deployCapBonus` 分开记 —— 那个还可能被盟约 / 机变加，封顶只针对祭坛这一项。
+     */
+    this.echoAltarDeployBought = 0;
+    // 「盟约投影」（维护者 2026-11-07 改为**每人各自选**）：这个玩家自己选中的核心盟约 id。
+    // 只影响他自己的战斗（battleInput 的 projectedBond），必须进存档。
+    this.echoProjection = null;
     this.deviceOverrides = {};
     this.tileOverrides = {};
     this.stats = {
@@ -272,6 +320,10 @@ export class PlayerState {
     this.eliminatedRound = null;
     this.creditedKills = 0;
     this.lpAtFinal = null;
+    /** experimental rescue: death is waiting for a teammate's payment, then finalizes at the window's end */
+    this.pendingDeath = false;
+    this.revived = false;
+    this.revivalUnavailableReason = null;
     /** last combat result for this player (unite carry state, bounties) */
     this.lastResult = null;
     this._deployMap = null;
@@ -281,8 +333,16 @@ export class PlayerState {
     this._legalityStale = false;
     /** Match.scheduleBotPrep: the latest bot prep of this seat (older sliced rehearsals drop out) */
     this._botPrepToken = 0;
+    /** 2026-12-30：AI 已做完准备动作，但被深渊回响面板拦住了 ready；面板结算后补点（瞬态，不进存档） */
+    this._botPrepAwaitingEcho = false;
     this.bonds = computeBonds(this.gd, this);
   }
+
+  /** This seat's chess stock (Match.poolFor: shared for ordinary rooms). */
+  get pool() { return this.m.poolFor(this); }
+
+  /** This seat's equipment stock (Match.itemPoolFor). */
+  get itemPool() { return this.m.itemPoolFor(this); }
 }
 
 // the method modules, in this order (a name defined twice is an error, never a silent override)

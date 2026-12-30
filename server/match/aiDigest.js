@@ -3,7 +3,7 @@ import { FIELD, legalTiles, parseKey } from './board.js';
 import { interestDigest, effectText } from '../ai/knowledge.js';
 import { operatorCaps } from '../ai/playbook.js';
 import { ruleOption } from '../../shared/plugins/rules.js';
-import { pieceBonds } from './bondsMeta.js';
+import { pieceBonds, projectionOf } from './bondsMeta.js';
 import { fieldModel, botIntent } from './bot.js';
 import { bossPoolHp } from './finalAssault.js';
 import { keepsFunds } from './bandCommands.js';
@@ -43,7 +43,7 @@ export function aiDigest(m, ps, kind, pub, own, pack = null) {
     // name is already applied by named(). class is the official profession. caps match the playbook hints.
     return { class: rec.profession || '', caps: operatorCaps(rec) };
   };
-  const operator = p => p.kind === 'chess' ? { baseId: gd.baseIdOf(p.id), bonds: pieceBonds(gd, p, m.rules),
+  const operator = p => p.kind === 'chess' ? { baseId: gd.baseIdOf(p.id), bonds: pieceBonds(gd, p, m.rules, projectionOf(gd, ps)),
     stars: gd.isGolden(p.id) ? 2 : 1, ...chessView(p.id) } : {};
   // [ASSUMED] Kill chance is the seat strategy's bountyKillChance (legacy exposure model) when that hook returns
   // a finite number. Compact enemy stats are the catalogue row, not the round's scaled combat values.
@@ -52,7 +52,9 @@ export function aiDigest(m, ps, kind, pub, own, pack = null) {
     if (!e) return undefined;
     const effect = effectText([e.desc, ...(e.abilities || [])]).replace(/<@[^>]*>|<\/>/g, '').slice(0, 160);
     return { hp: e.stats?.maxHp || 0, def: e.stats?.def || 0, res: e.stats?.res || 0, motion: e.stats?.motion || '',
-      fly: typeof e.isFlyEnemy === 'boolean' ? e.isFlyEnemy : e.stats?.motion === 'FLY', ...(effect ? { effect } : {}) };
+      // the sim flies by motion (waves.js isFlyKey, 2026-11-08): a record whose isFlyEnemy is false but whose motion
+      // is FLY (the hidden core's two ELITE halves) is still a flyer
+      fly: e.stats?.motion === 'FLY' || e.isFlyEnemy === true, ...(effect ? { effect } : {}) };
   };
   const withBounty = card => {
     if (!card || card.kind !== 'bounty') return card;

@@ -35,6 +35,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { getData, setData } from '../../data.js';
+import { snapshotMatch, restoreMatch } from '../snapshot.js';
+import { createRngFromState } from '../../sim/rng.js';
 import { installOfficialBounds } from '../../../shared/plugins/officialBounds.js';
 import { contentHashOf } from '../../../shared/plugins/identity.js';
 import { DEFAULT_VERSION, versionOfData } from '../../../shared/versions.js';
@@ -65,7 +67,44 @@ const log = {
   debug: () => {},
 };
 let beat = null;
-const startBeat = () => { if (!beat) beat = setInterval(() => post({ type: 'hb' }), Math.max(50, Number(options.heartbeatMs) || 1000)); };
+/**
+ * 心跳 + **卡顿诊断**（2026-11-25）。
+ *
+ * 背景：玩家深潜打到 63 层「一刀卡死」，宿主日志只有 `version-hang: no heartbeat for 19 s` ——
+ * 只知道事件循环被阻塞了 19 秒，**不知道卡在哪一回合、什么阶段、多少单位**。
+ * 这里记录每次心跳与上一次的间隔：正常情况下就是一个心跳周期（1 s），
+ * 一旦间隔明显超出（> 2.5 个周期或 > 3 s），说明上一个 tick 里的同步计算把事件循环占住了，
+ * 于是把当时每个对局的回合/阶段/单位数/内存打出来 —— 下次再卡就有据可查。
+ */
+const beatEvery = Math.max(50, Number(options.heartbeatMs) || 1000);
+let lastBeatAt = 0;
+const describeMatches = () => {
+  const parts = [];
+  for (const [id, m] of matches) {
+    if (!m) continue;
+    const info = (() => {
+      try {
+        const units = (m.fields || []).reduce((n, f) => n + ((f && f.units && f.units.size) || 0), 0);
+        return `round=${m.round} phase=${m.phase} units=${units}`;
+      } catch { return 'round=? phase=?'; }
+    })();
+    parts.push(`${id}(${info})`);
+  }
+  return parts.length ? parts.join(', ') : '(no match)';
+};
+const startBeat = () => {
+  if (beat) return;
+  beat = setInterval(() => {
+    const now = Date.now();
+    const gap = lastBeatAt ? now - lastBeatAt : 0;
+    if (lastBeatAt && gap > Math.max(3000, beatEvery * 2.5)) {
+      const mb = Math.round(process.memoryUsage().heapUsed / 1048576);
+      log.warn(`[host] event loop stalled ~${gap} ms (heartbeat ${beatEvery} ms, heap ${mb} MB): ${describeMatches()}`);
+    }
+    lastBeatAt = now;
+    post({ type: 'hb' });
+  }, beatEvery);
+};
 if (viaWorker) startBeat();
 
 /** @type {any[]} messages that came before the boot finished */
@@ -200,6 +239,42 @@ function plain(r) {
   try { return JSON.parse(JSON.stringify(r)); } catch { return { error: ERR_INTERNAL }; }
 }
 
+/** 赛事积分快照：每回合 / 终局由 worker 回传主进程，主进程再按 matchKey 上报榜单。 */
+function tournamentView(m) {
+  // 优先用对局里**最近一次结算**留下的队员快照：终局时玩家已被淘汰、棋盘清空，
+  // 现场再读 activatedLayers() 会变成 0，而最后一次结算的盟约层数是真实有效的。
+  let players = Array.isArray(m.tournamentPlayers) && m.tournamentPlayers.length
+    ? m.tournamentPlayers.map((p) => ({ ...p }))
+    : null;
+  if (!players) {
+    players = [];
+    try {
+      for (const ps of m.players?.values?.() || []) {
+        if (!ps || ps.isBot) continue;
+        players.push({
+          playerId: ps.playerId, name: ps.name, seat: ps.seat, left: ps.left === true,
+          perfectRounds: Number(ps.stats?.perfectRounds) || 0, leaks: Number(ps.stats?.leaks) || 0,
+          // 只算这名队员**已激活盟约**的永久层数（PlayerState.activatedLayers），不含临时层。
+          bondLayers: Math.max(0, Math.floor(Number(typeof ps.activatedLayers === 'function' ? ps.activatedLayers() : 0) || 0)),
+        });
+      }
+    } catch { /* 快照失败不拖累对局 */ }
+  }
+  return {
+    score: Math.max(0, Number(m.tournamentScore) || 0),
+    perfect: Math.max(0, Number(m.tournamentPerfectRounds) || 0),
+    unite: Math.max(0, Number(m.tournamentUniteSuccess) || 0),
+    bondLayers: Math.max(0, Number(m.tournamentBondLayers) || 0),
+    boss: Number(m.tournamentBoss) || 0,
+    hidden: Number(m.tournamentHidden) || 0,
+    round: Number(m.round) || 0,
+    players,
+    // 每回合积分流水（结算 / 终局）：主进程上报给 matchmaker 存下来，供赛后与玩家对峙。
+    // 只带最近 20 回合：更早的回合早已在之前的帧 / 上报里入库，避免 IPC 帧无限增长。
+    roundLog: Array.isArray(m.tournamentRounds) ? m.tournamentRounds.slice(-20) : [],
+  };
+}
+
 /** The diagnostics of a match (tests): its phase, errors, verify counters and fields. */
 function diag(match) {
   return {
@@ -226,6 +301,14 @@ function create(matchId, opts) {
     match = new MatchClass({
       ...(options.matchOptions || {}),
       ...opts,
+      // 断点续玩：宿主里的对局也在安全点把检查点回传主进程（server/persist/persister.js）。
+      // 主进程拿不到 Match 本体，只能由这里 snapshotMatch（opts.checkpoints 由 lobby 在开启持久化时置位）。
+      ...(opts.checkpoints === true ? { onCheckpoint: (m, reason) => {
+        try {
+          const doc = snapshotMatch(m);
+          if (doc) post({ type: 'checkpoint', matchId, reason: String(reason || 'tick'), doc });
+        } catch (e) { log.warn?.(`[host] match ${matchId} checkpoint failed: ${e?.message || e}`); }
+      } } : {}),
       // the content set installed at boot (server/data.js getData)
       data: installed,
       // the match names itself in its lines ([match <code>] …), as in the server process (the host adds [cs:<8 hex>])
@@ -234,6 +317,10 @@ function create(matchId, opts) {
       send: (playerId, msg) => { post({ type: 'send', matchId, playerId, msg }); return true; },
       broadcast: (msg) => post({ type: 'broadcast', matchId, msg }),
       onEnd: (summary) => post({ type: 'end', matchId, summary: plain(summary) }),
+      // 赛事积分：worker 里的 Match 每回合 / 终局调用，回传快照给主进程（由 MatchProxy 触发 lobby 上报）。
+      onTournamentRound: () => {
+        try { post({ type: 'tournament', matchId, data: plain(tournamentView(match)) }); } catch { /* ignore */ }
+      },
       ...(sched ? { scheduler: sched } : {}),
     });
   } catch (e) {
@@ -242,6 +329,31 @@ function create(matchId, opts) {
     return;
   }
   matches.set(matchId, match);
+  // 断点续玩：带存档创建时不再 start()，而是把存档灌回去（与主进程 restoreLocal 的 apply 同一个函数）
+  if (opts.restoreDoc) {
+    let ok = false;
+    try {
+      ok = restoreMatch(match, opts.restoreDoc, { createRngFromState, log, replay: opts.restoreReplay === true });
+    } catch (e) {
+      log.error(`[host] match ${matchId} could not be restored: ${e?.message || e}`);
+      ok = false;
+    }
+    if (!ok) {
+      matches.delete(matchId);
+      try { match.dispose?.(); } catch { /* ignore */ }
+      post({ type: 'failed', matchId, error: 'checkpoint refused' });
+      return;
+    }
+    post({ type: 'restored', matchId, ok: true });
+    // 赛事房：恢复成功后立刻回传一份积分快照。
+    // 不这样做的话，主进程的 MatchProxy 里积分计数会一直是 0，直到下一次结算；
+    // 这段时间里如果宿主再次出错 / 被停掉，_recordTournament 会拿 0 覆盖榜单上已有的分数。
+    if (match.tournament) {
+      try { post({ type: 'tournament', matchId, restored: true, data: plain(tournamentView(match)) }); } catch { /* ignore */ }
+    }
+    if (sched) pump(match, sched);
+    return;
+  }
   try { match.start(); } catch (e) {
     log.error(`[host] match ${matchId} failed to start`, e);
     matches.delete(matchId);

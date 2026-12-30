@@ -11,7 +11,7 @@
 // match changes.
 // [ASSUMED] the sizes and the timing, measured frame by frame from that footage; the rings are plain CSS circles; the
 // order plate → banner → disc and the wait's bounds (the footage shows a turn coming round mid-draft, not a draft opening).
-import { useEffect } from '../../vendor/hooks.module.js';
+import { useEffect } from '../../vendor/hooks.module.v2.js';
 import { html } from './components.js';
 import { uiUrl } from './assetUrls.js';
 import { data } from '../data.js';
@@ -58,7 +58,10 @@ export function preloadTurnPopupArt() {
 
 function Art({ k, class: cls }) {
   const src = uiUrl(data.get('assets'), k);
-  return src ? html`<img class=${cls} src=${src} alt="" draggable="false" />` : null;
+  // 返回 null 的组件没有 _dom，父节点里兄弟一增删就会 insertBefore 崩溃（本服多次踩到）。
+  return src
+    ? html`<img class=${cls} src=${src} alt="" draggable="false" />`
+    : html`<span hidden data-art-empty="" />`;
 }
 
 /**

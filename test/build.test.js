@@ -6,14 +6,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { computeBuildTag, buildTag, resetBuildTag } from '../server/index.js';
+import { computeBuildTag, computePageBuildTag, buildTag, pageBuildTag, resetBuildTag } from '../server/index.js';
 import { checkBuildOnce } from '../public/js/ui/buildGuard.js';
 
 /** A throwaway browser runtime, independent of the build tag's input list. */
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sp-build-'));
   for (const rel of [
-    'public/index.html', 'public/js/file.js', 'public/css/file.css',
+    'public/index.html', 'public/js/file.js', 'public/css/file.css', 'public/i18n/en.json',
     'server/sim/content/kits/skill.js', 'shared/protocol.js', 'data/chess.json',
   ]) {
     const abs = path.join(root, rel);
@@ -42,6 +42,40 @@ for (const rel of ['server/sim/content/kits/skill.js', 'shared/protocol.js', 'da
     }
   });
 }
+
+test('computeBuildTag: 每台机器各自的运行时配置不参与指纹（2026-10-31 跨节点反复刷新的根因）', () => {
+  // 维护者反馈：玩家这边会「突然刷一下」。查下来 30 个节点分成 4 种 build 指纹，
+  // 而代码内容其实一样 —— 差别全在 data/ 下几台机器本来就不同的配置文件的 mtime/size 上。
+  // 指纹一变，ui/buildGuard.js 就当「服务器更新了」，触发刷新。
+  const root = fixture();
+  try {
+    // 这几个是「每台机器各自的运行时配置」，本来就该各机不同
+    for (const rel of ['data/create-room.json', 'data/room-ttl.json', 'data/assets.json']) {
+      const abs = path.join(root, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, '{"enabled":true}');
+    }
+    const known = computeBuildTag(root);
+
+    // 模拟另一台机器：同样是这几个文件，但内容和时间都不同
+    for (const rel of ['data/create-room.json', 'data/room-ttl.json', 'data/assets.json']) {
+      fs.writeFileSync(path.join(root, rel), '{"enabled":false,"minutes":30,"huge":"'.padEnd(400, 'x') + '"}');
+    }
+    assert.equal(computeBuildTag(root), known, '本机运行时配置不同 → 不算新版本');
+
+    // 维护者手工备份也不算（*.bak-xxx / *.old）
+    for (const rel of ['data/assets.json.bak-20261031', 'data/chess.json.old']) {
+      fs.writeFileSync(path.join(root, rel), 'backup');
+    }
+    assert.equal(computeBuildTag(root), known, '手工备份文件不算新版本');
+
+    // 但真正被浏览器加载的数据变了，必须算新版本
+    fs.writeFileSync(path.join(root, 'data/chess.json'), 'real data changed');
+    assert.notEqual(computeBuildTag(root), known, '真正的数据改动仍然是新版本');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('computeBuildTag: server-only code and downloaded media do not change the browser build', () => {
   const root = fixture();
@@ -91,11 +125,14 @@ test('computeBuildTag: stable for one tree, different when a runtime file change
     fs.writeFileSync(path.join(root, 'public/js/file.js'), 'yy');
     const b = computeBuildTag(root);
     assert.notEqual(b, a, 'a changed runtime file is a new build');
-    // …and so is a rewrite with the same size but a new mtime (a deploy of identical bytes keeps its timestamp)
+    // the tag is a content fingerprint: identical bytes with a new mtime are still the same build…
     const target = path.join(root, 'public/css/file.css');
     const st = fs.statSync(target);
     fs.utimesSync(target, st.atime, new Date(st.mtimeMs + 5000));
-    assert.notEqual(computeBuildTag(root), b);
+    assert.equal(computeBuildTag(root), b, 'same bytes / new mtime is not a new build');
+    // …while a same-size rewrite with different content is
+    fs.writeFileSync(target, 'yy');
+    assert.notEqual(computeBuildTag(root), b, 'different content is a new build');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -131,6 +168,46 @@ test('buildTag: computed once per process — a file that changes afterwards doe
     assert.equal(buildTag(root), first, 'the tag describes what this process is serving, not whatever appears on disk');
     resetBuildTag();                                           // a restart recomputes it
     assert.notEqual(buildTag(root), first);
+  } finally {
+    resetBuildTag();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('computePageBuildTag: 浏览器运行时的前端页面 / server/sim / shared 变化都算；纯数据变化不算', () => {
+  const root = fixture();
+  try {
+    const a = computePageBuildTag(root);
+    assert.match(a, /^[0-9a-f]{12}$/);
+    assert.equal(computePageBuildTag(root), a, 'same tree → same tag');
+    // 浏览器直接加载的前端页面、/sim/ 战斗模拟和 shared 模块：变化必须提示刷新。
+    for (const rel of ['public/index.html', 'public/js/file.js', 'public/css/file.css', 'public/i18n/en.json',
+      'server/sim/content/kits/skill.js', 'shared/protocol.js']) {
+      const before = computePageBuildTag(root);
+      fs.writeFileSync(path.join(root, rel), `browser runtime changed: ${rel}`);
+      assert.notEqual(computePageBuildTag(root), before, `${rel} 变化必须触发刷新提示`);
+    }
+    // data/ 由页面按请求拉取，不是模块；纯数据变化不算浏览器运行时更新。
+    const before = computePageBuildTag(root);
+    fs.writeFileSync(path.join(root, 'data/chess.json'), 'data changed');
+    assert.equal(computePageBuildTag(root), before, 'data/ 变化不算浏览器模块更新');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('pageBuildTag: 浏览器运行时直接从磁盘更新，不需要重启节点（短缓存过期后读到新版本）', () => {
+  const root = fixture();
+  try {
+    resetBuildTag();
+    let now = 1_000_000;
+    const first = pageBuildTag(root, { now: () => now });
+    fs.writeFileSync(path.join(root, 'public/js/file.js'), 'changed after startup');
+    now += 1000;
+    assert.equal(pageBuildTag(root, { now: () => now }), first, '短缓存内不重复读盘');
+    now += 5000;
+    assert.notEqual(pageBuildTag(root, { now: () => now }), first, '缓存过期后读取磁盘新前端，无需重启节点');
+    resetBuildTag();
   } finally {
     resetBuildTag();
     fs.rmSync(root, { recursive: true, force: true });

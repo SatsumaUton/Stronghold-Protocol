@@ -72,6 +72,7 @@ export const FX_KINDS = Object.freeze({
   taunt: { a: 'mark', c: 0xff9c33 }, palsy: { a: 'mark', c: 0xc77dff }, emergency: { a: 'mark', c: 0xff5a4a }, fear: { a: 'mark', c: 0x9b7bff },
   lock: { a: 'reticle', c: 0xff5a4a }, droneLock: { a: 'reticle', c: 0x8fe6ff }, wanted: { a: 'reticle', c: 0xffc600 }, expose: { a: 'reticle', c: 0xff7b8a },
   reveal: { a: 'reticle', c: 0x9fd4ff }, anchor: { a: 'reticle', c: 0x9fd4ff },
+  heatwaveHit: { a: 'blast', c: 0xff8a3c, r: 1.5 },
   // buffs
   buff: { a: 'buff', c: 0xffd45a }, overload: { a: 'buff', c: 0xff7a33 }, overclock: { a: 'buff', c: 0xff9c33 }, talent: { a: 'buff', c: 0xffd45a },
   knack: { a: 'buff', c: 0xffd45a }, bloodBattle: { a: 'buff', c: 0xff4b3e }, sword: { a: 'buff', c: 0xdfe8ff }, equip: { a: 'buff', c: 0x4ed8af },
@@ -148,9 +149,10 @@ const FX_GUESS = [
 /**
  * 'phase' (an enemy's mode change, render/units.js FORMS) kinds the model shows on its own: 暴鸰 'bombed' — its bomb is
  * the 'droneBomb' projectile of the same moment, a puff on the drone would read as something else (feedback D4); a
- * prisoner's 'warning' — its collar light starts blinking orange (the official mode R shows nothing else).
+ * prisoner's 'warning' — its collar light starts blinking orange (the official mode R shows nothing else); 伊利昂的木驮兽
+ * 'half' / 'full' — its Spine skin changes (default → Half at 2 passengers → Full at 5), the model swap draws nothing else.
  */
-const SILENT_PHASES = new Set(['bombed', 'warning']);
+const SILENT_PHASES = new Set(['bombed', 'warning', 'half', 'full']);
 
 /** Visual spec of an fx kind (see FX_KINDS); `extra.kind` / `extra.element` may pick a better colour. */
 export function fxSpec(kind, extra = {}) {

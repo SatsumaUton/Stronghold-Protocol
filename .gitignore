@@ -54,6 +54,11 @@ test/e2e/out/
 logs/
 *.log
 
+# --- 控制台运行期产物（不是源码，每台机器自己生成） -------------------------------------------------
+# ops-code-stamp.json 记录「当前这版代码是什么时候开始生效的」，由 dashboard 自动维护；
+# 它跟着机器走，提交上去只会在别人的机器上造成误判。
+content/ops-code-stamp.json
+
 # --- per-machine config (scripts/install-service-windows.ps1) ------------------------------------
 scripts/service.env.cmd
 .env
@@ -69,3 +74,108 @@ desktop.ini
 .claude/
 # tools/sim-check.mjs: the corpus and its Node traces for /dev/sim-check.html
 public/dev/simcheck/data/
+
+# --- matchmaker/ (this server's own matchmaking service) ------------------------------------------
+# 匹配服（matchmaker）是本服的独立服务：账号、公告、房间目录、节点状态、匹配池。
+# 它不在上游仓库里，但其中的 client.js / server.js / account.cjs 是本服功能的一部分，
+# 需要版本管理（否则改动只留在服务器上，一旦重装就丢）。
+# 管理后台页面按项目规定只部署在服务器，不入库：
+matchmaker/public/admin.html
+matchmaker/public/admin-*.js
+matchmaker/admin*.cjs
+matchmaker/node_modules/
+
+# --- patcher/ feature snapshots: NOT from upstream, this server's transplant material ---------------
+# The snapshots under patcher/features/<id>/files/ are copied from the live server. Keep only the code
+# that a transplant actually needs; never commit what the repository is not allowed to hold.
+# Server-only administration (this repo's .gitignore bans admin.html / admin-*.js / admin*.cjs):
+patcher/features/*/files/matchmaker/public/admin.html
+patcher/features/*/files/matchmaker/public/admin-*.js
+patcher/features/*/files/matchmaker/admin*.cjs
+patcher/features/*/files/dashboard/
+patcher/features/*/base/dashboard/
+# binaries and build output copied from the server
+patcher/features/*/files/nginx/
+patcher/features/*/base/nginx/
+patcher/features/*/files/**/*.exe
+patcher/features/*/files/**/*.dll
+patcher/features/*/files/**/*.zip
+# screenshots and ad-hoc debug dumps taken while testing (not part of any feature)
+patcher/features/*/**/*.png
+patcher/features/*/**/*.jpg
+patcher/features/*/**/*.webp
+# secrets, credentials, runtime state
+patcher/features/*/**/.secrets/
+patcher/features/*/**/*.secret.*
+patcher/features/*/**/ecosystem.config.cjs
+patcher/features/*/**/pm2-run-node.cjs
+# certificates and private keys: NEVER committed, under any snapshot path
+patcher/features/*/**/*.pem
+patcher/features/*/**/*.key
+patcher/features/*/**/*.crt
+patcher/features/*/**/*.pfx
+patcher/features/*/**/ssl/
+# server-only operations: hard-coded local paths, service names, watchdog / start / stop scripts
+patcher/features/*/**/deploy/
+patcher/features/*/**/*.ps1
+patcher/features/*/**/*.bat
+
+# patcher/merge-features.py 的合并输出（每次重新生成，不入库）
+staging/
+
+# 本地备份文件（*.bak-<时间戳>、*.bak-before-* 等）：都是临时快照，不入库
+*.bak
+*.bak-*
+
+# 内部设计稿（新模式/新玩法等前瞻设计）不进公开仓库。
+# 2026-11-03 维护者决定：这类文档写 DESIGN-<名字>.md，放在 D:\\Stronghold-Protocol\\ 下；
+# 万一落在仓库里也不会被提交。
+DESIGN-*.md
+
+# ---- 深渊回响：独占文件只放在私有仓库（docs/DEEPECHO-REPO.md）----
+# 这里只是不让它们再被 add 回来；磁盘上的文件仍然用于部署。
+server/match/match/echo*.js
+public/js/ui/echo*.js
+public/js/ui/enemyRecords.js
+public/js/screens/echoLobby.js
+matchmaker/diveBoard.cjs
+matchmaker/roomDir.cjs
+patcher/features/deepecho/
+test/**/echo*.test.js
+test/persist/echo-resume.test.js
+test/content/whitw2-stack.test.js
+test/patcher/deepecho-isolation.test.js
+test/**/*echo*.test.js
+tmp/
+
+# 安卓外壳的构建中间产物（APK 在仓库外的 dist/）
+android/build/
+*.apk
+
+
+# 深渊回响（私有仓库）的生成物与生成脚本：公开仓库不留（维护者 2026-11-16 追问「为什么进了公共仓库」）
+data/echo-stages.json
+tools/build-echo-stages.mjs
+# Chrome for Testing 安装包（tools/e2e 用；38 MB 二进制，绝不入库）
+chrome/
+.e2e-chrome/
+
+# 深潜独占文件也会被快照收进**别的 feature**（game-core-client-ui / game-core-match /
+# game-core-client-screens …）：它们的 files 模式覆盖了整个 server/ 与 public/js/。
+# 只排 patcher/features/deepecho/ 不够，会让 echo*.js 的副本进公开仓库（2026-12-02 实测 20 个）。
+patcher/features/**/echo*.js
+patcher/features/**/echo*.json
+patcher/features/**/diveBoard.cjs
+patcher/features/**/echo-resume.test.js
+public/js/ui/diveWords.js
+public/js/ui/bossHitLimit.js
+test/**/dive*.test.js
+test/match/deepwave-route-index.test.js
+test/match/bounty-cross-version.test.js
+test/match/allied-summon-not-enemy.test.js
+test/match/bond-milestone-overdraw.test.js
+test/match/admin-limit-scope.test.js
+test/match/codex-version.test.js
+test/ui/boss-hit-limit.test.js
+test/ui/damage-limit-info.test.js
+test/ui/admin-tools-deep-tab.test.js

@@ -26,7 +26,7 @@
 // 练度 is written at once, as every card of the 物资调配处 writes the loadout; prototypes stay locked.
 // Styles: css/screens/loadout.css (diy-ov*, diy-dk*, diy-dc*, lo-op--diypick, lo-op--diyadd, lo-ddfoot, lo-diyadj).
 
-import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, TierChip, confirmDialog } from '../ui/components.js';
 import { OperatorImage, Img, PromotionIcon } from '../ui/gameComponents.js';
 import { subProfIconUrl, bondIconUrl } from '../ui/assetUrls.js';
@@ -78,6 +78,15 @@ export function cardKit(ch, pick) {
 export function DiyCard({ m, tier, opt, ch, pick, chosen = false, no = null, touched = false, takenTier = null, bad = false, ops = {},
   onTouch = null, onToggle = null, testId = null }) {
   const u = opt.unit;
+  // 自选编队的卡片画这名干员的精二贴图（单元自带 *_Golden；没有就保持基础图，不拼不存在的路径）。
+  const ua = u && u.assets && typeof u.assets === 'object' ? u.assets : null;
+  const uArt = ua && (ua.portraitGolden || ua.avatarGolden)
+    ? { ...u, isGolden: true, assets: {
+      ...ua,
+      portrait: ua.portraitGolden || ua.portrait,
+      avatar: ua.avatarGolden || ua.avatar,
+    } }
+    : u;
   const name = u?.name || opt.charId;
   const kit = cardKit(ch, pick);
   const sk = ch ? ch.skills.find((s) => s.index === kit.skill) || null : null;
@@ -108,7 +117,7 @@ export function DiyCard({ m, tier, opt, ch, pick, chosen = false, no = null, tou
         ${cv ? html`<${PotMark} cv=${cv} />` : null}
       </div>
       <button type="button" class="lo-op__pick diy-dc__pick" data-testid="diy-deck-card" aria-pressed=${touched ? 'true' : 'false'} title=${note || name} onClick=${own(touch)}>
-        <span class="lo-op__art"><${OperatorImage} m=${m} chess=${u} portrait avatarFallback fallback=${html`<span class="lo-op__glyph">${[...name][0]}</span>`} /></span>
+        <span class="lo-op__art"><${OperatorImage} m=${m} chess=${uArt} portrait avatarFallback fallback=${html`<span class="lo-op__glyph">${[...name][0]}</span>`} /></span>
         <${Img} src=${subProfIconUrl(m, u)} class="lo-op__sub" />
         ${opt.proto ? html`<span class="diy-dc__proto" title=${t('原型')}><${Img} src=${localAsset('ui/outer', 'operator_rhodes')}
           fallback=${html`<i class="diy-dc__protocss"><${Icon} name="rook" /></i>`} /></span>` : null}
@@ -145,6 +154,16 @@ function overviewLead(limits) {
  * @param {{ m: any, picks: Record<string, any>, legal: Record<string, any>, ops?: Record<string, any>,
  *   onOpen: (tier: number) => void, pluginControl?: any, rowsRef?: any, inert?: boolean }} props
  */
+
+/** 已选干员的名字：本版数据缺它的 unit 时，仍要让玩家看见自己选的是谁。 */
+function pickName(charId) {
+  const D = diyData();
+  return D?.backups?.diy?.operators?.[charId]?.name
+    || D?.chess?.[charId]?.name
+    || D?.backups?.units?.[charId]?.name
+    || charId;
+}
+
 export function DiyOverviewView({ m, picks, legal, ops = {}, onOpen, pluginControl = null, rowsRef = null, inert = false }) {
   const D = diyData();
   const backups = D.backups;
@@ -173,6 +192,7 @@ export function DiyOverviewView({ m, picks, legal, ops = {}, onOpen, pluginContr
                 <${Img} src=${localAsset('ui/outer', 'pop_diy_item_add')} class="diy-ov__addart" fallback=${html`<span class="diy-ov__addcss">
                   <span class="diy-dc__box"><i class="diy-dc__x"></i></span><span class="diy-ov__plus"><${Icon} name="plus" /></span></span>`} />
                 ${pick ? html`<span class="diy-dc__bad"><${Icon} name="warn" /></span>` : null}
+          ${pick ? html`<span class="diy-ov__pickname" title=${pick.charId}>${pickName(pick.charId)}</span>` : null}
               </button></div>`;
             }
             const opt = { charId: pick.charId, unit, bonds: backups?.diy?.operators?.[pick.charId]?.bonds ?? [], proto: !!backups?.diy?.prototypes?.[tier]?.includes(pick.charId), slotId: s.slotId };

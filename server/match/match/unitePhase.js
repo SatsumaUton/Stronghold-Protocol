@@ -5,40 +5,122 @@
 
 import { PHASE, GEO } from '../../../shared/constants.js';
 import { deriveSeed } from '../../sim/rng.js';
-import { uniteBattleOpts, uniteSurvivors } from '../unite.js';
+import { uniteBattleOpts, uniteSurvivors, planUniteRelay } from '../unite.js';
 import { FieldRunner, timelineAt, uniteBillBounds } from '../fields.js';
 import { uniteLeft } from '../../sim/spec.js';
+import { uniteWaveWindow } from '../waves.js';
 import { FLOW_TICKER_PRIORITY, DELAYS } from './common.js';
 import { msg } from '../../../shared/i18n.js';
 import { onStartUnite } from '../botEmotes.js';
 
+/** 深潜联防：出完怪之后再留多少游戏秒收尾（给玩家清场）。 */
+const ECHO_UNITE_TAIL_SECS = 30;
+/** 深潜联防的时限上限（游戏秒）：再长的排队也不再拉长，改成压缩出怪间隔。 */
+const ECHO_UNITE_MAX_SECS = 300;
+
 export class MatchUnite {
   startUnite(plan) {
+    if (this.capacityExperiment && !this.alivePlayers().length) { this.settle(null, null); return; }
+    this._applySpeedVote();
+    if (plan.uniteRound === 1) this._uniteRelay = { rounds: [], eligible: new Set() };
+    if (plan.uniteRound && !this.clientCombat) this.battleId = `${this.battlePrefix}.${this.round}.${++this._battleSeq}.relay${plan.uniteRound}`;
     if (this.clientCombat) { this._startUniteClient(plan); return; }
     this.phase = PHASE.UNITE;
     this.unitePlan = plan;
-    const limit = this.wave ? this.wave.timeLimit : 60;
+    const limit = this.uniteTimeLimit(plan);
+    if (this.capacityExperiment && !(limit > 0)) { this.settle(plan, null); return; }
     const battle = this.newBattle(this._uniteOpts(plan, limit));
-    this.fields = [{ fieldId: 'u', kind: 'unite', players: plan.helpers.map((p) => p.playerId), battle, live: true }];
+    this.fields = [{ fieldId: plan.uniteRound === 2 ? 'u:2' : 'u', kind: 'unite', players: plan.helpers.map((p) => p.playerId), battle, live: true }];
     this.deadline = this.sched.instant ? 0 : this.sched.now() + Math.round((limit / this.gameSpeed) * 1000);
     this._defaultWatch();
     this.markPublic();
-    this.tickerText(msg('联防阶段：{names} 迎战突破防线的敌人', { names: plan.helpers.map((p) => p.name) }), FLOW_TICKER_PRIORITY);
+    this.tickerText(msg('联防阶段：{names} 迎战突破防线的敌人{extra}', { names: plan.helpers.map((p) => p.name).join('、'),
+      extra: limit > 0 ? `（本段 ${this._uniteRealSecs(plan.timeLimit)} 秒）` : '' }), FLOW_TICKER_PRIORITY);
     onStartUnite(this, plan); // an AI helper says "合作愉快" once on the open of a 联防 (enabled by default; SP_BOT_EMOTES=0 silences it)
     this._uniteLeftKey = null;
     this.runner = new FieldRunner(this, this.fields, {
       onTick: (runner) => this._uniteTick(runner),
       onDone: (runner) => {
-        if (this.phase !== PHASE.UNITE) return;
-        const res = runner.resultOf(this.fields[0]);
-        this._collectSimErrors(this.fields[0], res);
-        this.fields[0].live = false;
-        this.deadline = 0;
-        this.markPublic();
-        this.later(this.scaled(DELAYS.COMBAT_END), () => this.settle(plan, res));
+        if (this.phase !== PHASE.UNITE || this.unitePlan !== plan) return;
+        this._finishUniteField(plan, runner.resultOf(this.fields[0]), this.fields[0]);
       },
     });
     this.runner.start();
+  }
+
+  /**
+   * 内部预算是「游戏秒」，但玩家看到的提示一律用**真实秒**（gameSpeed 2 倍速下 300 游戏秒 = 150 秒）。
+   * 以前跑马灯写「本段 300 游戏秒」、HUD 写「联防时间：150 秒」，两个数看着互相矛盾。
+   */
+  _uniteRealSecs(gameSeconds) {
+    const speed = Number.isFinite(this.gameSpeed) && this.gameSpeed > 0 ? this.gameSpeed : 1;
+    return Math.round((gameSeconds / speed) * 100) / 100;
+  }
+
+  /**
+   * 联防没有「总时间预算」：每一段都用本回合的作战时限（wave.timeLimit），接力也各自重新计时。
+   * 早期给扩容房加过 300 游戏秒的总预算 + 150/150 分段，问题是对局拖到第二段时玩家看不出还剩多少，
+   * 而且和 HUD 显示的「联防时间」对不上；改成每段独立计时后两者一致。
+   */
+  uniteTimeLimit(plan) {
+    let limit = this.wave ? this.wave.timeLimit : 60;
+    // 「深渊回响」：深潜 16 层以后每回合上百只怪，漏怪也跟着上百 —— 联防按模板排队出怪时，
+    // 最后一只可能排到本回合的作战时限之外（维护者 2026-11-05：敌人还没出完，联防时间就结束了）。
+    // 所以按**实际出怪窗口**把时限抬上去（留一段收尾时间）；真超过上限就把出怪间隔等比压紧。
+    if (this.echoVariant === 'deepecho' && plan && Array.isArray(plan.leaked) && plan.leaked.length) {
+      const helpers = Array.isArray(plan.helpers) && plan.helpers.length ? plan.helpers.length : 1;
+      const need = uniteWaveWindow(this.gd, plan.leaked, helpers).last;
+      if (need > 0) {
+        const wanted = Math.ceil(need + ECHO_UNITE_TAIL_SECS);
+        limit = Math.max(limit, Math.min(ECHO_UNITE_MAX_SECS, wanted));
+        // 被上限截住时：让 buildUniteWave 把间隔压到收尾时间之前，保证全部出完
+        plan.maxLastSpawn = Math.max(0, limit - ECHO_UNITE_TAIL_SECS);
+      }
+    }
+    if (plan) {
+      plan.timeLimit = limit;
+      plan.gameSpeed = this.gameSpeed;
+    }
+    return limit;
+  }
+
+  /** 保留给旧快照/旧结算路径的调用点：总预算已取消，不再扣减任何东西。 */
+  _consumeUniteBudget() {}
+
+  /** Archive one field; on an expanded room start the relay or settle once. */
+  _finishUniteField(plan, res, field) {
+    if (this.disposed || this.ended || this.phase !== PHASE.UNITE || this.unitePlan !== plan
+      || !this.fields.includes(field) || field.uniteCompleted) return;
+    field.uniteCompleted = true;
+    this._consumeUniteBudget(plan, res, field);
+    this._collectSimErrors(field, res);
+    field.live = false;
+    this.deadline = 0;
+    if (this._uniteRelay && plan.uniteRound) {
+      const survivors = res && !res.synthetic ? uniteSurvivors(plan, res) : new Map(plan.notReentered);
+      if (!res || res.synthetic) for (const l of plan.leaked) {
+        survivors.set(l.sourcePlayerId, (survivors.get(l.sourcePlayerId) || 0) + 1);
+      }
+      const eligible = this._revivalHelpers(plan, res);
+      for (const pid of eligible) {
+        const pp = res?.perPlayer?.[pid];
+        if (pp && pp.perfect !== false && !(pp.leaked || []).some((l) => l && l.counted !== false)) this._uniteRelay.eligible.add(pid);
+      }
+      this._uniteRelay.rounds.push({ plan, result: res, survivors });
+    }
+    this.markPublic();
+    this.later(this.scaled(DELAYS.COMBAT_END), () => {
+      if (this.phase !== PHASE.UNITE || this.unitePlan !== plan || !this.fields.includes(field) || field.uniteReleased) return;
+      field.uniteReleased = true;
+      // 总时间预算取消后，接力只看「还有没有能顶上的完美玩家」——由 planUniteRelay 自己判断
+      const next = planUniteRelay(this, plan, res, field.battle?.opts?.spawns);
+      if (next) {
+        this.runner?.stop();
+        this.runner = null;
+        this._stopClientCombat();
+        this.startUnite(next);
+      } else this.settle(plan, res);
+    });
   }
 
   /**
@@ -50,7 +132,8 @@ export class MatchUnite {
   _uniteOpts(plan, limit) {
     const { wave, players } = uniteBattleOpts(this, plan, limit);
     return {
-      seed: deriveSeed(this.seed, `u:${this.round}`),
+      seed: deriveSeed(this.seed, plan.uniteRound === 2 ? `u:${this.round}:2` : `u:${this.round}`),
+      ...(plan.uniteRound ? { battleId: plan.battleId || this.battleId } : {}),
       kind: 'unite',
       modeId: this.modeId,
       round: this.round,
@@ -61,8 +144,8 @@ export class MatchUnite {
       spawns: this._sanitizeSpawns(wave.spawns),
       routes: wave.routes,
       sharedBoss: null,
-      flags: { layerGainsEnabled: false, ...this.gd.dp },
-      fieldId: 'u',
+      flags: { layerGainsEnabled: false, ...this.gd.dp, ...this._ruleFlags() },
+      fieldId: plan.uniteRound === 2 ? 'u:2' : 'u',
       // leaked enemies re-enter with the stats they had: the round template's stat overrides apply again
       enemyOverrides: this.wave && this.wave.overrides ? this.wave.overrides : {},
       waveId: wave.templateId,
@@ -72,35 +155,33 @@ export class MatchUnite {
   _startUniteClient(plan) {
     this.phase = PHASE.UNITE;
     this.unitePlan = plan;
-    const limit = this.wave ? this.wave.timeLimit : 60;
-    const f = this._ccField({ fieldId: 'u', kind: 'unite', players: plan.helpers.map((p) => p.playerId), opts: this._uniteOpts(plan, limit) });
+    const limit = this.uniteTimeLimit(plan);
+    if (this.capacityExperiment && !(limit > 0)) { this.settle(plan, null); return; }
+    const fieldId = plan.uniteRound === 2 ? 'u:2' : 'u';
+    const f = this._ccField({ fieldId, kind: 'unite', players: plan.helpers.map((p) => p.playerId), opts: this._uniteOpts(plan, limit) });
     this.deadline = this.sched.instant ? 0 : this.sched.now() + Math.round((limit / this.gameSpeed) * 1000);
     this.watchers.clear();
     this._launch([f]);
     // helpers and everyone else (as observers, spectator seats included) simulate the same 联防 spec locally
     for (const ps of this._viewers()) {
-      this.watchers.set(ps.playerId, 'u');
+      this.watchers.set(ps.playerId, fieldId);
       this._sendStart(ps.playerId, f, { watch: !f.players.includes(ps.playerId) });
     }
     this.markPublic();
-    this.tickerText(msg('联防阶段：{names} 迎战突破防线的敌人', { names: plan.helpers.map((p) => p.name) }), FLOW_TICKER_PRIORITY);
+    this.tickerText(msg('联防阶段：{names} 迎战突破防线的敌人{extra}', { names: plan.helpers.map((p) => p.name).join('、'),
+      extra: limit > 0 ? `（本段 ${this._uniteRealSecs(plan.timeLimit)} 秒）` : '' }), FLOW_TICKER_PRIORITY);
   }
 
   _finishUniteClient() {
     if (this.phase !== PHASE.UNITE) return;
     const f = this.fields[0];
-    const res = f.result;
-    this._collectSimErrors(f, res);
-    this._stopClientCombat();
-    f.live = false;
-    this.deadline = 0;
-    this.markPublic();
     const plan = this.unitePlan;
-    this.later(this.scaled(DELAYS.COMBAT_END), () => this.settle(plan, res));
+    this._stopClientCombat();
+    this._finishUniteField(plan, f.result, f);
   }
 
   /**
-   * 联防 (user playtest #6 item 7; PRTS 卫戍协议/帮助 "防卫失败的玩家可通过上方信息栏确认自身所属敌人的剩余数量"): how many of
+   * 联防 (user playtest #6 item 7; PRTS Stronghold-Protocol/帮助 "防卫失败的玩家可通过上方信息栏确认自身所属敌人的剩余数量"): how many of
    * a leaker's enemies are still standing on the 联防 field — not spawned yet, alive, or through the objective again —
    * plus its leaks that could not re-enter: what settle() charges it (before the per-round cap) if the 联防 ended now.
    * It falls as the helpers strike them down; a split or a summon raises nothing (a 联防 field tags its runtime spawns

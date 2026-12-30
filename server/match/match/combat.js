@@ -11,20 +11,27 @@ import { FieldRunner, DeadBattle } from '../fields.js';
 import { DELAYS, applyTempLayers } from './common.js';
 import { previewPlayer } from '../preview.js';
 import { morphBattleOpt } from '../../../shared/plugins/rules.js';
+import { echoHitCountEnemy } from './echoWaves.js';
+import { ECHO_DEEP_LIVE_CAP } from './echo.js';
 import { reconcileCommandChests } from '../bandCommands.js';
 import { battleProgress } from '../../sim/spec.js';
+import { MAX_ALIVE_ENEMIES, MAX_BATTLE_TIME } from '../../sim/constants.js';
 
 export class MatchCombat {
   /** Construct a battle; a constructor failure yields a finished stand-in (clean result) and is logged. */
   newBattle(opts, { preview = false } = {}) {
     const full = { resourceNumbers: !preview, data: this.ds, content: this.battleContent, logger: this.log, ...opts, ...morphBattleOpt(this.rules),
       ...(preview ? { logger: {}, quiet: true } : {}) };
+    let battle;
     try {
-      return new this.BattleClass(full);
+      battle = new this.BattleClass(full);
     } catch (e) {
       if (!preview) this.reportError(`battle ${opts.fieldId} construct`, e);
       return new DeadBattle(full, 'forced');
     }
+    // 「深渊回响」: 深潜回合的侵蚀词条在这一场战斗的 enemySpawn 上注入（空操作 when the room is not a dive）
+    if (!preview) this._echoHookBattle(battle);
+    return battle;
   }
 
   /**
@@ -46,9 +53,102 @@ export class MatchCombat {
 
   _normalBattle(ps) { return this.newBattle(this._normalOpts(ps)); }
 
+  /**
+   * The room's experimental battle rules as spec flags. A rule a battle reads rides on its spec, so the Worker, a
+   * browser's local replica, a client-run field and the server's check of it all fight the same battle. Nothing when off.
+   */
+  _ruleFlags() {
+    // 「频次怪」的绝对血量表：1–15 层是空表（原版血量），空的时候连键都不发 —— 普通房/前期逐字节不变
+    const hpAbs = this.echoVariant === 'deepecho' ? this._echoHitCountHp() : null;
+    // 「深渊回响」的战斗规则（侵蚀词条 / 对敌异常 / 部署加成）：以**纯 JSON** 随 spec 下发，
+    // 由 server/sim/battle/echoRules.js 在两端（服务端复算 + 浏览器）用同一份代码装上。
+    const echoRules = this.echoVariant === 'deepecho' && typeof this._echoBattleRules === 'function'
+      ? this._echoBattleRules() : null;
+    return { ...(this.bossMuls && this.bossMuls.hp !== 1 ? { bossHpMul: this.bossMuls.hp } : {}), ...(this.bossMuls && this.bossMuls.atk !== 1 ? { bossAtkMul: this.bossMuls.atk } : {}),
+      ...([this.bossId, this.hiddenBossId].filter(Boolean).length ? { bossKeys: [this.bossId, this.hiddenBossId].filter(Boolean) } : {}), ...(this.layerCapOff ? { layerCapOff: true } : {}), ...(this.traitStackUnlimited === true ? { traitStackUnlimited: true } : {}), ...(this.disableHitLimit ? { hitLimitOff: true } : {}),
+      ...(echoRules ? { echoRules } : {}),
+      // 「深渊回响」：限伤上限跟着深度缩放（普通房没有这个键 → sim 走官方 300000）
+      ...(this.echoVariant === 'deepecho'
+        ? {
+          hitLimitMul: this._echoHitLimitMul(),
+          // 深渊回响：超限伤害按限伤值结算（封顶），不是整次取消。
+          hitLimitClamp: true,
+          maxAliveEnemies: this._echoMaxAliveEnemies(),
+          // 2026-12-12（玩家：出怪一多手机就卡 / 清完场却要等计时）：
+          // 深潜普通场把出怪队列当「预备队」——每个 tick 最多放 1 只（30 Hz = 30/s），
+          // 场面清空时不再等原本的 120 秒窗口，直接把队列里的下一批提前放出来。
+          // 只对普通场生效；boss / 隐秘核心场仍按原时间轴（spawns.js 里还会按 kind 再挡一次）。
+          // 2026-12-12 二次降速：2 只/tick（60/s）仍会让客户端在同一秒里创建大量单位+特效，改为 1 只/tick。
+          echoSpawnCatchUp: true,
+          echoSpawnsPerTick: 1,
+          // 深层时限会超过引擎默认的 3600 秒（231 层约 7533 秒）：只给本场战斗放开，
+          // 留 60 秒余量让最后一批怪出完并结算；普通模式/原版仍是 3600。
+          maxBattleTime: Math.max(MAX_BATTLE_TIME, Math.ceil((Number(this.wave?.timeLimit) || 0) + 60)),
+        }
+        : {}),
+      // 「深渊回响」：「频次怪」（器物，血量 == 需要被打几下）**一律用原版血量**（见 _echoHitCountHp）
+      ...(hpAbs && Object.keys(hpAbs).length ? { enemyHpAbs: hpAbs } : {}),
+      // 「深渊回响」：「洞彻」（永久反隐）必须走 **spec flags**，不能只靠 `_echoHookBattle` 的事件钩子。
+      // 深潜的战斗默认在**客户端**按 BattleSpec 跑（Match.clientCombat，SP_COMBAT 未设 = 客户端权威），
+      // 服务端钩子只挂在服务端自己那份 battle 上，玩家看到的那份没有 → 隐匿敌人照样隐匿
+      // （玩家反馈 2026-11-06「反隐匿词条没有效果，出来的敌对目标依然有隐匿状态」）。
+      // sim 在出怪处读这个 flag（battle/spawns.js spawnEnemy），客户端/服务端两边逐字节一致。
+      ...(this.echoVariant === 'deepecho' && typeof this._echoBlessings === 'function'
+        && this._echoBlessings().some((b) => b && b.id === 'reveal_always') ? { revealAll: true } : {}),
+      ...(this.enemyHpMulAt(this.round) !== 1 ? { enemyHpMul: this.enemyHpMulAt(this.round) } : {}), ...(this.enemyAtkMulAt(this.round) !== 1 ? { enemyAtkMul: this.enemyAtkMulAt(this.round) } : {}) };
+  }
+
+  /**
+   * 「频次怪」的绝对血量表（enemyKey → 血量 = 需要被打几下），深潜专用。
+   *
+   * 维护者 2026-11-06 **最终定**：所有频次怪一律用数据里的**原版血量**（铁矛头 30、铁灯盘 45、
+   * 青瓷茶器 4 —— 原版「打 N 下」的手感），不再有「16 层起按深度给 500–2000」那套深渊回响算法。
+   *
+   * 为什么还要下发这张表：它同时挡住深度倍率 —— 波次的 `hpMul` 会把 30 下放大成 6080 下；
+   * 而它们多数是**召唤物**（新硎的 DeadSpawn 出铁矛头），根本不在 `wave.spawns` 里，
+   * 只有出怪那一处（sim spawnEnemy 读 `flags.enemyHpAbs`）能统一覆盖。
+   * @returns {Record<string, number>}
+   */
+  _echoHitCountHp() {
+    const cache = this._echoHpAbsCache;
+    if (cache && cache.gd === this.gd) return cache.map;
+    const map = {};
+    try {
+      for (const k of echoHitCountEnemy(this.gd)) {
+        map[k] = Math.max(1, Math.floor(Number(this.gd.enemy(k)?.stats?.maxHp) || 1));
+      }
+    } catch { /* 数据异常时按普通血量走 */ }
+    this._echoHpAbsCache = { gd: this.gd, map };
+    return map;
+  }
+
+  /**
+   * 「深渊回响」单场战斗的**同场存活**上限：只对本模式限流（普通房/原版仍是 600）。
+   *
+   * 2026-12-12 服主：「不止准备阶段卡，连出怪阶段也会卡」。深层总只数按 +5.25/层仍然上千，
+   * 但同时活着的敌人固定不超过 `ECHO_DEEP_LIVE_CAP = 240`：`battle/spawns.js` 在达到 240 时
+   * 暂停出兵，等玩家清掉再继续；`total` 仍按计划只数计（HUD 不会缩水）。低层 total <240 时
+   * 上限就是 total，不改变手感；boss 场没有普通波次时仍用 600。引擎全局常量不动。
+   */
+  _echoMaxAliveEnemies() {
+    let total = 0;
+    const add = (wave) => {
+      if (!wave || !Array.isArray(wave.spawns)) return;
+      for (const s of wave.spawns) total += Math.max(0, Number(s && s.count) || 0);
+    };
+    add(this.wave);
+    for (const g of Array.isArray(this.bossWaves) ? this.bossWaves : []) add(g && g.wave);
+    // 同场最多 240 只；多出来的留在 spawns 队列里，等玩家清掉再出。没有普通波次的 boss 场仍用 600。
+    return total > 0 ? Math.min(ECHO_DEEP_LIVE_CAP, Math.max(1, total)) : MAX_ALIVE_ENEMIES;
+  }
+
   /** Battle options of a player's normal field (after the onBattleStart handlers). */
   _normalOpts(ps, { preview = false, board = ps.board } = {}) {
-    const wave = preview ? structuredClone(this.wave) : this.wave;
+    // `this.wave` 为 null = 这一回合没有普通波次（boss 回合、或建波失败）。以前这里直接
+    // `structuredClone(null)` / 交给 withBounties，会抛 `Cannot read properties of null (reading 'spawns')`，
+    // 对局就卡在 COMBAT（客户端「作战结束，等待队友完成作战」，node-2 2026-11-05 实测）。
+    const src = this.wave || { spawns: [], routes: [], extraRoutes: [], overrides: {}, templateId: null, timeLimit: 0 };
+    const wave = preview ? structuredClone(src) : src;
     if (preview) ps = previewPlayer(ps, board);
     const input = ps.battleInput({ side: 'L', colOffset: 0 });
     // the client's list: bounty units inserted among their host action's own units, which are re-timed around them
@@ -72,7 +172,7 @@ export class MatchCombat {
       spawns: this._sanitizeSpawns(Array.isArray(ev.spawns) ? ev.spawns : spawns, ps.playerId),
       routes: wave.routes,
       sharedBoss: null,
-      flags: { layerGainsEnabled: true, ...this.gd.dp },
+      flags: { layerGainsEnabled: true, ...this.gd.dp, ...this._ruleFlags() },
       fieldId: `n:${ps.playerId}`,
       enemyOverrides: wave.overrides,
       waveId: wave.templateId,
@@ -80,9 +180,12 @@ export class MatchCombat {
   }
 
   startCombat() {
+    // 战斗 2 倍速：本场速度在开战前一次写入（未开打时投票不改已开战斗的速度）。
+    this._applySpeedVote();
     if (this.clientCombat) { this._startCombatClient(); return; }
     this.phase = PHASE.COMBAT;
     const alive = this.alivePlayers();
+    this._normalAliveCount = alive.length;
     this.lastResults = new Map();
     this.fields = alive.map((ps) => ({ fieldId: `n:${ps.playerId}`, kind: 'normal', players: [ps.playerId], battle: this._normalBattle(ps), live: true }));
     const limit = this.wave ? this.wave.timeLimit : 60;
@@ -112,6 +215,7 @@ export class MatchCombat {
   _startCombatClient() {
     this.phase = PHASE.COMBAT;
     const alive = this.alivePlayers();
+    this._normalAliveCount = alive.length;
     this.lastResults = new Map();
     this.watchers.clear();
     const fields = alive.map((ps) => this._ccField({ fieldId: `n:${ps.playerId}`, kind: 'normal', players: [ps.playerId], opts: this._normalOpts(ps) }));

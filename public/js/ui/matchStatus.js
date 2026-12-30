@@ -8,13 +8,20 @@
 //   * Solo pause (official 独立模拟 battles): C2S g.pause {on}; the server says so in m.public.paused (optionally
 //     m.public.pausedAt, ms epoch). Only solo battles offer it (`pauseAvailable`); while paused every HUD clock is
 //     frozen at the pause moment (`frozenNow`).
+//   * 战斗 2 倍速 (server/match/match/speedVote.js): m.public speedVote is the standing vote; `speedVoteState` says what
+//     the top bar's switch shows, `battleSpeedScale` how much faster than nominal this battle's real-time clocks run.
 
-import { PHASE } from '../../../shared/constants.js';
+import { PHASE, SPEED_VOTE_MULT } from '../../../shared/constants.js';
 
 const isObj = (v) => !!v && typeof v === 'object';
 const BOSS_PHASES = new Set([PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE]);
 /** Battle phases a solo player may pause (a solo run has no 联防). */
 const PAUSE_PHASES = new Set([PHASE.COMBAT, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE]);
+
+/** Battle phases: m.public speedVote.on describes the running battle there, the last one elsewhere. */
+const BATTLE_PHASES = new Set([PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE]);
+/** Where the 2 倍速 switch shows: the opening has no battle in sight, the result none left. */
+const SPEED_VOTE_PHASES = new Set([...BATTLE_PHASES, PHASE.ROUND_START, PHASE.SP_DRAFT, PHASE.PREP, PHASE.SETTLE]);
 
 /** Level time of a boss round when the config does not say (research 01 §3: maxPlayTime 120 s). */
 export const BOSS_LEVEL_SECONDS = 120;
@@ -105,4 +112,41 @@ export function frozenNow(pub, now, seenAt = null) {
 export function remainAt(deadline, now) {
   if (!(Number.isFinite(deadline) && deadline > 0) || !Number.isFinite(now)) return null;
   return Math.max(0, Math.ceil((deadline - now) / 1000));
+}
+
+/** How much faster than nominal the running battle's real-time clocks go (its countdown, the overtime drain per second). */
+export function battleSpeedScale(pub) {
+  return isObj(pub) && BATTLE_PHASES.has(pub.phase) && pub.speedVote?.on ? SPEED_VOTE_MULT : 1;
+}
+
+/**
+ * What the 2 倍速 switch shows; null while it is hidden.
+ * status: 'on' this battle runs at it and the next one will / 'ending' this battle runs at it, the votes for the next
+ * one fell short / 'next' it starts with the next battle / 'idle' not enough votes.
+ * @param {any} pub m.public
+ * @param {any} myId
+ * @returns {{ status: 'on'|'ending'|'next'|'idle', mine: boolean, count: number, need: number } | null}
+ */
+export function speedVoteState(pub, myId) {
+  const v = pub?.speedVote;
+  if (!isObj(v) || !SPEED_VOTE_PHASES.has(pub.phase)) return null;
+  const agreed = Array.isArray(v.agreed) ? v.agreed : [];
+  const running = battleSpeedScale(pub) > 1;
+  const status = running ? (v.next ? 'on' : 'ending') : v.next ? 'next' : 'idle';
+  return { status, mine: agreed.includes(myId), count: agreed.length, need: Number(v.need) || 0 };
+}
+
+/**
+ * Whether the 2 倍速 switch shows its vote count (3/3, 1/3).
+ *
+ * 票已经过了、这一场就在 2 倍速上跑、而且下一场也确定了（status 'on'）时，那两个数字不再说明任何
+ * 事 —— 标签「本场 2 倍速」已经讲完了 —— 所以收起，只留标签。
+ *
+ * 'ending' 不算：那时这一场虽然也是 2 倍速，但**下一场**的票数不够，那个 1/3 正是在提示还差几票，
+ * 得留着。'next' / 'idle' 同理（还没到 2 倍速，票数就是进度）。
+ * @param {{ status: string } | null} v speedVoteState() 的结果
+ * @returns {boolean}
+ */
+export function speedVoteCountShown(v) {
+  return !!v && v.status !== 'on';
 }

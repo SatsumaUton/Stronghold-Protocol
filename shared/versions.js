@@ -43,7 +43,34 @@ export const DEFAULT_VERSION = 'act2autochess';
 export const LOBBY_DEFAULT_VERSION = 'act3autochess@V3_1_1';
 
 /**
- * @typedef {{ id: string, season: string, family: 'covenant' | 'regulation', label: string, roomModes: readonly string[], dir: string }} OfficialVersion
+ * 允许「深渊回响」使用的版本（2026-12-27：**全部正式版本**）。
+ *
+ * 以前只开放第二期下半与两个规程版本；现在六个别本全部适配：
+ *   * 对局数据（干员 / 策略 / 盟约 / 词条 / 装备 / 核心盟约投影）走房间自己的版本数据；
+ *   * 跨版本敌人 / 战场 / BOSS / 波次模板由 `server/match/match/echoCrossVersion.js` 与
+ *     `data/echo-stages.json` 补齐（默认版本第二期下半也作为跨版本来源并入非默认版本）；
+ *   * 各版本没有「深渊」难度的（第一期 / 第二期上半）由大厅按原规则回落到「绝境」。
+ */
+// 2026-12-27：排行榜/版本按钮按官方时期从早到晚排列（第一期上半 → 第一期下半 → 第二期上半 →
+// 第二期下半 → 第三期上半 → 第三期下半），不再把默认版本（第二期下半）放第一位。
+// `VERSIONS` 的注册表顺序保持不变（服务端 welcome / golden 依赖它），这里只是深潜版本列表的顺序。
+export const ECHO_VERSIONS = Object.freeze([
+  'act1autochess@V1_1', 'act1autochess',
+  'act2autochess@V2_1', DEFAULT_VERSION,
+  'act3autochess@V3_1', 'act3autochess@V3_1_1',
+]);
+
+/**
+ * 该版本能否开「深渊回响」。
+ * @param {unknown} version
+ * @returns {boolean}
+ */
+export function echoVersionSupported(version) {
+  return typeof version === 'string' && ECHO_VERSIONS.includes(version);
+}
+
+/**
+ * @typedef {{ id: string, season: string, family: 'covenant' | 'regulation', label: string, roomModes: readonly string[], dir: string, echoCross?: boolean }} OfficialVersion
  */
 
 /** @type {readonly OfficialVersion[]} */
@@ -53,8 +80,22 @@ export const VERSIONS = Object.freeze([
   { id: 'act1autochess', season: 'act1autochess', family: 'covenant', label: N_('第一期下半'), roomModes: ['solo', 'coop'], dir: 'versions/act1autochess/' },
   { id: 'act1autochess@V1_1', season: 'act1autochess', family: 'covenant', label: N_('第一期上半'), roomModes: ['solo', 'coop'], dir: 'versions/act1autochess-v1_1/' },
   { id: 'act3autochess@V3_1', season: 'act3autochess', family: 'regulation', label: N_('第三期上半'), roomModes: ['solo', 'coop'], dir: 'versions/act3autochess-v3_1/' },
+  // 2026-12-28 维护者：所有版本使用的地图、敌对目标和 BOSS 都是全版本的，V3_1_1 也并入跨版本池；
+  // 相同裸 key 的敌人由 crossVersionEnemies 按来源顺序去重（保留先出现的一份，不产生双份前缀）。
   { id: 'act3autochess@V3_1_1', season: 'act3autochess', family: 'regulation', label: N_('第三期下半'), roomModes: ['solo', 'coop'], dir: 'versions/act3autochess-v3_1_1/' },
 ].map((v) => /** @type {OfficialVersion} */ (Object.freeze({ ...v, roomModes: Object.freeze(v.roomModes) }))));
+
+/**
+ * 深潜跨版本池（敌人 / 同回合波次 / BOSS 模板 / 悬赏卡）读取的非默认版本目录，按 slug 排序保证顺序稳定。
+ *
+ * 从 VERSIONS 自动派生：以后适配新版本只要在 VERSIONS 登记，就会自动追加进跨版本池，
+ * 不会因为漏改某个硬编码列表让旧版本或新版本的路径 / 模板来源丢失。默认版本数据在 `data/` 根目录，
+ * 另行作为来源处理。确需排除某个版本时可在记录上显式写 `echoCross: false`（目前所有正式版本都参与）。
+ * @type {readonly string[]}
+ */
+export const ECHO_CROSS_SLUGS = Object.freeze(
+  VERSIONS.filter((v) => v.dir && v.echoCross !== false).map(versionSlug).sort(),
+);
 
 /**
  * The registry entry of a version id.

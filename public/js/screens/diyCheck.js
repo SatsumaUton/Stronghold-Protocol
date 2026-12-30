@@ -2,7 +2,7 @@
 // The roster itself stays the lobby's 自选编队. This screen only chooses which of those slots enter the match.
 // The server supplies the banned slots. An empty selection is valid and brings no custom operators.
 
-import { useState } from '../../vendor/hooks.module.js';
+import { useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button, Icon, TierChip } from '../ui/components.js';
 import { useGameData, Img, OperatorImage, BondGlyph } from '../ui/gameComponents.js';
 import { profMarkUrl } from '../ui/assetUrls.js';
@@ -143,12 +143,12 @@ export function DiyCheckScreen() {
       ${inMap && !confirmed && !pub.diyCheck?.untimed ? html`<p class="diy-check__hint">${t('超时未确认，本局不带入自选')}</p>` : null}
       <div class="brief-ready">
         <span class="brief-ready__txt">${t('已就绪')}<b class="num">${readyN}</b><span class="num">/${players.length}</span></span>
-        <span class="brief-ready__pips">${players.map((p) => html`<i key=${p.playerId} class=${cx(Array.isArray(picks?.[p.playerId]) && 'on', p.playerId === myId && 'me')} title=${p.name}></i>`)}</span>
+        <span class="brief-ready__pips">${players.map((p) => html`<i key=${p.playerId} class=${cx(Array.isArray(picks?.[p.playerId]) && 'on', p.playerId === myId && 'me')} title=${p.name}><${Icon} name="user" /></i>`)}</span>
       </div>
       <${Button} variant="primary" size="xl" class="brief-go" data-testid="diy-check-confirm" icon=${confirmed ? 'check' : inMap ? 'play' : 'eye'}
         active=${!!confirmed} loading=${busy} disabled=${!canEdit}
         onClick=${confirm}>${confirmed ? t('已就绪') : inMap ? t('确认编队') : t('观战中')}<//>
     </footer>
-    <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
+    ${exit ? html`<${ExitModal} open=${true} onClose=${() => setExit(false)} solo=${solo} />` : null}
   </div>`;
 }

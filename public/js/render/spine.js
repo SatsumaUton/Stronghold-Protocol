@@ -37,6 +37,9 @@
 //                                         (no attack cuts the change clip short); `end` = { clip, in, roles? }: a
 //                                         closing clip timed to end `in` s from now (a 重生's last clip ends with the
 //                                         重生), landing in `roles`
+//   setSkin(name)                         another Spine skin of the same skeleton (伊利昂的木驮兽's Half / Full passenger
+//                                         attachments; null / 'default' = the default look), keeping base-skin attachments
+//                                         that an animation changes (its rolling wheels)
 //   update(dt)                            advances the skeleton (autoUpdate is off: one clock for everything); a
 //                                         model frozen before it was ever posed (built while stunned without a stun
 //                                         clip, or dead without a death or idle clip) shows its clip's first frame,
@@ -88,6 +91,50 @@ export function hasClipping(data) {
     }
   } catch { /* unknown runtime shape: assume none */ }
   return false;
+}
+
+/** A named skin of skeleton data `data`; null is the default look (also for an unknown name). */
+export function findSkeletonSkin(data, name) {
+  if (!name || name === 'default') return null;
+  try { return typeof data?.findSkin === 'function' ? data.findSkin(name) || null : null; } catch { return null; }
+}
+
+/** Whether `attachment` is one of the attachments slot `index` has in `skin` (any attachment name of that slot). */
+function skinHasAttachment(skin, index, attachment) {
+  const dict = skin && skin.attachments ? skin.attachments[index] : null;
+  if (!dict || !attachment) return false;
+  for (const k in dict) if (dict[k] === attachment) return true;
+  return false;
+}
+
+/**
+ * Select a Spine skin on `skel` (SkeletonBinary data with default / Half / Full skins, e.g. 伊利昂的木驮兽): each slot
+ * whose setup attachment the chosen skin or the default skin names gets that attachment, while an attachment the
+ * default skin is already showing (the camel's rolling wheel frames, swapped by its Move / Die clips) is left alone.
+ * `name` null / 'default' / unknown = the default look.
+ */
+export function applySkeletonSkin(skel, name) {
+  const data = skel && (skel.data || skel.spineData);
+  if (!data || !Array.isArray(data.slots) || typeof data.findSkin !== 'function') return;
+  const base = data.defaultSkin || data.findSkin('default') || null;
+  const want = findSkeletonSkin(data, name);
+  try {
+    if (typeof skel.setSkin === 'function') skel.setSkin(want || base || null);
+    const slots = skel.slots || [];
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const attName = slot.data && slot.data.attachmentName;
+      if (attName == null) continue;
+      const index = Number.isInteger(slot.data.index) ? slot.data.index : i;
+      const cur = typeof slot.getAttachment === 'function' ? slot.getAttachment() : slot.attachment;
+      if (skinHasAttachment(want, index, cur) || skinHasAttachment(base, index, cur)) continue;
+      const next = (want && typeof want.getAttachment === 'function' ? want.getAttachment(index, attName) : null)
+        || (base && typeof base.getAttachment === 'function' ? base.getAttachment(index, attName) : null)
+        || null;
+      if (next !== cur) slot.setAttachment(next);
+    }
+    if (typeof skel.updateCache === 'function') skel.updateCache();
+  } catch { /* an unexpected runtime shape must not hide the model */ }
 }
 
 /**
@@ -344,7 +391,7 @@ function scratchSkeleton(rec) {
 function boundsRecord(data, Skeleton) {
   let rec = boundsOf.get(data);
   if (rec) return rec;
-  rec = { data, Skeleton, skel: null, rects: new Map(), todo: [], job: null, users: 0, failed: false, buf: { v: new Float32Array(256) } };
+  rec = { data, Skeleton, skel: null, rects: new Map(), todo: [], job: null, users: 0, failed: false, skins: [], buf: { v: new Float32Array(256) } };
   try {
     const skel = scratchSkeleton(rec);
     skel.setToSetupPose();
@@ -372,12 +419,23 @@ function startClip(rec, name) {
 
 /**
  * Queue clips `names` of skeleton data `data` (pixi-spine runtime class `Skeleton`) for sampling — those neither sampled
- * nor queued yet — and return its record (`rects`, `failed`).
+ * nor queued yet — and return its record (`rects`, `failed`). `skins`: extra skins whose attachments the bounds must
+ * cover too (render/units.js FORMS `skin`: 伊利昂的木驮兽's passengers, so its impostor box fits Half / Full).
  */
-export function requestClipBounds(data, Skeleton, names) {
+export function requestClipBounds(data, Skeleton, names, skins = null) {
   const rec = boundsRecord(data, Skeleton);
   if (rec.failed) return rec;
-  let added = false;
+  const extra = Array.isArray(skins) ? skins.filter((s) => typeof s === 'string' && s && s !== 'default' && !rec.skins.includes(s)) : [];
+  if (extra.length) {
+    rec.skins.push(...extra);
+    // earlier samples (without those skins) are stale: resample every requested clip
+    rec.rects.clear();
+    if (rec.job) {
+      if (!rec.todo.includes(rec.job.name)) rec.todo.unshift(rec.job.name);
+      rec.job = null;
+    }
+  }
+  let added = extra.length > 0;
   for (const n of names) {
     if (typeof n === 'string' && !rec.rects.has(n) && !rec.todo.includes(n) && !(rec.job && rec.job.name === n)) { rec.todo.push(n); added = true; }
   }
@@ -425,9 +483,19 @@ export function stepClipBounds(budgetMs = CLIP_BOUNDS_BUDGET_MS) {
       const skel = scratchSkeleton(rec);
       while (j.i <= j.n) {
         const t = j.n ? (j.d * j.i) / j.n : 0;
-        j.anim.apply(skel, t, t, false, null, 1, 0, 0);   // MixBlend.setup, MixDirection.mixIn: the clip's own pose at t
-        skel.updateWorldTransform();
-        poseRect(skel, j.r, rec.buf);
+        const pose = (skin) => {
+          if (skin !== undefined) {
+            skel.setToSetupPose();
+            applySkeletonSkin(skel, skin);
+          }
+          j.anim.apply(skel, t, t, false, null, 1, 0, 0);   // MixBlend.setup, MixDirection.mixIn: the clip's own pose at t
+          skel.updateWorldTransform();
+          poseRect(skel, j.r, rec.buf);
+        };
+        if (rec.skins.length) {
+          pose(null);                                      // the default look
+          for (const skin of rec.skins) pose(skin);
+        } else pose();
         j.i++;
         posed++;
         if (nowMs() >= end) break;
@@ -557,6 +625,7 @@ export class SpineActor {
     this.strike = null;           // the attack-class skill clip the next / current attack plays (castStrike)
     this.runMode = false;         // move on the model's own Run cycle (setRunMode)
     this.formRoles = null;        // the clip set of the form in force (setForm), over the unit's own roles
+    this.skinName = null;         // the selected Spine skin of the model (setSkin), null = its default look
     this.skillOn = false;
     this.skillClipOnce = false;    // skillBegin: the skill's own clip plays once (a clip with no Begin / own Idle)
     this.skillEndPending = false;  // … and the skill turned off inside it: play its End clip / base when it ends
@@ -578,6 +647,12 @@ export class SpineActor {
     this._posed = false;          // the skeleton was ever posed (a model frozen before that shows its clip's first frame)
     this._appliedTint = undefined; // the tint that update put on the slots (pixi-spine applies `tint` in update)
     this._play(this._idleName(), true);
+    // Async PREP loads may be drawn or measured before the first tick; pose the idle without advancing its clock.
+    this.spine.update(0);
+    // …still as never played: a clip set before the first tick replaces it without a mix from it (spine's
+    // setAnimation skips mixing from an entry with nextTrackLast -1, as before this pose)
+    const posed = this.spine.state?.tracks?.[0];
+    if (posed) posed.nextTrackLast = -1;
   }
 
   /** Enable / disable the skeleton's clipping masks. */
@@ -650,6 +725,22 @@ export class SpineActor {
     if (change && this.has(change)) this._change(change);
     else if (this.mode === 'base') this._play(this._baseName(), true);
     else if (this.mode === 'stun' && this.has(this.roles.stun?.loop)) this._play(this.roles.stun.loop, true);
+  }
+
+  /**
+   * Select another Spine skin of the same skeleton (render/units.js FORMS `skin`): 伊利昂的木驮兽 draws its passengers
+   * B/D on 'Half' (bus.half_cnt 2) and B–F on 'Full' (bus.max_cnt 5); null / 'default' returns to the default look.
+   * Poses once at dt 0 so pixi-spine builds the new slots' sprites even while the actor is held (frozen / stunned).
+   */
+  setSkin(name) {
+    const data = this.spine && (this.spine.spineData || this.spine.skeleton?.data);
+    if (!data || typeof data.findSkin !== 'function') return;
+    const want = findSkeletonSkin(data, name);
+    const key = want ? want.name : null;
+    if (key === this.skinName) return;
+    this.skinName = key;
+    applySkeletonSkin(this.spine.skeleton, name);
+    try { this.spine.update(0); } catch { /* a broken skeleton must not stop the frame */ }
   }
 
   /**
@@ -1268,13 +1359,16 @@ export class SpineActor {
    * wait — they are queued here and render/app.js samples them (stepClipBounds); false when this runtime cannot be posed
    * off-screen (a test double). The actor counts as a user of its skeleton's record until it is destroyed.
    * @param {string[]} names
+   * @param {string[]|null} [skins] extra skins whose attachments the bounds cover (render/units.js FORMS)
    */
-  clipBounds(names) {
+  clipBounds(names, skins = null) {
     const sp = this.spine;
     const data = sp && sp.spineData;
     if (!data) return false;
     let rec = boundsOf.get(data);
-    if (!rec || names.some((n) => !rec.rects.has(n))) rec = requestClipBounds(data, sp.skeleton && sp.skeleton.constructor, names);
+    if (!rec || names.some((n) => !rec.rects.has(n)) || (Array.isArray(skins) && skins.some((s) => s && s !== 'default' && !rec.skins.includes(s)))) {
+      rec = requestClipBounds(data, sp.skeleton && sp.skeleton.constructor, names, skins);
+    }
     if (rec.failed) return false;
     if (this._bounds !== rec) {
       if (this._bounds) useBounds(this._bounds, -1);

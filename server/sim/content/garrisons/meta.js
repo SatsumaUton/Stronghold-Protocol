@@ -39,6 +39,25 @@ import { metaBonds, frontPiece, behindPiece, distinctTiers } from '../support/me
 const ids = (s) => String(s ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v) ? +v : d);
 
+/**
+ * 「仅第 N 回合」表（garrison `bbStr.round_list`）是否放行 `round`。
+ *
+ * 官方数据只写到本期的最后一回合：凯瑟琳「整备能力」（garrison_127_a/b）是 `1,3,5,7,9,11,13,15`。
+ * 「深渊回响」会一直往后打，16 层以后表里一个都不匹配 → 特质彻底不触发（维护者 2026-11-07 反馈）。
+ * 所以：表内严格照表，超出表尾后按这张表的**等差步长**继续（1,3,…,15 → 所有奇数回合）；
+ * 不是等差序列（例如 `1,4,9` 这种「指定回合」）就只认表里的回合，不外推。
+ */
+export function roundListAllows(roundList, round) {
+  const rounds = ids(roundList).map((x) => num(x, -1)).filter((r) => r >= 0).sort((a, b) => a - b);
+  if (!rounds.length) return true;
+  if (rounds.includes(round)) return true;
+  if (!(round > rounds[rounds.length - 1]) || rounds.length < 2) return false;
+  const step = rounds[1] - rounds[0];
+  if (!(step > 0)) return false;
+  for (let i = 1; i < rounds.length; i++) if (rounds[i] - rounds[i - 1] !== step) return false;
+  return (round - rounds[0]) % step === 0;
+}
+
 /** "（无需激活盟约）" → false; "使已激活的…" / "当前激活且…" / "自身已激活的盟约" → true. */
 export function requireActiveOf(g) {
   const d = (g && g.desc) || '';
@@ -260,7 +279,10 @@ H.SERVER_GAIN_BOND_LAYER_BY_REFRESH_CNT = {
     if (ev && ev.trigger) return;
     const { bb, bbStr, garrison, piece } = ctx.source;
     if (!piece || !Number.isInteger(piece.uid) || piece.uid <= 0) return;
-    if (ctx.incPieceCounter(piece.uid, REFRESH_CNT_KEY) !== num(bb.refresh_cnt, 1)) return;
+    // ★ 2026-11-20（维护者：取消特质的每回合叠层限制）：实验开关打开时不过滤「本回合第 N 次」，
+    //   每次主动刷新都加层（计数器照常自增，保持其它依赖它的逻辑不变）。
+    const nth = ctx.incPieceCounter(piece.uid, REFRESH_CNT_KEY);
+    if (!ctx.traitStackUnlimited && nth !== num(bb.refresh_cnt, 1)) return;
     addAll(ctx, ids(bbStr.bond), num(bb.layer), requireActiveOf(garrison));
   },
 };
@@ -291,8 +313,8 @@ H.SERVER_GAIN_FREE_REFRESH_COUNT = {
 H.SERVER_GAIN_RANDOM_EQUIP_CHESS_IN_POOL = {
   run(ctx) {
     const { bb, bbStr } = ctx.source;
-    const rounds = ids(bbStr.round_list).map((x) => num(x, -1));
-    if (rounds.length && !rounds.includes(ctx.round)) return;
+    // 「若当前为奇数回合」在数据里是一张回合表（1,3,…,15）：表外（深潜 16 层以后）按步长延续，见 roundListAllows
+    if (!roundListAllows(bbStr.round_list, ctx.round)) return;
     for (let i = 0; i < Math.min(10, num(bb.count, 1)); i++) {
       const r = ctx.rollPool(bbStr.pool);
       const id = r && r.kind === 'item' ? r.id : ctx.rollItem({ maxTier: ctx.shopLevel() });
@@ -371,10 +393,24 @@ H.SERVER_MOST_BOND = {
     const selfId = selfView(ctx)?.id ?? ctx.source.piece?.id;
     const self = noSelf && selfId ? baseOf(ctx, selfId) : null;
     const maxTier = capped ? Math.max(1, Math.min(6, Math.floor(num(ctx.shopLevel(), 6)))) : 6;
-    for (const bond of order) {
+    const tryBond = (bond) => {
       const id = ctx.rollChess({ bond, maxTier, ...(self ? { filter: (cid) => baseOf(ctx, cid) !== self } : {}) });
-      if (id && ctx.grantChess(id)) return;
-    }
+      return id && ctx.grantChess(id) ? id : null;
+    };
+    for (const bond of order) if (tryBond(bond)) return;
+    // ★ 2026-11-21（玩家反馈：伊桑受盟约投影影响，卖出后什么都没给）：
+    //   上面只试「人数最多」那一档；那条盟约在本级一个可买的干员都没有时（`rollChess` → `pool.roll` 返回 null），
+    //   效果就静默失效。盟约投影会让「投影那条」凭空成为人数最多（场上每名干员都算它的成员），更容易踩到。
+    //   兜底：按人数从多到少把**剩下的**盟约再试一遍（同人数按 bondOrder，不再额外抽随机数，
+    //   所以正常路径的 rng 消耗与改动前逐字节一致、golden 不变），保证效果至少兑现一次。
+    const rest = bondOrder(ctx)
+      .filter((id) => !order.includes(id))
+      .filter((id) => !(sold && ctx.gd.bond(id)?.countMode === 'BOARD_ALL_CHESS'))
+      .map((id) => ({ id, count: ctx.bondCount(id) }))
+      .filter((e) => e.count > 0)
+      .sort((a, b) => b.count - a.count)
+      .map((e) => e.id);
+    for (const bond of rest) if (tryBond(bond)) return;
   },
 };
 

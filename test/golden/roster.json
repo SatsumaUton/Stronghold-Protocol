@@ -578,7 +578,7 @@
       "hooks": [1,186,4617,590,589,1079,1063,0,171,171,61,58,0,20084,76,5,171,0,1,172,0,0,0],
       "events": {"atk":714,"bounty":6,"cast":1,"deploy":13,"die":171,"dmg":1063,"engage":8,"fx":166,"rate":146,"skill":119,"spawn":186,"status":216},
       "fx": {"crit":24,"displace":30,"dp":3,"phase":1,"ripple":11,"shadowWeave":25,"shield":2,"stealth":4,"summon":51,"telegraph":3,"volley":8,"wolfShadow":2,"wolfShadowLost":1,"zone":1},
-      "snaps": "854bb977 2a79b714 575498af fe1f5c0c 3b5c7db0 1dd7e457 6bc28aa8 45fcc48c ada52b8f 82318c3c 2538643a e9ccc10a 35a17f6e f18cb7b4 a47b4d01 e04911cb"
+      "snaps": "854bb977 2a79b714 575498af fe1f5c0c 3b5c7db0 1dd7e457 6bc28aa8 45fcc48c ada52b8f 82318c3c 2538643a e9ccc10a 35a17f6e f18cb7b4 f6df10d0 651687b2"
     },
     "roster-010": {
       "about": "pass 0 band 4: chess_char_4_17_a chess_char_4_18_a chess_char_4_11_a chess_char_4_19_a chess_char_4_07_a chess_char_4_16_a chess_char_4_09_a chess_char_4_10_a chess_char_4_12_a chess_char_4_13_a chess_char_4_14_a chess_char_4_20_a token_10041_cathy_catsld token_10041_cathy_catsld",
@@ -762,8 +762,41 @@
         "enemy_2050_smsha": [1,1,0,1902,46080]
       },
       "hooks": [1,124,4831,492,489,1356,1357,480,106,110,83,82,0,18042,1461,26,100,1,1,108,1,0,1],
-      "events": {"atk":638,"bounty":5,"cast":10,"deploy":21,"die":109,"dmg":1346,"engage":10,"fx":252,"heal":212,"layer":1,"leak":1,"rate":239,"skill":167,"spawn":117,"status":933},
-      "fx": {"appear":3,"beam":2,"blink":3,"block":1,"disappear":3,"displace":3,"dodge":1,"explode":6,"explosion":23,"featherArrow":5,"flame":5,"frostNova":34,"garrison":1,"garrisonGrant":1,"healField":2,"overclock":1,"pull":1,"revive":4,"riposte":1,"rockslide":5,"shieldBreak":11,"slash":29,"summon":1,"swordRain":19,"swordStorm":4,"telegraph":3,"thorns":2,"tornado":1,"tornadoPulse":5,"truesilver":3,"zone":69},
+      "events": {"atk":638,"bounty":5,"cast":10,"deploy":21,"die":109,"dmg":1346,"engage":10,"fx":253,"heal":212,"layer":1,"leak":1,"rate":239,"skill":167,"spawn":117,"status":933},
+      "fx": {
+        "appear": 3,
+        "beam": 2,
+        "blink": 3,
+        "block": 1,
+        "disappear": 3,
+        "displace": 3,
+        "dodge": 1,
+        "explode": 6,
+        "explosion": 23,
+        "featherArrow": 5,
+        "flame": 5,
+        "frostNova": 34,
+        "garrison": 1,
+        "garrisonGrant": 1,
+        "healField": 2,
+        "overclock": 1,
+        "phase": 1,
+        "pull": 1,
+        "revive": 4,
+        "riposte": 1,
+        "rockslide": 5,
+        "shieldBreak": 11,
+        "slash": 29,
+        "summon": 1,
+        "swordRain": 19,
+        "swordStorm": 4,
+        "telegraph": 3,
+        "thorns": 2,
+        "tornado": 1,
+        "tornadoPulse": 5,
+        "truesilver": 3,
+        "zone": 69
+      },
       "snaps": "320feb3d 0c9af54e 06ad9eea 14fdf639 91d0c887 54adbc76 88c2b71f 46fc7c7e f13db5d8 6a3325e3 f334c76c 1e205d86 471d7e8e 06e96397 385194d8 da671a7c ac8da218"
     },
     "roster-013": {
@@ -2069,8 +2102,8 @@
         "enemy_9011_acrefr": [1,0,1,2653,11000]
       },
       "hooks": [1,200,6900,1367,1351,3800,3828,14950,115,185,105,105,0,31193,246,153,167,69,1,119,11,0,10],
-      "events": {"atk":1535,"bounty":2,"cast":192,"deploy":31,"die":116,"dmg":3815,"engage":12,"fx":131,"heal":176,"layer":11,"leak":69,"rate":625,"skill":210,"spawn":182,"status":301},
-      "fx": {"aoe":5,"appear":5,"crit":10,"disappear":5,"dodge":10,"dollEnd":4,"garrison":11,"healAoe":6,"hpShare":1,"palsy":7,"reborn":1,"revive":8,"sp":12,"substitute":4,"summon":1,"zone":41},
+      "events": {"atk":1535,"bounty":2,"cast":192,"deploy":31,"die":116,"dmg":3815,"engage":12,"fx":133,"heal":176,"layer":11,"leak":69,"rate":625,"skill":210,"spawn":182,"status":301},
+      "fx": {"aoe":5,"appear":5,"crit":10,"disappear":5,"dodge":10,"dollEnd":4,"garrison":11,"healAoe":6,"hpShare":1,"palsy":7,"phase":2,"reborn":1,"revive":8,"sp":12,"substitute":4,"summon":1,"zone":41},
       "snaps": "687bde6b 03a8c284 2536e037 7cc2ffb0 ab8bcdac 4872e9b9 5d642f4a eb93af69 37f0396a ac0c2ed3 a9747ceb c4ef2795 0cca2740 4b412796 14d355d6 6e90fe94 f3080512 1b824d99 8eecd42f f4435b1c bf877d96 887351f7 2289779e"
     },
     "roster-034": {

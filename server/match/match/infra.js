@@ -69,7 +69,9 @@ export class MatchInfra {
     }
     const ms = this.scaled(seconds * 1000);
     this.deadline = silent ? 0 : this.sched.now() + ms;
-    this._phaseTimer = this.later(ms, () => { this._phaseTimer = null; if (this.test === true) { this._testArmed = null; this._testHeld = null; } fn(); });
+    // 投票暂停要把这个计时器摘下来、恢复时按剩余时间挂回去（match/pauseVote.js）
+    this._phaseDeadlineFn = fn;
+    this._phaseTimer = this.later(ms, () => { this._phaseTimer = null; this._phaseDeadlineFn = null; if (this.test === true) { this._testArmed = null; this._testHeld = null; } fn(); });
     if (this.test === true) this._testArmed = { seconds, fn, silent: !!silent };
   }
 
@@ -85,6 +87,18 @@ export class MatchInfra {
     // Maintainer decision: historical solo uses its timer unless 「不限时」 is opted into;
     // the single-human convenience rule still applies to co-op.
     return this.isSolo ? this.gd.config.version?.rules?.soloTimed !== true || this.opts.soloUnlimited === true : this.loneHuman;
+  }
+
+  /**
+   * 断点续玩的安全点（server/match/snapshot.js）：opts.onCheckpoint(match, reason) 如果存在，
+   * 就在这里**同步**存一次档 —— 必须赶在别的东西改动状态之前。永远不会让对局失败。
+   * 调用点：phases.js（band-draft，选人开始；round-start，下一回合开始时、上一回合已结算）、
+   * spDraft.js（sp-draft，选秀开始）、prep.js（prep-end，备战结束时、结束逻辑改动任何东西之前）。
+   */
+  _checkpoint(reason) {
+    const fn = this.opts?.onCheckpoint;
+    if (typeof fn !== 'function' || this.disposed || this.ended) return;
+    try { fn(this, reason); } catch (e) { this.reportError('checkpoint', e); }
   }
 
   nextUid() { return ++this.uidSeq; }

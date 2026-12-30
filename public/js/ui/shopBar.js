@@ -27,7 +27,7 @@
 // piece (0.2.0, m.private.diy — a DIY slot the player filled, only ever in its own shop) shows the operator — name,
 // portrait, class, the bonds of its factions, the pick's skill and module — with a mint 「自选」 badge.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, HexBadge, TierChip, Tooltip, MicroLabel, Fragment } from './components.js';
 import { OperatorImage, Img, BondGlyph, CoinGlyph, GIcon, RichText } from './gameComponents.js';
 import { priceTone, mergeProgress, mergeHint, shopBlockReason, chessLoadout, offerHeader, briefingBondTip, ownStandIn, standInLoadout, standInLabel, standInTip, standInForText, ownDiyRecord, diyGetter } from './gameLogic.js';
@@ -143,7 +143,7 @@ function ArmedTag({ reason }) {
  * @param {{ slot:any, idx:number, priv:any, frozen?:boolean, reason?:string|null, free?:boolean, armed?:boolean,
  *   onTap?:(idx:number)=>void, onBuy:Function, onDetail:Function }} props
  */
-export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free = false, armed = false, still = false, faceModel = null, facePack = null, onTap = null, onBuy, onDetail, offBonds = null, reg = false, backing = null }) {
+export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free = false, armed = false, still = false, faceModel = null, facePack = null, onTap = null, onBuy, onDetail, offBonds = null, bannedBonds = null, reg = false, backing = null }) {
   const c0 = data.lookup('chess', slot.id);
   // 0.2.0 自选编队: a DIY slot the player filled is its operator (shared/diy.js, the pick of m.private.diy)
   const diyData = { chess: data.get('chess'), backups: data.get('backups') };
@@ -171,6 +171,19 @@ export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free
     aria-hidden="true" style=${outline ? `--repeat-art:url("${outline}")` : null}></span>` : null;
   const bonds = Array.isArray(c?.bonds) ? c.bonds : [];
   const face = reg ? faceModel : null;
+  // ★ 2026-11-20（玩家：商店卡盟约与背景颜色相近 / 像乱码）：
+  //   解包数据 shop/autochess_shop_card_item 的**底板与文字色每套主题都不一样**：
+  //     ac_n_initial  bkg sprite=bg_black（黑底）  char_name #FFFFFF
+  //     ac_n_iron     bkg 无                     char_name #EFEBDF
+  //     ac_s_closur   bkg color=#FFFFFF（白底）    char_name #000000（黑字）
+  //   盟约原来用写死的 #B7B7B7，在可露希尔的白底卡面上没有对比。
+  //   这里沿用卡面自己的名字色（face.name.color），图标也同色（maskGlyph）。
+  //   注意：htm 模板里**不能内联对象字面量**（`${…{…}…}` 会被第一个 } 截断），所以先算成变量。
+  // 几何用 prefab 的 bond_list 盒子（face.bonds），**颜色**用官方卡面文字色（char_name.color）：
+  // 原版 #FFFFFF / 乌萨斯 #EFEBDF / 可露希尔 #000000。以前 face.bonds 存在会短路掉颜色，
+  // 退回 CSS 的 #B7B7B7 —— 在可露希尔的白卡上就与背景相近。
+  const bondInk = face?.name?.color || null;
+  const bondStyle = face ? { ...(face.bonds || null), ...(bondInk ? { color: bondInk } : null) } : null;
   const tierView = regCardTierView(face, facePack, still);
   const disabled = !!reason;
   const lo = si ? standInLoadout(si, LOOKUPS.getChess, data.get('backups')) : c ? chessLoadout(c, priv?.loadout, dr ? diyGetter(LOOKUPS.getChess, priv, diyData) : LOOKUPS.getChess, { ops: priv?.ops ?? null, effects: data.get('effects') }) : null;
@@ -204,7 +217,7 @@ export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free
         <${Img} src=${profMarkUrl(m, c?.profession)} class="scard__prof" fallback=${html`<span class="scard__prof is-pending" aria-hidden="true"></span>`} />
         <span class="scard__name">${c?.name || slot.id}</span>
       </span></span>`}
-      ${face?.bonds ? regBondLine(bonds, offBonds, face.bonds, true) : regBondLine(bonds, offBonds)}
+      ${regBondLine(bonds, offBonds, bondStyle, true)}
       ${repeatFx}
       ${willMerge ? html`<span class="scard__mergetag" title=${hint}>${t('可晋升')}</span>` : null}
       ${frozen ? html`<span class="scard__ice" aria-hidden="true"><${Icon} name="snow" /></span>` : null}
@@ -236,7 +249,10 @@ export function ChessCard({ slot, idx, priv, frozen = false, reason = null, free
         ${bonds.slice(0, 3).map((b) => {
           const name = data.lookup('bonds', b)?.name || b;
           const off = !!(offBonds && offBonds.has(b)); // a bond this mode never activates (gameLogic modeOffBonds)
-          return html`<span key=${b} class=${cx('scard__bond', off && 'is-off')} title=${off ? briefingBondTip(name, 'off') : undefined}><${BondGlyph} bondId=${b} /><span>${name}</span></span>`;
+          // 「深渊回响」排异（2026-11-05）：被诅咒禁掉的盟约标红，玩家一眼看出这张卡买了也上不了场
+          const banned = Array.isArray(bannedBonds) && bannedBonds.includes(b);
+          return html`<span key=${b} class=${cx('scard__bond', off && 'is-off', banned && 'is-banned')}
+            title=${banned ? t('深渊排异（诅咒，可购买）：{name} 盟约的干员暂不能上场，解除后可部署', { name }) : (off ? briefingBondTip(name, 'off') : undefined)}><${BondGlyph} bondId=${b} /><span>${name}</span></span>`;
         })}
       </span>
       <span class="scard__class">
@@ -538,6 +554,7 @@ export function rewardFronts(chessSlots, itemCards, offerSlots) {
  *   reward?: any, onReward?: (idx:number)=>void, onRewardLater?: Function, offBonds?: Set<string>|null }} props — offBonds:
  *   the bonds this mode never activates (gameLogic modeOffBonds), struck through on the operator cards
  */
+
 /** Official theme character, drawn inside the funds card. No `character` keeps today's box. */
 function FundsChar({ character }) {
   const hostRef = useRef(null);
@@ -559,26 +576,47 @@ function FundsChar({ character }) {
  * a phone's shop had been capped at 1× with 60 % cards); a narrow phone goes below 1× (down to REG_K_MIN) instead of
  * wrapping, and the drawn cluster never takes more than REG_H_SHARE of the screen's height.
  */
-const REG_K_MIN = 0.6;
-const REG_H_SHARE = 0.42;
+/**
+ * 升级卡的缩放：内层舞台 .rup 是 1.12rem × 1.9rem 再乘 --up-k，所以外框高度是
+ * 1.9rem × --up-k。手机把外框撑到 --reg-card-h 之后必须同步 --up-k，否则框大内容小。
+ * CSS 里做不到「长度 ÷ 长度」得无单位数，所以在这一并算。
+ * @param {HTMLElement} el `.shopbar__cluster`
+ * @param {number} k 当前 --reg-k
+ */
+function fitUpgrade(el, k) {
+  const up = el.querySelector('.lvcard--up');
+  if (!up) return;
+  const narrow = typeof matchMedia === 'function' ? matchMedia('(max-width: 900px)').matches : false;
+  if (!narrow) { up.style.removeProperty('--up-k'); return; }
+  const card = el.querySelector('.scard');
+  if (!card) return;
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 100;
+  const h = card.getBoundingClientRect().height / (k || 1);
+  if (!(h > 0)) return;
+  up.style.setProperty('--up-k', String(Math.max(0.5, Math.min(3, h / (1.9 * rem))).toFixed(3)));
+}
+
 function useRegFit(clusterRef, on) {
   useLayoutEffect(() => {
     const el = clusterRef.current;
     if (!on || !el) return undefined;
     const fit = () => {
+      let k = 1;
       try {
         const kMax = parseFloat(getComputedStyle(el).getPropertyValue('--reg-k-max')) || 1;
         const corner = document.querySelector('.gm__corner');
         const host = el.parentElement;
         const w = el.offsetWidth;
-        const h = el.offsetHeight;
-        if (!corner || !host || !w) { el.style.removeProperty('--reg-k'); return; }
-        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 100;
-        const right = host.getBoundingClientRect().right - (parseFloat(getComputedStyle(host).paddingRight) || 0);
-        const avail = right - corner.getBoundingClientRect().right - 0.12 * rem;
-        const kH = h > 0 ? (REG_H_SHARE * (globalThis.innerHeight || 1080)) / h : kMax;
-        el.style.setProperty('--reg-k', String(Math.max(REG_K_MIN, Math.min(kMax, avail / w, kH)).toFixed(3)));
+        if (kMax <= 1 || !corner || !host || !w) el.style.removeProperty('--reg-k');
+        else {
+          const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) || 100;
+          const right = host.getBoundingClientRect().right - (parseFloat(getComputedStyle(host).paddingRight) || 0);
+          const avail = right - corner.getBoundingClientRect().right - 0.12 * rem;
+          k = Math.max(1, Math.min(kMax, avail / w));
+          el.style.setProperty('--reg-k', String(k.toFixed(3)));
+        }
       } catch { /* layout not ready */ }
+      try { fitUpgrade(el, k); } catch { /* layout not ready */ }
     };
     fit();
     const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(fit) : null;
@@ -591,7 +629,7 @@ function useRegFit(clusterRef, on) {
 }
 
 export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onCollapse, onBuy, onLevel, onRefresh, onFreeze, onDetail, onDetailClose, onRefuse, barRef,
-  reward = null, onReward, onRewardLater, onArm = null, offBonds = null }) {
+  reward = null, onReward, onRewardLater, onArm = null, offBonds = null, bannedBonds = null }) {
   const settings = useSettings();
   const themeCharacter = themePack(settings?.uiTheme)?.character || null;
   // the 规程 shop in 规程, and in every version with 乌萨斯齐心团 / 可露希尔 (§37.206)
@@ -783,7 +821,8 @@ export function ShopBar({ priv, editable, collapsed, refreshBusy = false, onColl
           if (s.sold) return html`<${SoldCard} key=${`s${i}`} face=${emptyFace} />`;
           const reason = shopBlockReason('buy', { config: data.get('config'), priv, editable, slot: s, ...LOOKUPS });
           return html`<${ChessCard} key=${`c${i}:${s.id}`} slot=${s} idx=${i} priv=${priv} frozen=${slotFrozen(s, frozen)} onBuy=${onBuy} onDetail=${onDetail} offBonds=${offBonds}
-              backing=${covenantBacking} reason=${reason} armed=${armed === armKey('c', i, s)} onTap=${editable ? (idx) => tapCard('c', idx, s, 'chess', reason, onBuy) : null} />`;
+                  backing=${covenantBacking} bannedBonds=${bannedBonds}
+                  reason=${reason} armed=${armed === armKey('c', i, s)} onTap=${editable ? (idx) => tapCard('c', idx, s, 'chess', reason, onBuy) : null} />`;
         })}
       </div>`}
       ${showReward ? null : html`<div class="shopbar__item">

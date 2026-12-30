@@ -102,11 +102,24 @@ import {
   ENEMY_FX_BINDINGS, ENEMY_FX_KINDS, ENEMY_CAST_SHOTS, OWNER_NEAR, auraTargets, enemyBindingKeys, modeLoopKeys,
 } from './skills.js';
 import { projectileParts } from './flight.js';
-import { heatwaveLanes, LANE_BACK, LANE_EXIT, LANE_SPEED } from './lanes.js';
+import { LANE_BACK, LANE_EXIT, LANE_SPEED, heatwaveLanes } from './lanes.js';
 import { boardToUnity } from './math.js';
 import { fxSpec } from '../fx/kinds.js';
+import { unitPoint } from './mounts.js';
 import { coverStealth, uncoverStealth } from './stealthcover.js';
-import { UF, ANIM } from '../../../../shared/constants.js';
+import { ANIM, UF } from '../../../../shared/constants.js';
+
+/** A world-placed effect's root keeps no rotation of its own (the flights of wiring.js `_fly`). */
+const ID_ROT = Object.freeze([0, 0, 0, 1]);
+
+/** 车道拖尾的统一缩放（塔露拉 heatwave：缩小后 4 条车道不再叠成一条厚火带）。 */
+const LANE_SCALE = 0.5;
+
+/**
+ * 火雨拖尾的朝向：美术沿 +x 拉长，按干员朝向绕 Z 旋转。
+ * RIGHT 0、UP +90°、LEFT 180°、DOWN −90°（Unity 战斗帧 +y 是行增大方向）。
+ */
+const LANE_YAW = Object.freeze({ RIGHT: 0, UP: Math.PI / 2, LEFT: Math.PI, DOWN: -Math.PI / 2 });
 
 /**
  * The binding a kit fx plays. `cases` (菲亚梅塔 S2's two 'aoe' moments) merge over the entry; the case whose `tag`
@@ -142,7 +155,6 @@ const SHELL_SPOT = 0.05;
  */
 export const LANE_HIT_REACH = 1.25;
 /** The identity rotation: the root of a projectile's flying effect (wiring.js ID_ROT). */
-const ID_ROT = Object.freeze([0, 0, 0, 1]);
 /**
  * Tiles past a landing's `r` within which a unit's drawn position counts as inside the blast (`coverHits`: the sim hits
  * by its own positions; the views are interpolated) [ASSUMED].
@@ -177,7 +189,10 @@ const RELEASE_GUARD_S = 0.35;
 /** A fx on the unit: its (x, y) within this many tiles (render/fx/simfx.js ANCHOR_SNAP). */
 const ON_UNIT = 0.75;
 /** Procedural archetypes (render/fx/kinds.js) that are a cast flash: an official skill start / loop stands for them. */
-export const FLASH = Object.freeze(new Set(['blast', 'buff', 'wave', 'pillar', 'strike', 'element', 'shield', 'heal', 'healAoe', 'sp', 'generic']));
+export // 2026-11-18：'wave' 从 FLASH 里移除 —— 塔露拉的 heatwave 是**方向性齐射**，不是单位身上的闪光。
+// 它在 FLASH 里会被 simFx 末尾的通用「技能闪光」规则（extra.skill != null && loops 还活着）认领，
+// 那条分支返回 true 但一个特效都不播，程序化的 wave 因此被跳过 —— 两段（普通/过载）都看不到火。
+const FLASH = Object.freeze(new Set(['blast', 'buff', 'pillar', 'strike', 'element', 'shield', 'heal', 'healAoe', 'sp', 'generic']));
 /** Archetypes that show a unit's state or a game fact (never replaced by a skill's pulse). */
 const NOT_PULSE = new Set(['none', 'dp', 'coin', 'lp', 'crate', 'down', 'reticle', 'mark', 'summon', 'vanish', 'blink', 'move', 'sleep', 'lift', 'dodge', 'crit', 'telegraph', 'zone', 'wall', 'shell']);
 const DIRS = ['UP', 'RIGHT', 'DOWN', 'LEFT'];
@@ -314,6 +329,19 @@ export function castPhase(e) {
   return 'start';
 }
 
+/**
+ * A kit's semantic mark that has an official *mark* prefab in `index.json`:
+ *   - Logos 「语汇演化」 (`logosLexicon`): the T1 extra hit's official `logos_talent_hit_01` on the target
+ *     (and its `logos_talent_start_01` on Logos). `logos_talent_debuff_01` is T2's RES debuff, not this hit.
+ *   - Mantra S3 授予麻痹 (`mantraGrant`): `mantra_mark_01` on every enemy in her range.
+ * The kit fx used to fall through to the procedural `!` placeholder. These prefabs are loops in the official
+ * file; play them as one-shots (`follow`) so they self-expire even if the target dies before a later refresh.
+ */
+const SIM_MARK_PREFABS = Object.freeze({
+  logosLexicon: 'logos_talent_hit_01',
+  mantraGrant: 'mantra_mark_01',
+});
+
 export class SkillFx {
   /** @param {import('./wiring.js').FxWiring} w */
   constructor(w) {
@@ -322,6 +350,7 @@ export class SkillFx {
     this.tloops = new Map();   // `${target id}|${key}` → { h, until, U, tgt, bySkill } (skills.js targetsOf `hit`)
     this.marks = [];           // FX_BINDINGS reached effects: { owner, r, c, until, h, cover }
     this.locks = [];           // FX_BINDINGS hold 'lock' crosshairs: { src, tv, x, y, shell, idle, hs } (_lockOn)
+    this.shells = [];          // ENEMY_FX_BINDINGS `shell` fx in flight: { x, y, until, hs } until their shot (0.4.1)
     this.drifts = new Map();   // FX_BINDINGS `drift` areas: zone key → { owner, at, hs, until } (_drift)
     this.born = new Map();     // unit id → { frame, own } of its official birth effect (deployed: FxWiring.deploy's key)
     this.frame = 0;            // FxWiring.tick counts frames: events of one frame share a value
@@ -337,7 +366,7 @@ export class SkillFx {
     this.aloops = new Map();   // `${target id}|${key}` → { h, until, v }: an aura's looping buff effect on a unit in it
     this.viewList = [];        // the battle's views as the last sync gave them (an enemy binding's 'near' owner)
     this.modeWins = new Map(); // unit id → { hs, seq }: the loops of a mode an enemy binding's fx started (_modeWin)
-    this.shells = [];          // ENEMY_FX_BINDINGS `shell` fx in flight: { x, y, until, hs } until their landing (_zone)
+    this.kitFlights = new Map(); // a kit shot's `flame` → its flying effect (FX_BINDINGS `flight`, _flyKit)
   }
 
   active() { return !!this.w.ofx.active && !!this.w.idx; }
@@ -434,7 +463,7 @@ export class SkillFx {
     if (!k) return null;
     const held = e.hold === 'skill' || e.hold === 'ready' || e.hold === 'cast';
     const loop = (e.hold === 'skill' || e.hold === 'ready') && e.loop !== false;
-    return this.w.playOn(k, v, { follow: held, loop, important: held || !!o.important, toward: o.toward, flipFrom: o.flipFrom, skip: o.skip, strike: !!o.strike });
+    return this.w.playOn(k, v, { follow: held, loop, important: held || !!o.important, toward: o.toward, flipFrom: o.flipFrom, skip: o.skip, strike: !!o.strike, skinView: o.skinView });
   }
 
   /** Keep a started entry by its hold: the skill's loops, the ready loops, or stopped at the cast's end. */
@@ -549,11 +578,27 @@ export class SkillFx {
       let drew = false;
       for (const e of uniq([...U.plan.start, ...U.plan.range, ...U.plan.loop])) {
         if (e.birth) continue;     // the deploy's (birthOf: FxWiring.deploy plays it)
-        const h = this._play(e, v);
+        // ★ 2026-11-18（玩家实测：tier=full、dropped=0、plan 全对，但三个干员的技能特效都看不到）：
+        //   根因是**预加载没覆盖**（egin() 时 infos 为空 → keysFor 只取到 31 个 generic key；more() 的
+        //   按需补加载是异步的，赶不上技能开启那一帧），于是 spawn 走 pending、超过 LATE_START(0.6 s)
+        //   **静默丢弃**（不计数，所以 dropped 一直是 0 —— 这也解释了为什么诊断看起来「一切正常」）。
+        //   技能自身的 start / range / loop 是官方技能的视觉主体，慢一点也必须播：标 important 绕过 LATE_START。
+        const h = this._play(e, v, { important: true });
         if (h) { drew = true; this._keep(U, e, h); }
       }
       // the skill's own cast at its start (tagCasts 'start'): its rows now, its hits on the damage that follows
       if (this._castOnce(U, v, 'start')) drew = true;
+      // ★ 2026-11-18（维护者：凛御银灰 S3 的地面范围特效 / 遥的技能特效不显示）：
+      //   技能切到它自己的 mode 时，官方**放一次**该 mode 的 cast 行（skills.js 的 plan.modeCast）。
+      //   以前这些行根本没进 plan；放进 each.cast 会变成每击重播。这里在开启那一帧播一次，
+      //   走 _play 同一套位置/朝向/皮肤替换，但**不 _keep**（它不是持续持有的循环）。
+      //   ★ 2026-11-18（玩家实测：动作与 plan 都对，但看不到）：
+      //   important: true 会绕过 system.js 的 LATE_START（0.6 s）—— 没预加载到的 prefab 走 pending，
+      //   超过 0.6 秒就静默 return（不计数）。而 modeCast 里 svash2_skill_03_combat_start_02 有 428 KB 贴图 /
+      //   11 个粒子系统，最容易超时。标 important 后它一定会播。
+      for (const e of uniq(U.plan.modeCast || [])) {
+        if (this._play(e, v, { important: true })) drew = true;
+      }
       // an instant skill: what its kit hits in this frame without an attack are its attack's hits (kit hits)
       if (U.plan.kind === 'instant' && perAttack(U.plan).attacks.length) this._open(U, null, true);
       U.loopsOn = true;
@@ -605,8 +650,20 @@ export class SkillFx {
     if (!v) return false;
     const seq = this._mark();
     this.hitLog.push({ v, heal: !!heal, claimed: !!claimed, seq });
-    if (claimed || !this.windows.length || !this.active()) return false;
+    if (claimed || !this.active()) return false;
     let drew = false;
+    // ★ 2026-11-18（玩家：遥 S2 的友方干员身上没有出现技能特效）：
+    //   遥 S2 是 lasting + 治疗型、plan.attacks 为 0 —— 下面的 _kitHit 需要一条 attack 做节点匹配，
+    //   她根本没有 attack，整段一次都不跑。她的 buff（_extraBuffs → targets）恰恰是「治到谁就挂到谁身上」。
+    //   这段必须在「windows 为空就 return」之前：这类技能本来就不开窗口。
+    if (heal) {
+      for (const U of this.units.values()) {
+        if (!U || !U.plan || !U.on || !U.tHit.length || U.plan.attacks.length) continue;
+        for (const e of uniq(U.tHit)) if (this._targetLoop(U, e, v)) drew = true;
+      }
+      if (drew) return true;
+    }
+    if (!this.windows.length) return false;
     for (const win of this.windows) {
       if (win.strike) {
         if (!heal && this._strikeHit(win, v)) drew = true;
@@ -644,12 +701,12 @@ export class SkillFx {
     let drew = false;
     if (k === 0) {
       for (const e of uniq(a.aim || [])) {
-        const h = this._play(e, t, { toward: beyond(own, t), flipFrom: own });
+        const h = this._play(e, t, { toward: beyond(own, t), flipFrom: own, skinView: own });
         if (h) { drew = true; if (e.hold === 'cast' || e.loop) later(this.w.ofx, SKILL_CAST_S, () => h.stop()); }
       }
       for (const e of uniq(U.tHit.filter((x) => x.node == null || x.node === a.node))) if (this._targetLoop(U, e, t)) drew = true;
     }
-    for (const e of uniq(pickGroup(a.hit, k, a.hitOpts, U.atkN))) if (this._play(e, t, { flipFrom: own })) drew = true;
+    for (const e of uniq(pickGroup(a.hit, k, a.hitOpts, U.atkN))) if (this._play(e, t, { flipFrom: own, skinView: own })) drew = true;
     return drew;
   }
 
@@ -658,7 +715,7 @@ export class SkillFx {
     let drew = false;
     for (const a of U.plan.attacks) {
       if (a.when !== when) continue;
-      for (const e of uniq([...a.cast, ...a.range])) { const h = this._play(e, v); if (h) { drew = true; this._keep(U, e, h); } }
+      for (const e of uniq([...a.cast, ...a.range])) { const h = this._play(e, v, { skinView: U.v || undefined }); if (h) { drew = true; this._keep(U, e, h); } }
       if (when === 'start' && (a.hit.some((g) => g.length) || (a.aim || []).length || U.tHit.length)) this._open(U, a);
     }
     return drew;
@@ -700,7 +757,7 @@ export class SkillFx {
     if (p.start.length || p.loop.length || p.range.length || p.attacks.some((a) => a.cast.length || a.range.length)) return false;
     if (U.unitOk === undefined) {
       const u = this.w.idx.units[U.key];
-      const ks = new Set(planKeys(p));
+      const ks = new Set(planKeys(p, this.w.idx.projectiles));
       for (const k of u?.skills?.[U.skillId]?.effects || []) ks.add(lc(k));
       for (const m of u?.modes || []) for (const r of [...(m?.attack?.cast || []), ...(m?.attack?.hit || [])]) for (const k of r?.effects || []) ks.add(lc(k));
       for (const k of Array.isArray(u?.refs) ? u.refs : []) ks.add(lc(k));   // every prefab the unit references (its shots')
@@ -712,7 +769,7 @@ export class SkillFx {
 
   /** The skill's plan has installed effects (FX_COVER: they stand for the kit fx only when they are drawn). */
   _planDrawn(U) {
-    if (U.planOk === undefined) U.planOk = !!U.plan && planKeys(U.plan).some((k) => this.w.ofx.lib.has(k));
+    if (U.planOk === undefined) U.planOk = !!U.plan && planKeys(U.plan, this.w.idx.projectiles).some((k) => this.w.ofx.lib.has(k));
     return U.planOk;
   }
 
@@ -899,15 +956,29 @@ export class SkillFx {
     // (斩业星熊 S2: her MultiMelee mode attacks while the skill's AroundTargetRangedAttack throws on its own); in the frame
     // of an instant skill's activation its attack is the skill's whatever kind the sim made it (阿罗玛 S1's 'beam' is her
     // MeleeAttack, 夕 S1's 'bolt' her MultiMeleeAttack: their cast, aim and hits) — a heal stays a heal
-    const fits = !!fx.ability && fitsAttack(fx.ability, { heal, ranged });
+    // ★ 2026-11-18（玩家：凛御银灰 S3 的地面范围特效看不到）：
+    //   他是近战，而 S3 的 plan 攻击能力是 RangedAttack；实战里这一击的 kind 是 'none'
+    //   （模式能力 AnimatedActionToOwnerAbility 是动画动作，不是射击），于是 ranged=false、fits=false，
+    //   下面这行会把 deploy_01（ability=RangedAttack）过滤掉。
+    //   技能自己把单位切到它的模式时（plan.modeName 且当前模式就是它），模式内的攻击定义是权威的。
+    //   这条比放宽 fitsAttack 窄得多：斩业星熊 S2 那类没有 modeName，行为不变。
+    const _u = this.w.unitOf(src);
+    const _mode = _u ? this.w.mode(_u, src, skillOn) : null;
+    // w.mode() 返回的是模式对象（{ name, attack, ... }），要比 .name
+    const ownMode = !!st.plan.modeName && _mode?.name === st.plan.modeName;
+    const fits = !!fx.ability && (fitsAttack(fx.ability, { heal, ranged }) || (!heal && ownMode && /Attack/.test(fx.ability)));
     const forced = !fits && inst && !!fx.ability && /Heal/.test(fx.ability) === heal;
-    const replace = fits || forced;
-    if (fx.ability && !replace) { fx.cast = fx.cast.filter((e) => e.ability !== fx.ability); fx.range = []; fx.aim = []; fx.hit = st.plan.each.hit[0].length ? [st.plan.each.hit[0]] : []; }
+    // ★ 2026-11-18（玩家：凛御银灰少了手上挥砍）：ownMode 时技能攻击是**附加**而不是替换 ——
+    //   否则模式自带的挥砍（combat_start_*）会被整段丢掉。
+    const replace = !ownMode && (fits || forced);
+    // ownMode 时也不过滤 cast 行（deploy_01 的能力类名就是 RangedAttack，会被下面这行滤掉）
+    if (fx.ability && !replace && !ownMode) { fx.cast = fx.cast.filter((e) => e.ability !== fx.ability); fx.range = []; fx.aim = []; fx.hit = st.plan.each.hit[0].length ? [st.plan.each.hit[0]] : []; }
     // the projectile its ability fires (index v3: abilities[].projectileKey, a use's projectileKey), else the naming guess
-    const projectile = fits && ranged ? fx.projectile || skillProjectile(this.w.idx, st.plan) : null;
-    // 折桠 S2 (FX_BINDINGS onAttack): the blocked blow already names the enemy. The plan has no *Attack
-    // ability, so the hit is not a row. A missing prefab adds nothing — an empty group would swallow the
-    // mode's hit and the generic spark (wiring._landed `own`). A heal is not this blow.
+    // ownMode 时即使本次是近战 / kind 为 'none'，技能模式的投射物也要返回（地面范围特效挂在它的 onReached 上）
+    const projectile = fits && (ranged || ownMode) ? fx.projectile || skillProjectile(this.w.idx, st.plan) : null;
+    // 0.4.1（合并时整段丢失）：FX_BINDINGS `onAttack` —— 折桠 S2 被挡下的那一击已经点名敌人，plan 里没有 *Attack
+    // 能力，所以这一击不是一行。缺 prefab 就什么都不加（空组会吞掉模式自带的 hit 与通用火花，见 wiring._landed `own`）。
+    // 治疗不是这一击。
     const strike = FX_BINDINGS[lc(st.plan.skillId)]?.onAttack;
     if (strike?.onAttack && !heal && Array.isArray(strike.keys) && strike.keys.length) {
       const key = lc(strike.keys[0]);
@@ -935,7 +1006,7 @@ export class SkillFx {
         if ((phase === 'start' && !first) || (phase === 'strike' && first) || (onTarget && !tgt)) continue;
         if ((e.firstOnly && nth > 0) || (e.afterFirst && nth === 0)) continue;
         const skip = phase === 'start' ? info.skip : 0;
-        const h = onTarget ? this._play(e, tgt, { toward: beyond(src, tgt), flipFrom: src, skip }) : this._play(e, src, { toward: tgt, skip, strike: phase !== 'start' });
+        const h = onTarget ? this._play(e, tgt, { toward: beyond(src, tgt), flipFrom: src, skip, skinView: src }) : this._play(e, src, { toward: tgt, skip, strike: phase !== 'start' });
         if (h && (e.hold === 'cast' || e.loop)) later(this.w.ofx, phase === 'start' && info.left > 0 ? Math.min(3, info.left) : SKILL_CAST_S, () => h.stop());
       }
     }
@@ -952,7 +1023,7 @@ export class SkillFx {
    */
   landed(m, v, k) {
     let drew = false;
-    for (const e of uniq(pickGroup(m.groups, k, m.hitOpts, m.seed))) if (this._play(e, v, { flipFrom: m.src })) drew = true;
+    for (const e of uniq(pickGroup(m.groups, k, m.hitOpts, m.seed))) if (this._play(e, v, { flipFrom: m.src, skinView: m.src || m.U?.v || undefined })) drew = true;
     if (k === 0) for (const e of uniq(m.buffs)) if (this._targetLoop(m.U, e, v)) drew = true;
     return drew;
   }
@@ -965,7 +1036,7 @@ export class SkillFx {
     // lasts), IMMEDIATELY (its effect once) — else the record's blackboard duration, else while a lasting skill lasts
     const life = lifeOf(e.life, U.srec?.bb);
     if (life?.once) {
-      const h1 = this._play({ ...e, hold: null }, v, { flipFrom: U.v || undefined });
+      const h1 = this._play({ ...e, hold: null }, v, { flipFrom: U.v || undefined, skinView: U.v || undefined });
       if (h1 && e.loop) later(this.w.ofx, SKILL_CAST_S, () => h1.stop());
       return h1;
     }
@@ -976,7 +1047,7 @@ export class SkillFx {
     const until = dur > 0 ? this.w.ofx.time + dur : Infinity;
     const t = this.tloops.get(slot);
     if (t && t.h.alive) { t.until = Math.max(t.until, until); t.U = U; return t.h; }
-    const h = this.w.playOn(key, v, { follow: true, loop: true, important: true, flipFrom: U.v || undefined });
+    const h = this.w.playOn(key, v, { follow: true, loop: true, important: true, flipFrom: U.v || undefined, skinView: U.v || undefined });
     if (h) this.tloops.set(slot, { h, until, U, tgt: v, bySkill: !(dur > 0) });
     return h;
   }
@@ -1024,10 +1095,10 @@ export class SkillFx {
     if (n > U.energy && this.w.ofx.time < U.guardUntil) return;   // the released energies' last reading
     const st = chargeStep(U.charge, U.energy, n);
     U.energy = n;
-    if (!U.quiet) for (const k of st.gain) this.w.playOn(k, v, { follow: true });
+    if (!U.quiet) for (const k of st.gain) this.w.playOn(k, v, { follow: true, skinView: U.v || undefined });
     for (const i of st.light) {
       for (const h of U.slotLoops[i] || []) h.stop();
-      U.slotLoops[i] = U.charge.slots[i].hold.map((k) => this.w.playOn(k, v, { follow: true, loop: true, important: true })).filter(Boolean);
+      U.slotLoops[i] = U.charge.slots[i].hold.map((k) => this.w.playOn(k, v, { follow: true, loop: true, important: true, skinView: U.v || undefined })).filter(Boolean);
     }
     for (const i of st.dim) { for (const h of U.slotLoops[i] || []) h.stop(); U.slotLoops[i] = null; }
   }
@@ -1167,7 +1238,7 @@ export class SkillFx {
     for (const [k, t] of map) if (!want.has(k) || (!t.h.alive && t.e.loop)) { if (!want.has(k)) t.h.stop(); map.delete(k); }
     for (const [k, e] of want) {
       if (map.has(k)) continue;
-      const h = this.w.playOn(k, v, { follow: true, loop: e.loop !== false, important: true });
+      const h = this.w.playOn(k, v, { follow: true, loop: e.loop !== false, important: true, skinView: U.v || undefined });
       if (h) map.set(k, { h, e });
     }
   }
@@ -1181,6 +1252,98 @@ export class SkillFx {
   // ---- kit fx -----------------------------------------------------------------------------------------------------
 
   /** b.ev ['fx', kind, x, y, extra]: true when the official layer stands for it (module header: bindings 1–4). */
+  /**
+   * ENEMY_FX_BINDINGS `launch` (0.4.1): the kit's projectile leaves a unit and flies to the point — the
+   * client's EmitProjectile. Returns whether the flight was installed (the procedural fx stays otherwise).
+   */
+  _launch(U, bind, x, y, extra) {
+    const src = U.v;
+    const proj = bind.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
+    if (!src || !proj || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const main = lc(proj.main);
+    if (!main || !this.w.ofx.lib.has(main)) return false;
+    const now = this.w.ofx.time;
+    const point = { id: `shell:${U.id}:${this.frame}`, x, y, z: 0, alive: true };
+    const a = this.w.modeAbility(src, bind.launch);
+    if (a) this.w._casts(a, src, point, 'all');
+    const t = Number(extra.t);
+    const speed = Number(proj.movement?.speed);
+    const dist = Math.hypot(x - src.x, y - src.y);
+    const dur = Math.min(3, Math.max(0.04, t > 0 ? t : speed > 0 && dist > 0 ? dist / speed : 0.04));
+    const ref = {};
+    this.w._fly(proj, src, point, 'ranged', now, { dur, followUp: true, ref });
+    (U.shells ||= []).push({ ref, until: now + dur + SHELL_GRACE_S });
+    return true;
+  }
+
+  _ends(U, ends, x, y) {
+    if (FX_BINDINGS[U.skillId]?.[ends]?.lanes) this._cutLane(U, x, y);
+    else this._endShell(U);
+  }
+
+  _lanes(U, bind, x, y, extra) {
+    const proj = bind.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
+    const parts = proj ? projectileParts(proj) : null;
+    const main = parts?.main && this.w.ofx.lib.has(parts.main) ? this.w.skinKey(parts.main, U.v) : null;
+    if (!main || !this.w.ofx.lib.has(main)) return false;
+    const bb = U.srec?.bb || {};
+    const exit = Number.isFinite(Number(bb.wave_exit_distance)) ? Number(bb.wave_exit_distance) : LANE_EXIT;
+    const lanes = heatwaveLanes({ x, y, dir: extra.dir, n: extra.n }, this.w.ofx.ctx?.fieldRect?.() ?? null, { back: LANE_BACK, exit });
+    const speed = Number(bb.wave_speed) > 0 ? Number(bb.wave_speed) : LANE_SPEED;
+    const life = parts.life > 0 ? parts.life : Infinity;
+    const delay = Number(bb.random_birth_delay) > 0 ? Number(bb.random_birth_delay) : 0;
+    U.lanes = (U.lanes || []).filter((s) => !s.done && !(s.h && s.h.alive === false));
+    let drew = false;
+    lanes.forEach((L, i) => {
+      const shot = { L, dur: Math.max(0.04, Math.min(life, L.len / speed)), x: L.x0, y: L.y0, h: null, done: false, cut: false };
+      const go = () => { shot.h = this._flyLane(main, shot); if (!shot.h) shot.done = true; };
+      const wait = delay * ((i * 0.618034) % 1);
+      if (wait > 0) later(this.w.ofx, wait, go);
+      else go();
+      if (!shot.done) { drew = true; U.lanes.push(shot); }
+    });
+    return drew;
+  }
+
+  _cutLane(U, x, y) {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    let best = null, bd = LANE_HIT_REACH;
+    for (const s of U.lanes || []) {
+      if (s.done || s.cut || !s.h || s.h.alive === false) continue;
+      const d = Math.hypot(s.x - x, s.y - y);
+      if (d < bd) { bd = d; best = s; }
+    }
+    if (best) best.cut = true;
+  }
+
+  _endShell(U) {
+    const now = this.w.ofx.time;
+    const list = (U.shells || []).filter((s) => s.until > now);
+    const s = list.shift();
+    U.shells = list;
+    if (s && typeof s.ref.cut === 'function') s.ref.cut();
+  }
+
+  _flyLane(main, shot) {
+    const L = shot.L, dur = shot.dur;
+    const yaw = Math.atan2(L.y1 - L.y0, L.x1 - L.x0);   // the Unity frame's x / y are the board's column / row
+    const head = (k, out) => {
+      shot.x = L.x0 + (L.x1 - L.x0) * k; shot.y = L.y0 + (L.y1 - L.y0) * k;
+      return boardToUnity(shot.x, shot.y, 0, out);
+    };
+    return this.w.ofx.spawn(main, { pos: head(0, [0, 0, 0]), yaw, groundZ: 0, rootRot: ID_ROT }, {
+      important: true,
+      track: (fx) => {
+        if (shot.done) return;
+        // the kit's explosion met it: it stops where its last tick put it (_stopAfterFirstHit)
+        if (shot.cut) { shot.done = true; fx.stop({ hit: true }); return; }
+        head(Math.min(1, fx.time / dur), fx.anchor);
+        fx.yaw = yaw; fx.pitch = 0; fx.mirror = false;
+        if (fx.time >= dur) { shot.done = true; fx.stop({}); }
+      },
+    });
+  }
+
   simFx(kind, x, y, extra) {
     if (!extra || typeof extra !== 'object' || typeof kind !== 'string') return false;
     // a 指挥中心 / 结构性原理 is remembered even while 官方特效 is off: the summon or the shield already happened,
@@ -1188,6 +1351,28 @@ export class SkillFx {
     if (kind === 'summon') this._noteClosurToken(extra);
     else if (kind === 'shield') this._mcnistTokenBuff(extra);
     if (!this.active()) return false;
+    // 官方 mark prefab：优先画它，不要让下面的程序化 `!` 占位符顶替。
+    const markKey = SIM_MARK_PREFABS[kind];
+    if (markKey && this.w.ofx.lib.has(markKey)) {
+      const ids = kind === 'mantraGrant' && Array.isArray(extra.targets)
+        ? extra.targets
+        : [kind === 'logosLexicon' ? extra.target : extra.id];
+      let drew = false;
+      // Logos's T1 also casts its start effect on him (the official projectile carries start + hit).
+      if (kind === 'logosLexicon') {
+        const owner = this.w.view(extra.id);
+        if (owner && this.w.playOn('logos_talent_start_01', owner, { follow: true })) drew = true;
+      }
+      for (const id of ids) {
+        const v = this.w.view(id);
+        if (!v) continue;
+        // one-shot of the official loop: follows the target and ends by its TTL / the effect cap.
+        if (this.w.playOn(markKey, v, { follow: true })) drew = true;
+      }
+      // Even when the budget dropped the spawn, claim the fx: a misleading `!` is worse than no marker.
+      void drew;
+      return true;
+    }
     const now = this.w.ofx.time;
     // a skill start cast with every charge stored (the kit's `charged`: 卡涅利安) — the `[eff_cond]` state (_cond)
     if (extra.charged === true && extra.id != null) { const C = this.units.get(extra.id); if (C) C.charged = true; }
@@ -1255,7 +1440,7 @@ export class SkillFx {
       if (list.length) {
         const at = near ? v : (this.w.view(extra.target ?? extra.to) || { id: 'fx:point', x, y, z: 0 });
         let drew = false;
-        for (const e of uniq(list)) { const h = this._play(e, at, { flipFrom: near ? undefined : v }); if (h) { drew = true; this._keep(U, e, h); } }
+        for (const e of uniq(list)) { const h = this._play(e, at, { flipFrom: near ? undefined : v, skinView: U.v || undefined }); if (h) { drew = true; this._keep(U, e, h); } }
         if (drew) return true;
       }
     }
@@ -1271,115 +1456,30 @@ export class SkillFx {
   }
 
   /**
-   * An FX_BINDINGS `launch` entry (涤火杰西卡 S3's shell, history §37.242): the to-tile ability of the owner's mode fires
-   * now — its cast rows on the owner for its facing, its projectile's flying effect straight from the muzzle to the fx's
-   * point over the kit's flight time `extra.t` (else distance / the projectile's speed) — and the shell is kept for the
-   * kit's explosion, which may come first (`ends`: _endShell). False when its trail is not installed (the procedural
-   * shell stays).
+   * A kit's straight shot (FX_BINDINGS `flight`: 塔露拉's 簇火): the projectile's flying effect from the fx's point to (`tx`,
+   * `ty`) on the ground, in `t` battle s, turned along its way. It keeps the sim's flight, which owns the hits.
    */
-  _launch(U, bind, x, y, extra) {
-    const src = U.v;
-    const proj = bind.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
-    if (!src || !proj || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const main = lc(proj.main);
-    if (!main || !this.w.ofx.lib.has(main)) return false;
-    const now = this.w.ofx.time;
-    const point = { id: `shell:${U.id}:${this.frame}`, x, y, z: 0, alive: true };
-    const a = this.w.modeAbility(src, bind.launch);
-    if (a) this.w._casts(a, src, point, 'all');
-    const t = Number(extra.t);
-    const speed = Number(proj.movement?.speed);
-    const dist = Math.hypot(x - src.x, y - src.y);
-    const dur = Math.min(3, Math.max(0.04, t > 0 ? t : speed > 0 && dist > 0 ? dist / speed : 0.04));
-    const ref = {};
-    this.w._fly(proj, src, point, 'ranged', now, { dur, followUp: true, ref });
-    (U.shells ||= []).push({ ref, until: now + dur + SHELL_GRACE_S });
-    return true;
-  }
-
-  /**
-   * An FX_BINDINGS `lanes` entry (塔露拉 S3's 簇火, history §37.354): the kit's one fx per volley (`dir`, `n` lanes, at the
-   * caster) flies the projectile's flying effect along each lane of the volley (render/vfx/lanes.js heatwaveLanes: from up
-   * to LANE_BACK tiles behind her to the skill's wave_exit_distance past the field's far edge) at the skill's wave_speed,
-   * on the ground plane (the client's volley node: `_heightOverHighland` 0) — the client's
-   * EmitDirectionalMapEdgeProjectileVolley; the sim moves the shots itself and sends no event per shot. Each trail is
-   * cleared at its end (_clearMainEffectWhenReached) or where the kit's explosion meets it (`ends`: _cutLane). A
-   * random_birth_delay of the skill (0 in our data) holds back each shot by a fixed share of it [ASSUMED: the client
-   * draws its own]. False when the trail is not installed (the procedural lanes stay).
-   */
-  _lanes(U, bind, x, y, extra) {
-    const proj = bind.projectile ? this.w.idx?.projectiles?.[lc(bind.projectile)] : null;
-    const parts = proj ? projectileParts(proj) : null;
-    const main = parts?.main;
-    if (!main || !this.w.ofx.lib.has(main)) return false;
-    const bb = U.srec?.bb || {};
-    const exit = Number.isFinite(Number(bb.wave_exit_distance)) ? Number(bb.wave_exit_distance) : LANE_EXIT;
-    const lanes = heatwaveLanes({ x, y, dir: extra.dir, n: extra.n }, this.w.ofx.ctx?.fieldRect?.() ?? null, { back: LANE_BACK, exit });
-    const speed = Number(bb.wave_speed) > 0 ? Number(bb.wave_speed) : LANE_SPEED;
-    const life = parts.life > 0 ? parts.life : Infinity;
-    const delay = Number(bb.random_birth_delay) > 0 ? Number(bb.random_birth_delay) : 0;
-    U.lanes = (U.lanes || []).filter((s) => !s.done && !(s.h && s.h.alive === false));
-    let drew = false;
-    lanes.forEach((L, i) => {
-      const shot = { L, dur: Math.max(0.04, Math.min(life, L.len / speed)), x: L.x0, y: L.y0, h: null, done: false, cut: false };
-      const go = () => { shot.h = this._flyLane(main, shot); if (!shot.h) shot.done = true; };
-      const wait = delay * ((i * 0.618034) % 1);
-      if (wait > 0) later(this.w.ofx, wait, go);
-      else go();
-      if (!shot.done) { drew = true; U.lanes.push(shot); }
-    });
-    return drew;
-  }
-
-  /** One lane's flight (_lanes): the trail from its start to its end in `shot.dur` battle s, straight, facing its way. */
-  _flyLane(main, shot) {
-    const L = shot.L, dur = shot.dur;
-    const yaw = Math.atan2(L.y1 - L.y0, L.x1 - L.x0);   // the Unity frame's x / y are the board's column / row
-    const head = (k, out) => {
-      shot.x = L.x0 + (L.x1 - L.x0) * k; shot.y = L.y0 + (L.y1 - L.y0) * k;
-      return boardToUnity(shot.x, shot.y, 0, out);
-    };
-    return this.w.ofx.spawn(main, { pos: head(0, [0, 0, 0]), yaw, groundZ: 0, rootRot: ID_ROT }, {
-      important: true,
+  _flyKit(bind, x, y, extra, own = null) {
+    const proj = this.w.idx?.projectiles?.[lc(bind.flight)];
+    const base = lc(proj?.main), dur = Number(extra.t), ofx = this.w.ofx;
+    const key = base && ofx.lib.has(base) ? this.w.skinKey(base, own) : null;
+    if (!key || !ofx.lib.has(key) || !(dur > 0)) return false;
+    const a = unitPoint(null, null, this._ground(x, y)), b = unitPoint(null, null, this._ground(extra.tx, extra.ty));
+    const dx = b[0] - a[0], dy = b[1] - a[1], flip = !!ofx.lib.def(key)?.flipIfLeft && dx < 0, t0 = ofx.time;
+    const h = ofx.spawn(key, { pos: a.slice(), groundZ: a[2], rootRot: ID_ROT }, {
+      important: true, loop: true,                         // (the prefab's clip is 1 s; the shot flies for several)
       track: (fx) => {
-        if (shot.done) return;
-        // the kit's explosion met it: it stops where its last tick put it (_stopAfterFirstHit)
-        if (shot.cut) { shot.done = true; fx.stop({ hit: true }); return; }
-        head(Math.min(1, fx.time / dur), fx.anchor);
-        fx.yaw = yaw; fx.pitch = 0; fx.mirror = false;
-        if (fx.time >= dur) { shot.done = true; fx.stop({}); }
+        // (from the fx's moment, not the effect's own clock: a prefab loading on its first use joins the shot where it is)
+        const k = Math.min(1, (ofx.time - t0) / dur);
+        fx.anchor[0] = a[0] + dx * k; fx.anchor[1] = a[1] + dy * k; fx.anchor[2] = a[2] + (b[2] - a[2]) * k;
+        fx.mirror = flip;
+        fx.yaw = flip ? Math.atan2(dy, -dx) : Math.atan2(dy, dx);
+        if (k >= 1) { this.kitFlights.delete(extra.flame); fx.stop(); }
       },
     });
-  }
-
-  /** An FX_BINDINGS `ends` entry: the shot of the binding `ends` names that this fx (an explosion) ends. */
-  _ends(U, ends, x, y) {
-    if (FX_BINDINGS[U.skillId]?.[ends]?.lanes) this._cutLane(U, x, y);
-    else this._endShell(U);
-  }
-
-  /**
-   * A `lanes` shot went off (the kit's explosion at (x, y)): the owner's shot in flight whose drawn head is nearest to
-   * it, within LANE_HIT_REACH tiles, stops at the next tick.
-   */
-  _cutLane(U, x, y) {
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    let best = null, bd = LANE_HIT_REACH;
-    for (const s of U.lanes || []) {
-      if (s.done || s.cut || !s.h || s.h.alive === false) continue;
-      const d = Math.hypot(s.x - x, s.y - y);
-      if (d < bd) { bd = d; best = s; }
-    }
-    if (best) best.cut = true;
-  }
-
-  /** An FX_BINDINGS `ends` entry: the owner's oldest shell still in the air stops where it is (it went off). */
-  _endShell(U) {
-    const now = this.w.ofx.time;
-    const list = (U.shells || []).filter((s) => s.until > now);
-    const s = list.shift();
-    U.shells = list;
-    if (s && typeof s.ref.cut === 'function') s.ref.cut();
+    if (!h) return false;
+    this.kitFlights.set(extra.flame, h);
+    return true;
   }
 
   /** An FX_BINDINGS `attack` entry: that plan attack's rows on the owner now, its hits on the damage that follows. */
@@ -1388,7 +1488,7 @@ export class SkillFx {
     const v = U.v;
     if (!a || !v) return false;
     let drew = false;
-    for (const e of uniq([...a.cast, ...a.range])) { const h = this._play(e, v); if (h) { drew = true; this._keep(U, e, h); } }
+    for (const e of uniq([...a.cast, ...a.range])) { const h = this._play(e, v, { skinView: U.v || undefined }); if (h) { drew = true; this._keep(U, e, h); } }
     if (a.hit.some((g) => g.length) || (a.aim || []).length || U.tHit.length) this._open(U, a);
     return drew;
   }
@@ -1400,7 +1500,21 @@ export class SkillFx {
   _covered(kind, extra) {
     for (const field of ['src', 'id']) {
       const U = extra[field] != null ? this.units.get(extra[field]) : null;
-      if (U && U.v && coverOf(U.skillId, kind) && this._lasts(U) && this._planDrawn(U)) return true;
+      if (U && U.v && coverOf(U.skillId, kind) && this._lasts(U) && this._planDrawn(U)) {
+        // 「深渊回响」余 S3 的火墙（2026-12-03，玩家：余 S3 没有特效）：
+        //   官方画法是 YuS3EffectBehaviour 铺出来的整面墙（render/vfx/yuwall.js），而 FX_COVER 一旦成立就会把
+        //   2D 的火墙压掉。只要官方墙因为缺 prefab / 缺场地矩形 / 控制器还没加载而**没铺出来**，就会变成
+        //   「技能开了、什么也没有」。这里要求官方墙真的在画：没有就放行 2D 火墙（宁可多一条保底，不要全空）。
+        //   开启那一帧给官方墙一个机会（fx 与 skill 事件同帧到达，顺序不固定）。
+        if (kind === 'firewall') {
+          const live = [...(this.w.walls || [])].some((w) => w && w.alive && w.owner === U.v && w.started
+            && Array.isArray(w.parts) && w.parts.some((p) => p.h && p.h.alive !== false));
+          // 官方墙这一帧还没建/没加载出来（包括皮肤变体缺失）时，不能把一次性的 2D 火墙吞掉：
+          // `firewall` 只在技能开启时发一次，吞掉就整场没有墙。宁可 2D 薄条与官方幕布重叠一帧。
+          if (!live) return false;
+        }
+        return true;
+      }
       if (U && U.v && U.ewin && enemyCoverOf(U.key, U.ewin.plan?.skillId, kind) && this._ewinDraws(U.ewin)) return true;
     }
     return false;
@@ -1428,7 +1542,7 @@ export class SkillFx {
     if (!who) return false;
     const started = [];
     for (const k of keys) {
-      const h = this.w.playOn(k, who, { follow: true, loop: true, important: true });
+      const h = this.w.playOn(k, who, { follow: true, loop: true, important: true, skinView: U.v || undefined });
       if (h) started.push(h);
     }
     if (!started.length) return false;
@@ -1454,26 +1568,31 @@ export class SkillFx {
    * says; a binding's own `keys` at 'target' once on the unit the fx names.
    */
   _bound(U, bind, x, y, extra) {
+    if (bind.flight) return this._flyKit(bind, x, y, extra, U.v || null);
+    if (bind.landing) { this.kitFlights.get(extra.flame)?.stop(); this.kitFlights.delete(extra.flame); }
     let keys;
     if (Array.isArray(bind.slots) && bind.slots.some(Boolean)) {
-      // one facing (号角: UP `_back`, else `_front`). A missing chosen prefab plays nothing, not the other facing.
+      // 0.4.1: one facing's prefab (号角's overload switch: UP `_back`, else `_front`). A missing chosen prefab plays
+      // nothing — **not** the other facing, and not the procedural cue either (the kit asked for a specific effect).
       const chosen = lc(slotKey({ slots: bind.slots, directionType: bind.directionType || 5, key: bind.slots.find(Boolean) }, U.v?.dir));
       if (!chosen || !this.w.ofx.lib.has(chosen)) return false;
       keys = [chosen];
     } else {
       const listed = bindingEffects(this.w.idx, bind);
       keys = listed.filter((k) => this.w.ofx.lib.has(k));
-      // hits-only (流明 S1) has no area keys. A binding whose area keys are simply not installed must not
-      // fall through to its ticks (旅骨: a missing range leaves the procedural zone, and flies no trail).
+      // hits-only (流明 S1): no area keys installed. A binding whose area keys are simply not installed must not fall
+      // through to its ticks (旅骨: a missing range leaves the procedural zone and flies no trail).
       if (!keys.length) return listed.length ? false : this._boundHits(U, bind, x, y, extra);
     }
-    // `each` (煌 S3's cut): one oneshot on every unit id the fx names. None of them drawn → the procedural fx stays.
+    // `each` (煌 S3's cut): one oneshot on every unit id the fx names. None drawn → the procedural fx stays.
+    // ⚠ 0.4.1 这块是**独立**的一块并带 Array.isArray 守卫；合并时它被错塞进 at === 'target' 分支、还多出一份重复的 drift，
+    //   于是 extra[bind.each] 为 undefined 时抛 "not iterable"，而且那个假的 at-target 分支会提前 return。
     if (typeof bind.each === 'string' && Array.isArray(extra?.[bind.each])) {
       let drew = false;
       for (const id of extra[bind.each]) {
-        const tv = this.w.view(id);
-        if (!tv) continue;
-        for (const k of keys) if (this.w.playOn(k, tv, { flipFrom: U.v || undefined, important: true })) drew = true;
+        const tv2 = this.w.view(id);
+        if (!tv2) continue;
+        for (const k of keys) if (this.w.playOn(k, tv2, { flipFrom: U.v || undefined, important: true, skinView: U.v || undefined })) drew = true;
       }
       return drew;
     }
@@ -1491,14 +1610,14 @@ export class SkillFx {
         const fxS = Number(extra.duration ?? extra.dur ?? extra.hold);
         const holdS = fxS > 0 ? fxS : (bind.holdS || SKILL_CAST_S);
         let drew = false;
-        for (const k of keys) if (this._heldOn(k, who, holdS)) drew = true;
+        for (const k of keys) if (this._heldOn(k, who, holdS, U.v)) drew = true;
         return drew;
       }
       const tv = this.w.view(named) || { id: 'fx:point', x, y, z: 0 };
       const held = !!(bind.hold && !bind.oneshot);
       if (!held) {
         let drew = false;
-        for (const k of keys) if (this.w.playOn(k, tv, { flipFrom: U.v || undefined })) drew = true;
+        for (const k of keys) if (this.w.playOn(k, tv, { flipFrom: U.v || undefined, skinView: U.v || undefined })) drew = true;
         return drew;
       }
       const bb = U.srec?.bb || {};
@@ -1509,7 +1628,7 @@ export class SkillFx {
         : (Number(bb[bind.hold]) > 0 ? Number(bb[bind.hold]) : bind.holdS || SKILL_CAST_S);
       let drew = false;
       for (const k of keys) {
-        const h = this.w.playOn(k, tv, { follow: true, loop: true, important: true, flipFrom: U.v || undefined });
+        const h = this.w.playOn(k, tv, { follow: true, loop: true, important: true, flipFrom: U.v || undefined, skinView: U.v || undefined });
         if (!h) continue;
         drew = true;
         const cover = bind.coverStealth && tv.info ? bind.coverStealth : null;
@@ -1526,7 +1645,7 @@ export class SkillFx {
       if (!who) return false;
       let drew = false;
       for (const k of keys) {
-        const h = this.w.playOn(k, who, { follow: true, loop: true, important: true });
+        const h = this.w.playOn(k, who, { follow: true, loop: true, important: true, skinView: U.v || undefined });
         if (!h) continue;
         drew = true;
         U.loops.push(h);
@@ -1535,7 +1654,91 @@ export class SkillFx {
     }
     if (bind.oneshot) {
       let drew = false;
-      for (const k of keys) if (this.w.playOn(k, at, { important: true })) drew = true;
+      // ★ 2026-11-18（玩家：塔露拉的火雨看不到）：heatwave 带 n（车道数）与 dir，
+      //   官方表现是「一条横向铺开的火」，不是脚下一次。这里按车道铺 n 份。
+      //   dir: 0/2 = 朝左右 → 车道是行（y 变化）；1/3 = 朝上下 → 车道是列（x 变化）。
+      const lanes = bind.lanes ? Math.max(1, Math.min(16, Number(extra.n) || 1)) : 1;
+      if (lanes > 1) {
+        // ★ 2026-11-18（玩家：火雨位置不对）：unit.dir 是**字符串**（UP/RIGHT/DOWN/LEFT），
+        //   以前写成 Number(extra.dir) | 0 —— Number('RIGHT') 是 NaN，NaN | 0 恒等于 0，
+        //   于是不管朝哪边都当成「朝右、车道是行」。这里按 dir.js 的编码正确解析：
+        //   RIGHT/LEFT → 车道是行（y 变化）；UP/DOWN → 车道是列（x 变化）；
+        //   UP = +row(+y)，DOWN = −row(−y)，RIGHT = +col(+x)，LEFT = −col(−x)
+        const rawDir = extra.dir;
+        const D = typeof rawDir === 'string' ? rawDir.trim().toUpperCase() : (Number(rawDir) < 0 ? 'LEFT' : 'RIGHT');
+        const across = (D === 'RIGHT' || D === 'LEFT');
+        const sx = D === 'RIGHT' ? 1 : D === 'LEFT' ? -1 : 0;
+        const sy = D === 'UP' ? 1 : D === 'DOWN' ? -1 : 0;
+        const half = (lanes - 1) / 2;
+        // ★ 2026-11-18（玩家：火雨呈现方式不对 / 遥的特效太夸张）：
+        //   oxi_skill_03_trail_01 屏幕占用约 420×284 px = 屏的 5.7%。
+        //   之前每条车道铺 4 段 → 20~52 个实例 → 覆盖 114%~296%，必然糊住战场。
+        //   官方语义是「每条车道一颗簇火」，所以每条车道只放一个。
+        // ★ 2026-11-18（玩家：火雨的行/列数按地图算，速度更慢，到边缘就消失）：
+        //   与 sim 的 volley/flyShots 对齐：
+        //     WAVE_MAX_BACK = 11（最远在自身身后 11 格）→ 起点
+        //     to = 地图边缘 + 2 格             → 终点
+        //     速度 3 格/秒 [ASSUMED，sim 的 wave_speed 在技能黑board 里，fx 载荷没带]
+        //     到达终点立刻 stop()              → 不常驻
+        //   车道数 = n（载荷里带的就是 b - a + 1），每条车道一个拖尾。
+        // 2026-11-18：改用官方黑board 的真实值（棋子 skchr_oxi_3 的 bb）：
+        //   wave_speed = 2.3 格/秒、wave_exit_distance = 5 格
+        //   normal_half_width = 2 → 5 行；overload_half_width = 6 → 13 行（与技能描述一致）
+        //   WAVE_MAX_BACK = 11 是 kit 常量（PRTS「最远只会尝试在自身身后11格」），不在 bb 里
+        const bb = U.srec?.bb || {};
+        const WAVE_MAX_BACK = 11;
+        const SPEED = Number(bb.wave_speed) > 0 ? Number(bb.wave_speed) : 2.3;
+        const EXIT_PAD = Number.isFinite(Number(bb.wave_exit_distance)) ? Number(bb.wave_exit_distance) : 5;
+        const rect = (() => { try { return this.w.ofx.ctx?.fieldRect?.() || null; } catch { return null; } })();
+        // 沿行进轴算起止：起点在自身前 WAVE_MAX_BACK 格（夹在场地内），终点在地图边缘外 EXIT_PAD 格
+        const atAxis = across ? Math.round(x) : Math.round(y);   // 沿行进轴的那个坐标
+        const edge = across
+          ? (sx > 0 ? (rect ? rect.c1 : 20) : (rect ? rect.c0 : 0))
+          : (sy > 0 ? (rect ? rect.r1 : 18) : (rect ? rect.r0 : 0));
+        const span0 = rect ? (across ? rect.c0 : rect.r0) : 0;
+        const span1 = rect ? (across ? rect.c1 : rect.r1) : (across ? 20 : 18);
+        const startAxis = sx > 0 || sy > 0
+          ? Math.max(span0, atAxis - WAVE_MAX_BACK)
+          : Math.min(span1, atAxis + WAVE_MAX_BACK);
+        const endAxis = edge + (sx > 0 || sy > 0 ? EXIT_PAD : -EXIT_PAD);
+        const dist = Math.abs(endAxis - startAxis);
+        const dur = dist > 0 ? dist / SPEED : 0;
+        const STEPS = Math.max(1, Math.ceil(dur / 0.08));
+        for (let i = 0; i < lanes; i++) {
+          const off = i - half;
+          for (const k of keys) {
+            const px0 = across ? startAxis : x + off;
+            const py0 = across ? y + off : startAxis;
+            // ★ 2026-11-20（玩家：塔露拉 S3 变成一条火雨）：每条拖尾实测 ≈4.2×2.8 格，而车道只隔 1 格，
+        //   纵向重叠 ~64% → 4 条并成一条厚火带。按官方「簇火」是一颗火球而不是长条，把每条缩到 0.5 倍：
+        //   横向 ≈1.4 格（重叠降到 ~29%），4 条重新看得出是 4 条。
+        const h = this.w.playOn(k, this._ground(px0, py0, null), { important: true, scale: LANE_SCALE, skinView: U.v || undefined });
+            if (!h) continue;
+            // ★ 2026-11-20（玩家：朝下时火雨变成一整条）：贴图是**横向**美术，而车道方向跟着朝向变；
+            //   不转贴图的话，朝上/朝下时几条横向拖影会并排叠在同一条横线上 → 看着是一整条。
+            //   这里按朝向把根节点转 90°（Effect.place 支持 yaw，之后的 place({pos}) 只改位置）。
+            // ★ 2026-11-20：四个方向都按朝向旋转贴图（朝左也要转，否则拖影头尾是反的）。
+        const laneYaw = LANE_YAW[D] ?? 0;
+        if (laneYaw) h.place({ yaw: laneYaw });
+            drew = true;
+            for (let step = 1; step <= STEPS; step++) {
+              later(this.w.ofx, (step / STEPS) * dur, () => {
+                if (!h.alive) return;
+                const axis = startAxis + (endAxis - startAxis) * (step / STEPS);
+                const px = across ? axis : x + off;
+                const py = across ? y + off : axis;
+                // _ground 返回棋盘坐标，必须用 unitPoint 转成世界坐标
+                const p = unitPoint(null, null, this._ground(px, py, null));
+                h.place({ pos: [p[0], p[1], p[2]] });
+              });
+            }
+            // 到达终点立刻消失（sim: s.left <= 0 → done），不常驻
+            later(this.w.ofx, dur, () => h.stop());
+          }
+        }
+        return drew;
+      }
+      for (const k of keys) if (this.w.playOn(k, at, { important: true, skinView: U.v || undefined })) drew = true;
       // a one-shot that also flies (流形's split: the start at the clone, then the trail from the origin)
       if (drew && bind.fly) this._flyThrown(U, bind, x, y);
       return drew;
@@ -1545,7 +1748,7 @@ export class SkillFx {
       // a loop on the owner until the skill ends (号角's overload switch), not a timer
       let drew = false;
       for (const k of keys) {
-        const h = this.w.playOn(k, at, { follow: true, loop: true, important: true });
+        const h = this.w.playOn(k, at, { follow: true, loop: true, important: true, skinView: U.v || undefined });
         if (!h) continue;
         drew = true;
         U.loops.push(h);
@@ -1562,7 +1765,7 @@ export class SkillFx {
     const laterKeys = wait.size ? keys.filter((k) => wait.has(k)) : [];
     let drew = false;
     for (const k of nowKeys) {
-      const h = this.w.playOn(k, at, { loop: true, important: true });
+      const h = this.w.playOn(k, at, { loop: true, important: true, skinView: U.v || undefined });
       if (!h) continue;
       drew = true;
       later(this.w.ofx, holdS, () => h.stop());
@@ -1603,8 +1806,9 @@ export class SkillFx {
    * start, its end and clear() stop it (_stopOwned). False when the effect is not installed (the procedural qi stays).
    */
   _track(U, bind, keys, x, y, extra) {
-    const main = keys[0];
-    if (!main || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+    const base = keys[0];
+    const main = base && this.w.ofx.lib.has(base) ? this.w.skinKey(base, U.v) : null;
+    if (!main || !this.w.ofx.lib.has(main) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
     const dr = Number(extra.dr), dc = Number(extra.dc);
     const yaw = Number.isFinite(dr) && Number.isFinite(dc) && (dr !== 0 || dc !== 0) ? Math.atan2(dr, dc) : null;
     U.tracks = (U.tracks || []).filter((s) => !s.done && s.h && s.h.alive !== false);
@@ -1646,8 +1850,8 @@ export class SkillFx {
     const tx = Number(extra?.tx), ty = Number(extra?.ty);
     if (!src || !proj || !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(tx) || !Number.isFinite(ty)) return false;
     const parts = projectileParts(proj);
-    const main = parts.main && this.w.ofx.lib.has(parts.main) ? parts.main : null;
-    const rope = parts.rope && this.w.ofx.lib.has(parts.rope) ? parts.rope : null;
+    const main = parts.main && this.w.ofx.lib.has(parts.main) ? this.w.skinKey(parts.main, src) : null;
+    const rope = parts.rope && this.w.ofx.lib.has(parts.rope) ? this.w.skinKey(parts.rope, src) : null;
     if (!main && !rope) return false;
     const speed = Number(proj.movement?.speed);
     const dist = Math.hypot(tx - x, ty - y);
@@ -1708,7 +1912,8 @@ export class SkillFx {
    */
   _pathLine(U, bind, extra) {
     const spec = bind?.path;
-    const lineKey = lc(spec?.line);
+    const baseKey = lc(spec?.line);
+    const lineKey = baseKey && this.w.ofx.lib.has(baseKey) ? this.w.skinKey(baseKey, U.v) : null;
     if (!spec || !lineKey || !this.w.ofx.lib.has(lineKey) || !U?.v) return false;
     const rect = this.w.ofx.ctx?.fieldRect?.() ?? null;
     const tiles = clipPathTiles(pathTiles(extra?.path), rect);
@@ -1748,19 +1953,19 @@ export class SkillFx {
     if (!hold.line) return false;
     const keep = (h) => { if (h) hold.handles.push(h); };
     const startKey = lc(spec.start);
-    if (startKey && this.w.ofx.lib.has(startKey)) keep(this.w.playOn(startKey, U.v, { follow: true, loop: true, important: true }));
+    if (startKey && this.w.ofx.lib.has(startKey)) keep(this.w.playOn(startKey, U.v, { follow: true, loop: true, important: true, skinView: U.v || undefined }));
     const endKey = lc(spec.end);
     const last = tiles[tiles.length - 1];
     if (endKey && this.w.ofx.lib.has(endKey)) {
       const g = this._ground(last[1], last[0], null);
-      keep(this.w.playOn(endKey, { x: last[1], y: last[0], z: g.z || 0 }, { loop: true, important: true }));
+      keep(this.w.playOn(endKey, { x: last[1], y: last[0], z: g.z || 0 }, { loop: true, important: true, skinView: U.v || undefined }));
     }
     const wpKey = lc(spec.waypoint);
     if (wpKey && this.w.ofx.lib.has(wpKey)) {
       for (const i of relays) {
         const [r, c] = tiles[i];
         const g = this._ground(c, r, null);
-        keep(this.w.playOn(wpKey, { x: c, y: r, z: g.z || 0 }, { loop: true, important: true }));
+        keep(this.w.playOn(wpKey, { x: c, y: r, z: g.z || 0 }, { loop: true, important: true, skinView: U.v || undefined }));
       }
     }
     U.pathHold = hold;
@@ -1890,7 +2095,7 @@ export class SkillFx {
     const at = { ...pt, id: `drift:${key}` };
     const hs = [];
     for (const k of keys) {
-      const h = this.w.playOn(k, at, { loop: true, important: true, follow: true });
+      const h = this.w.playOn(k, at, { loop: true, important: true, follow: true, skinView: U.v || undefined });
       if (h) hs.push(h);
     }
     if (!hs.length) return false;
@@ -1937,7 +2142,7 @@ export class SkillFx {
     const own = win.U?.v;
     if (!own || !t || t === own || t.destroyed || !!t.isEnemy === !!own.isEnemy) return false;
     let drew = false;
-    for (const k of win.strike) if (this.w.playOn(k, t, { flipFrom: own })) drew = true;
+    for (const k of win.strike) if (this.w.playOn(k, t, { flipFrom: own, skinView: own })) drew = true;
     return drew;
   }
 
@@ -1971,7 +2176,7 @@ export class SkillFx {
     const iv = Number(U.srec?.bb?.interval);
     const every = iv > 0 ? iv : 1;
     const total = Math.max(1, Math.round(holdS / every));
-    const play = () => { for (const k of keys) this.w.playOn(k, at, { important: true }); };
+    const play = () => { for (const k of keys) this.w.playOn(k, at, { important: true, skinView: U.v || undefined }); };
     play();
     let n = 1;
     const step = () => {
@@ -1991,7 +2196,7 @@ export class SkillFx {
   _lockOn(U, keys, at, tv, x, y) {
     const hs = [];
     for (const k of keys) {
-      const h = this.w.playOn(k, at, { loop: true, important: true, stick: !!tv });
+      const h = this.w.playOn(k, at, { loop: true, important: true, stick: !!tv, skinView: U.v || undefined });
       if (h) hs.push(h);
     }
     if (!hs.length) return false;
@@ -2081,7 +2286,7 @@ export class SkillFx {
     const left = pending.until - this.w.ofx.time;
     if (!(left > 0)) return;
     for (const k of pending.keys) {
-      const h = this.w.playOn(k, pending.at, { loop: true, important: true });
+      const h = this.w.playOn(k, pending.at, { loop: true, important: true, skinView: src || undefined });
       if (!h) continue;
       later(this.w.ofx, left, () => h.stop());
       this.marks.push({
@@ -2328,12 +2533,12 @@ export class SkillFx {
       const took = a.took || (a.took = new Set());
       if (id != null && took.has(id)) continue;
       let drew = false;
-      for (const k of a.tg.shots) if (this.w.playOn(k, v, { flipFrom: a.src })) drew = true;
+      for (const k of a.tg.shots) if (this.w.playOn(k, v, { flipFrom: a.src, skinView: a.src })) drew = true;
       for (const k of a.tg.loops) {
         const slot = `${id}|${k}`;
         const t = this.aloops.get(slot);
         if (t && t.h.alive) { t.until = now + AURA_HOLD_S; drew = true; continue; }
-        const h = this.w.playOn(k, v, { follow: true, loop: true, important: true });
+        const h = this.w.playOn(k, v, { follow: true, loop: true, important: true, skinView: a.src });
         if (h) { this.aloops.set(slot, { h, until: now + AURA_HOLD_S, v }); drew = true; }
       }
       if (!drew) continue;
@@ -2360,16 +2565,16 @@ export class SkillFx {
       const U = this.of(v);
       if (!U) continue;
       if (U.plan) {
-        for (const k of planKeys(U.plan)) out.add(k);
+        for (const k of planKeys(U.plan, idx.projectiles)) out.add(k);
         for (const pk of U.plan.projectiles) proj(pk);
         for (const k of bindingKeys(idx, U.skillId)) out.add(k);
       }
       for (const en of U.enemy) {
-        for (const k of planKeys(en.plan)) out.add(k);
+        for (const k of planKeys(en.plan, idx.projectiles)) out.add(k);
         for (const pk of en.plan.projectiles) proj(pk);
         // the copies of a boss's skill in its other modes (the forms it may take)
         for (const mode of new Set((en.plan && this.w.idx.units[U.key]?.skills?.[en.prefabKey]?.uses || []).map((x) => x.mode).filter((m) => typeof m === 'string' && m !== 'Default'))) {
-          for (const k of planKeys(skillPlan(idx, U.key, en.prefabKey, { mode }))) out.add(k);
+          for (const k of planKeys(skillPlan(idx, U.key, en.prefabKey, { mode }), idx.projectiles)) out.add(k);
         }
       }
       if (U.charge) {
@@ -2382,11 +2587,8 @@ export class SkillFx {
 
   /** Battle reset: forget every unit (the effects themselves are cleared by OfficialFx.clear). */
   clear() {
-    for (const U of this.units.values()) {
-      this._stopOwned(U);
-      for (const h of U?.f5loops || []) h.stop?.();
-    }
-    this._dropCovers();
+    for (const h of this.kitFlights.values()) h.stop();
+    this.kitFlights.clear();
     this.units.clear();
     this.tloops.clear();
     this.marks = [];
@@ -2453,7 +2655,7 @@ export class SkillFx {
   }
 
   /** A looping on-target effect, one per unit and key; a later tick extends it instead of stacking another. */
-  _heldOn(key, v, holdS) {
+  _heldOn(key, v, holdS, skinView = null) {
     const id = `${idOf(v)}|${key}`;
     if (!this.f6Hold) this.f6Hold = new Map();
     const prev = this.f6Hold.get(id);
@@ -2467,7 +2669,7 @@ export class SkillFx {
       }
       prev.gen += 1;
     }
-    const h = this.w.playOn(key, v, { follow: true, loop: true, important: true });
+    const h = this.w.playOn(key, v, { follow: true, loop: true, important: true, skinView: skinView || undefined });
     if (!h) return null;
     const rec = { h, gen: 1, vid: idOf(v) };
     this.f6Hold.set(id, rec);

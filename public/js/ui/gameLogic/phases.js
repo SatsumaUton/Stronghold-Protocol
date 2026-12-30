@@ -2,10 +2,11 @@
 // start's deploy replay. Re-exported from ../gameLogic.js.
 
 import { PHASE } from '../../../../shared/constants.js';
-import { bossLevelSeconds } from '../matchStatus.js';
+import { battleSpeedScale, bossLevelSeconds } from '../matchStatus.js';
 import { clamp, int, isObj, sortedPlayers } from './shared.js';
 import { normalizeSp } from './draft.js';
 import { t } from '../../../../shared/i18n.js';
+import { diveSoonBanner, isDivePub } from '../diveWords.js';
 
 
 // ---- phases ----------------------------------------------------------------------------------------
@@ -91,7 +92,7 @@ export function pregameStepIndex(config, step) {
 export function phaseBanner(phase, pub, { alive = true, spectator = false } = {}) {
   const r = int(pub?.round, 0);
   switch (phase) {
-    case PHASE.BATTLE_CHECK: return { title: t('协议启动'), micro: 'PROTOCOL START', tone: 'mint', sub: t('模拟即将开始'), duration: 2600 };
+    case PHASE.BATTLE_CHECK: return { title: t('协议启动'), micro: 'PROTOCOL START', tone: 'mint', sub: diveSoonBanner(isDivePub(pub)), duration: 2600 };
     // round income goes to the seats still in only (server/match/match/phases.js startRound; eliminate() zeroes funds
     // and pendingFunds): an eliminated player or a spectator seat reads 观战中, never 资金已到账 (GitHub #236, PR #237)
     case PHASE.ROUND_START: return { title: t('第 {r} 回合', { r }), micro: `ROUND ${String(r).padStart(2, '0')}`, tone: 'mint',
@@ -237,7 +238,7 @@ export function prepCapsuleLabel(phase) {
 // ---- the round start's deploy replay (PR #416) ---------------------------------------------------------------
 
 /**
- * The own board's pieces in deployment order — the order the battle deploys them (sim Battle.start; PRTS 卫戍协议/帮助
+ * The own board's pieces in deployment order — the order the battle deploys them (sim Battle.start; PRTS Stronghold-Protocol/帮助
  * "按从上到下>从左到右的顺序部署。优先部署干员，随后为召唤物"): the operators by column from the left, top to bottom within a
  * column (col asc, row desc, in board coordinates — so the mirrored right half of a boss prep also starts from its own
  * left), then the summons the same way. A placed item (画卷) is not one of them.
@@ -296,11 +297,21 @@ export function countdownState(deadline, now, total, warnAt = 10) {
  * @param {any} config data/config.json
  * @param {string|null} [myId]
  */
+/** The expanded-room 联防 segment (server unitePhase.js uniteTimeLimit). Every segment is the round's own time limit. */
+export function uniteBudgetInfo(pub) {
+  if (pub?.phase !== PHASE.UNITE) return null;
+  const segment = pub.unite?.timeLimit;
+  if (!Number.isFinite(segment) || segment <= 0) return null;
+  return { total: segment, remaining: segment };
+}
+
 export function phaseTotalSeconds(pub, config, myId = null) {
   if (!isObj(pub)) return null;
   const timers = isObj(config?.timers) ? config.timers : {};
   const mode = isObj(config?.modes) ? config.modes[pub.modeId] : null;
   const num = (v) => (Number.isFinite(v) && v > 0 ? v : null);
+  // a battle started at 2 倍速 has half the nominal real seconds (the gauge is against the deadline it was given)
+  const inBattle = (v) => (v == null ? null : v / battleSpeedScale(pub));
   switch (pub.phase) {
     case PHASE.INFO_CHECK: return num(timers.infoCheck) ?? 25;
     case PHASE.CUSTOM_CHECK: {
@@ -317,11 +328,16 @@ export function phaseTotalSeconds(pub, config, myId = null) {
       return first ? (num(timers.spFirst) ?? 30) : (num(timers.spTurn) ?? 16);
     }
     case PHASE.PREP: return num(mode?.rounds?.[String(pub.round)]?.prepTime);
-    case PHASE.COMBAT:
-    case PHASE.UNITE: return num(mode?.rounds?.[String(pub.round)]?.combatTimeLimit);
+    // a battle started at 2 倍速 has half the nominal real seconds (the gauge is against the deadline it was given)
+    case PHASE.COMBAT: return inBattle(num(mode?.rounds?.[String(pub.round)]?.combatTimeLimit));
+    case PHASE.UNITE: {
+      const limit = num(pub.unite?.timeLimit);
+      const speed = num(pub.unite?.gameSpeed);
+      return limit && speed ? limit / speed : inBattle(num(mode?.rounds?.[String(pub.round)]?.combatTimeLimit));
+    }
     // 最终攻势 / 隐秘核心: m.public.deadline is the level's 120 s countdown (maxPlayTime; the battle goes on past it)
     case PHASE.FINAL_ASSAULT:
-    case PHASE.HIDDEN_CORE: return bossLevelSeconds(pub, config);
+    case PHASE.HIDDEN_CORE: return inBattle(bossLevelSeconds(pub, config));
     default: return null;
   }
 }

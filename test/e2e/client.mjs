@@ -182,6 +182,9 @@ export async function startRealServer(opts = {}) {
   const port = Number.isInteger(opts.port) && opts.port > 0 ? opts.port : await freePort();
   const entry = opts.fast ? path.join(ROOT, 'test/e2e/fastServer.mjs') : path.join(ROOT, 'server/index.js');
   const env = { ...process.env, PORT: String(port), HOST: '127.0.0.1' };
+  // 测试服务器不是 node-N：显式 0 让 Lobby.nodeNo=0，绝不把测试房上报到线上匹配服务 / 管理后台。
+  // （以前随机端口 >3000 会被当成节点号，e2e 建的赛事房会出现在正式后台里。）
+  env.SP_NODE_NO = '0';
   // under `node --test` the runner's marker would turn fastServer.mjs into a no-op module (it is not a test file)
   delete env.NODE_TEST_CONTEXT;
   if (opts.fast) {

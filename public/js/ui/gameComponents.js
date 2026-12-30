@@ -1,24 +1,58 @@
 // Shared in-match building blocks (Preact + htm): data hook, images with fallbacks, rich text,
 // unit thumbnails, LP tower, coin badge, official UI sprites. Styles: css/screens/game*.css.
 
-import { useState, useMemo } from '../../vendor/hooks.module.js';
-import { html, Icon, TierChip, Tooltip } from './components.js';
-import { data, useData, localAsset } from '../data.js';
+// 资源站源：window.__SP_ASSET_ORIGIN 由服务端注入（换域名不必改代码），缺省用内置值。
+function __spRemoteAssetRe() {
+  // 优先级：服务端注入 > data/config.json 的 assetOrigin > 空（不匹配任何远程地址）
+  const origin = (typeof window !== 'undefined' && window.__SP_ASSET_ORIGIN)
+    || (typeof window !== 'undefined' && window.__SP__ && window.__SP__.data
+      && window.__SP__.data.get && (window.__SP__.data.get('config') || {}).assetOrigin)
+    || '';
+  const host = String(origin).replace(/^https?:\/\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('^https?:\\/\\/' + host + '\\/assets\\/');
+}
+
+import { useMemo, useState } from '../../vendor/hooks.module.v2.js';
+import { Icon, TierChip, Tooltip, html } from './components.js';
+import { data, localAsset, useData } from '../data.js';
+import { echoStageRec } from './echoStages.js';
 import { parseRichText, rtClassName } from './richText.js';
 import { fillShowTags } from './showTags.js';
 import { t as tr } from '../../../shared/i18n.js';
-import { useStore, store } from '../store.js';
-import { skinsStore, ownerSkin, tokenSkinShown } from './skins.js';
+import { store, useStore } from '../store.js';
+import { ownerSkin, skinsStore, tokenSkinShown } from './skins.js';
 import { settingsStore } from './settingsStore.js';
 import {
   uiUrl, chessAvatarUrl, chessPortraitUrl, itemIconUrl, tokenAvatarUrl, enemyIconUrl, bondIconUrl, bandIconUrl,
 } from './assetUrls.js';
 
 const cx = (...p) => p.flat().filter(Boolean).join(' ');
+// ★ 2026-10-30 修：这里原来是模块级常量
+//     const REMOTE_ASSET_RE = __spRemoteAssetRe();
+//   它在模块求值那一刻就算死了。而模块往往在窗口对象 `window.__SP__.data`
+//   （manifest）就绪**之前**被求值 —— 实测 DOMContentLoaded 在 224ms，data 到 388ms
+//   才就绪。那一刻 assetOrigin 读不到 → host 为空 → 正则变成
+//     ^https?:\/\/\/assets\/
+//   **永远匹配不上任何真实 URL**，于是 localAssetSrc() 原样返回资源站地址，
+//   所有经过本组件的图片都走外站。外站单文件可达 3.4 s（见 assets.js 的实测注释），
+//   表现成「立绘半天不出来」；而且不 404、不报错，日志里完全看不出来 ——
+//   这就是「资源加载慢」找了很久的根因。
+//
+//   改法：**每次调用时现算**。构造一个正则很便宜，正确性远比这点开销重要。
+//   assets.js 里那份是同样的写法，也已一并改成延迟求值。
+// 任意域名的 /assets/ 都收成同源：不依赖 config 是否已加载（游戏内往往只有 assets 这份数据，
+// 而 config 没到 → 原来的 assetOrigin 正则会失效，绝对地址原样外链到资源站 → 全 404）。
+const ANY_ASSET_RE = /^https?:\/\/[^/]+\/assets\//i;
+const localAssetSrc = (src) => {
+  if (typeof src !== 'string') return src;
+  if (ANY_ASSET_RE.test(src)) return '/assets/' + src.replace(ANY_ASSET_RE, '');
+  const re = __spRemoteAssetRe();
+  return re.test(src) ? '/assets/' + src.replace(re, '') : src;
+};
 
 /** Data files the in-match screens use (`backups`: the 补位 stand-ins' bodies — cards, the board model, the detail card). */
 export const GAME_FILES = ['config', 'assets', 'chess', 'bonds', 'items', 'bands', 'enemies', 'bosses', 'stages', 'tokens',
-  'choices', 'effects', 'garrisons', 'factions', 'local', 'backups'];
+  'choices', 'effects', 'garrisons', 'factions', 'local', 'backups', 'charNames'];
 
 /**
  * Load every in-match data file; returns lookups (sync, null until loaded).
@@ -51,7 +85,9 @@ export function makeLookups(ready = true) {
     band: (id) => data.lookup('bands', id),
     enemy: (k) => data.lookup('enemies', k),
     boss: (id) => data.lookup('bosses', id),
-    stage: (id) => data.lookup('stages', id),
+    // 本服独有：深渊回响会用「规程·序列Ⅰ」等别的版本的战场，它们的记录在 data/echo-stages.json 里
+    // （data/stages.json 是上游生成物，不含它们）。查不到就走原来那条路，别的模式的键集与结果完全不变。
+    stage: (id) => data.lookup('stages', id) || echoStageRec(id),
     // (a 自选 operator's summons are data/backups.json tokens — 0.2.0, the hand piece of a placeable one)
     token: (id) => data.lookup('tokens', id) || diyToken(id),
     effect: (id) => data.lookup('effects', id),
@@ -67,10 +103,13 @@ export function makeLookups(ready = true) {
  * <img> that swaps to a fallback node when the URL is missing or fails.
  * @param {{ src?: string|null, class?: string, alt?: string, fallback?: any, style?: string }} props
  */
-export function Img({ src, class: cls, alt = '', fallback = null, style }) {
+export function Img({ src, class: cls, alt = '', fallback = null, style, loading = 'lazy' }) {
   const [bad, setBad] = useState(null);
-  if (!src || bad === src) return fallback;
-  return html`<img class=${cls} src=${src} alt=${alt} draggable=${false} loading="lazy" style=${style} onError=${() => setBad(src)} />`;
+  const displaySrc = localAssetSrc(src);
+  // 没有图片、或加载失败（且没有 fallback 节点）时返回一个 hidden 空元素，**不要返回 null**：
+  // 返回 null 的组件没有 _dom，兄弟节点一增删就会插入失败（本服多次踩到 insertBefore 崩溃）。
+  if (!displaySrc || bad === src) return fallback == null ? html`<span hidden data-img-empty="" />` : fallback;
+  return html`<img class=${cls} src=${displaySrc} alt=${alt} draggable=${false} loading=${loading} decoding="async" style=${style} onError=${(e) => { const el = e && (e.currentTarget || e.target); const s = String(displaySrc || ''); if (el && !el.dataset.retry && /^(https?:\/\/|\/)/i.test(s)) { el.dataset.retry = '1'; try { const u = new URL(s, location.origin); u.searchParams.set('retry', '1'); el.src = u.href; return; } catch { /* ignore */ } } setBad(src); }} />`;
 }
 
 /** Owner-aware operator pictures, with live selection / settings updates even on an already open card.
@@ -90,9 +129,17 @@ export function OperatorImage({ m, chess, ownerId, skin = null, portrait = false
   return html`<${Img} ...${props} src=${src} class=${art ? portraitClass ?? props.class : avatarClass ?? props.class} />`;
 }
 
+/** Owner-aware operator pictures, with live selection / settings updates even on an already open card.
+ * `ownerId` omitted = local picker; null = unowned catalogue art. Callers resolve stand-ins / DIY first.
+ * B6, maintainer option A (2026-10-18); docs/SKINS.md and §35.4. Model outfits retain their models.
+ */
+
 /** Official UI sprite by 'group/key' with a fallback. */
-export function Sprite({ k, class: cls, fallback = null }) {
-  return html`<${Img} src=${uiUrl(data.get('assets'), k)} class=${cx('sprite', cls)} fallback=${fallback} />`;
+/** 「深渊回响」：官方精灵图里的绿色转紫（白色像素无彩色，hue-rotate 对其是恒等变换）。 */
+export const DIVE_ICON_FILTER = 'hue-rotate(120deg) saturate(1.6) brightness(1.05)';
+
+export function Sprite({ k, class: cls, fallback = null, style = null }) {
+  return html`<${Img} src=${uiUrl(data.get('assets'), k)} class=${cx('sprite', cls)} fallback=${fallback} style=${style} />`;
 }
 
 /** Official promotion phase from the resolved record's status (not its shop tier or normal / golden form). */
@@ -101,6 +148,8 @@ export function PromotionIcon({ m, phase, class: cls }) {
   return html`<${Img} src=${uiUrl(m, `elite/elite_${phase}`)} class=${cls}
     fallback=${html`<small class=${cls}>E${phase}</small>`} />`;
 }
+
+/** Official promotion phase from the resolved record's status (not its shop tier or normal / golden form). */
 
 /**
  * Official sprite from the local-client extraction (data/local-assets.json, DESIGN §13) with a fallback node when the
@@ -173,7 +222,8 @@ export function UnitThumb({ kind = 'chess', id, golden, size = 'md', tier, showT
     src = tokenAvatarUrl(m, id, { skin: tokenSkin });
     name = tk?.name || '';
   } else if (kind === 'enemy') {
-    const e = data.lookup('enemies', id);
+    // rec：调用方已经查到的记录（跨版本敌人本房数据表里没有，见 ui/enemyRecords.js）
+    const e = rec || data.lookup('enemies', id);
     src = enemyIconUrl(m, id);
     name = e?.name || '';
   }
@@ -267,15 +317,18 @@ export function GIcon({ name, class: cls, title }) {
  * Green LP tower + number. `pending` (> 0): the loss the running battle's leaks will cost at settlement (user
  * playtest #3 item 2) — the number keeps the settled LP (owner-approved #479 / #504),
  * shown in red with a −N tick that pops again on every change (keyed); `note` a
- * small tag after it (联防中); `tip` the title text.
- * @param {{ value: any, size?: 'sm'|'md'|'lg', class?: string, tone?: string|null, pending?: number, note?: string|null, tip?: string|null }} props
+ * small tag after it (联防中); `tip` the title text; `dive` tints the tower icon for 深潜（调用方从 m.public.echo 读，
+ * 本组件不占 hook —— 测试会直接调用它）。
+ * @param {{ value: any, size?: 'sm'|'md'|'lg', class?: string, tone?: string|null, pending?: number, note?: string|null, tip?: string|null, dive?: boolean }} props
  */
-export function LpTower({ value, size = 'md', class: cls, tone, pending = 0, note = null, tip = null }) {
+export function LpTower({ value, size = 'md', class: cls, tone, pending = 0, note = null, tip = null, dive = false }) {
   const ok = Number.isFinite(value);
+  // 深潜：塔图标（绿色精灵图）转紫（维护者 2026-11-05）
+  const diveIcon = dive === true;
   const p = ok && Number(pending) > 0 ? Math.min(value, Math.trunc(Number(pending))) : 0;
   return html`<span class=${cx('lp', `lp--${size}`, tone && `lp--${tone}`, p > 0 && 'is-pending', cls)} title=${tip || tr('目标生命值')}
       data-pending=${p > 0 ? p : null}>
-    <${Sprite} k="hudPanel/icon_hp" class="lp__icon" fallback=${html`<${Icon} name="rook" class="lp__icon" />`} />
+    <${Sprite} k="hudPanel/icon_hp" class="lp__icon" style=${diveIcon ? { filter: DIVE_ICON_FILTER } : null} fallback=${html`<${Icon} name="rook" class="lp__icon" />`} />
     <b class="num lp__val">${ok ? Math.max(0, value) : '--'}</b>
     ${p > 0 ? html`<span key=${p} class="lp__pend num" aria-label=${tr('结算时扣除 {p}', { p })}>−${p}</span>` : null}
     ${note ? html`<span class="lp__note">${note}</span>` : null}
@@ -308,7 +361,7 @@ export function BondGlyph({ bondId, class: cls, mask = false }) {
 export function BandIcon({ bandId, class: cls, size = 'md' }) {
   const b = data.lookup('bands', bandId);
   return html`<span class=${cx('bandicon', `bandicon--${size}`, cls)} title=${b?.name || ''}>
-    <${Img} src=${bandIconUrl(data.get('assets'), bandId)} fallback=${html`<span class="bandicon__txt">${[...(b?.name || '?')][0]}</span>`} />
+    <${Img} src=${bandIconUrl(data.get('assets'), bandId)} loading="eager" fallback=${html`<span class="bandicon__txt">${[...(b?.name || '?')][0]}</span>`} />
   </span>`;
 }
 
@@ -331,7 +384,10 @@ export function PlayerAvatar({ player, size = 'md', self = false, class: cls }) 
   const glyph = [...(player?.name || '').trim()][0] || '?';
   const dead = player?.alive === false || player?.status === 'dead';
   const left = player?.status === 'left';
-  const hue = [162, 196, 38, 280][((player?.seat | 0) % 4 + 4) % 4];
+  // 「深渊回响」：座位色改成紫色家族（原版是青绿/蓝/黄/紫四色，深潜整体换紫，维护者 2026-11-05）
+  const diveTheme = useStore((s) => s.room?.variant === 'deepecho' || !!s.match?.public?.echo);
+  const hues = diveTheme ? [262, 285, 246, 300] : [162, 196, 38, 280];
+  const hue = hues[((player?.seat | 0) % 4 + 4) % 4];
   return html`<span class=${cx('pavatar', `pavatar--${size}`, self && 'is-self', dead && 'is-dead', left && 'is-left', player?.isBot && 'is-bot',
       player?.connected === false && !player?.isBot && 'is-offline', cls)} style=${`--seat-hue:${hue}`}>
     <span class="pavatar__img">

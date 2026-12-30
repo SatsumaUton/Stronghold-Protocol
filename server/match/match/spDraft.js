@@ -15,7 +15,10 @@ const PERSONAL_OFFER_SIZE = 3;
 
 export class MatchSpDraft {
   enterSpDraft() {
-    const draft = generateDraft(this.gd, this.rngDraft, this.round, { stageId: this.stageId, bondAvailable: (bondId) => this.bondLive(bondId), itemAvailable: id => this.itemPool.canGain(id) });
+    // 维护者 2026-11-04：1–15 层完整沿用原版（悬赏决策 / 道具补给 / 机密商店 / 战术决策），
+    // 深潜自己的随机奖励从 16 层起才接管。
+    const draft = generateDraft(this.gd, this.rngDraft, this.round, { stageId: this.stageId, bondAvailable: (bondId) => this.bondLive(bondId), itemAvailable: id => this.itemPool.canGain(id), allowBounty: this._echoDepth(this.round) <= 15, forceFamily: this._echoForceSupply ? 'supply' : null });
+    if (this._echoForceSupply) this._echoForceSupply = false;   // 用掉就清，避免每回合都强制补给
     const alive = this.alivePlayers();
     if (!draft || !alive.length) { this.beforePrepOffers(); return; }
     this.phase = PHASE.SP_DRAFT;
@@ -25,22 +28,64 @@ export class MatchSpDraft {
     order = this.humansFirst(order);
     // untimed: solo and any single-human match (soloUntimed); the co-op order / 6 cards stay
     const untimed = this.soloUntimed;
-    this.sp = { ...draft, order, idx: 0, picks: {}, taken: {}, untimed, turnDeadline: 0 };
+    // ★ 2026-11-16 维护者：「悬赏决策回退成 0.4.0」—— 不再走 5–20 人的并发草稿（所有人同时各选一张、
+    //   整段共用一个倒计时），恢复 0.4.0 的**轮流决策**（order + idx + 每位自己的 turnDeadline）。
+    //   并发那套实现（_concurrentSpStep / spPending / concurrentDraft）保留在文件里，以后想启用把这里改回去即可。
+    const concurrent = this.concurrentDraft();
+    this.sp = { ...draft, order, idx: 0, picks: {}, taken: {}, untimed, turnDeadline: 0, ...(concurrent ? { concurrent: true } : {}) };
     this.setDeadline(0);
     this.startSpTurn();
     this.markPublic();
+    // 断点续玩：选秀开始是一个安全点
+    this._checkpoint('sp-draft');
   }
 
   spTurn() {
     const s = this.sp;
-    if (!s) return null;
+    if (!s || s.concurrent) return null;   // 并发草稿没有「当前这一位」
     return s.order[s.idx] ?? null;
   }
 
-  spCardAvailable(card) { return !!card && this.sp?.taken[card.idx] == null && (card.kind !== 'item' || this.itemPool.canGain(card.id)); }
+  /** Whether `ps` still has a card to pick in a concurrent draft. */
+  spPending(ps) {
+    const s = this.sp;
+    return !!s && !!ps && ps.alive && s.picks[ps.playerId] == null && s.cards.some((c) => this.spCardAvailable(c, ps));
+  }
+
+  /**
+   * 这张卡能不能选。
+   *
+   * `this.capacityExperiment`（5–20 人大厅）时**不判重**：多人局里每人独立卡池，
+   * 允许多人悬赏同一个目标。以前这里是 `taken[idx] == null` 一刀切，
+   * 大房间也强制不重复 —— 玩家反馈的「5–20 的悬赏决策不能重复选择」正是这个。
+   * 普通 4 人局仍按 队友已选 的规则走。
+   *
+   * @param {any} card @param {any} [player] 谁在选（物品类卡按这个人的卡池判断）
+   */
+  spCardAvailable(card, player = null) {
+    if (!card) return false;
+    // 5–20 人大厅不判重（每人独立卡池，允许多人悬赏同一个目标）；
+    // 普通 4 人局仍按「队友已选」的规则走。
+    if (!this.capacityExperiment && this.sp?.taken[card.idx] != null) return false;
+    return card.kind !== 'item' || this.spItemAvailable(card.id, player);
+  }
+
+  /**
+   * 这张物品卡对 `player` 还可获得吗（不掉人头就按全队）。
+   *
+   * 5–20 人房「独立卡池」(disableSharedPool) 下**每人有自己的卡池**：
+   * 必须用 `itemPoolFor(player)` 判断，而不是全队共用的 `this.itemPool` ——
+   * 否则 A 拿过的东西会挡住 B，独立卡池等于没生效。
+   * @param {any} id @param {any} [player]
+   */
+  spItemAvailable(id, player = null) {
+    if (player) return this.itemPoolFor(player).canGain(id);
+    return this.alivePlayers().some((p) => this.itemPoolFor(p).canGain(id));
+  }
 
   startSpTurn() {
     const s = this.sp;
+    if (s.concurrent) { this._concurrentSpStep(); return; }
     this.cancel(this._turnTimer);
     this._turnTimer = null;
     while (s.idx < s.order.length) { // loop-cap: draft order
@@ -48,7 +93,8 @@ export class MatchSpDraft {
       if (ps && ps.alive && s.picks[ps.playerId] == null) break;
       s.idx++;
     }
-    const available = s.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
+    const ps0 = this.players.get(s.order[s.idx]);
+    const available = s.cards.filter(c => this.spCardAvailable(c, ps0)).map(c => c.idx);
     if (s.idx >= s.order.length || !available.length) { this.setDeadline(0); this.later(0, () => this.finishSpDraft()); return; }
     const token = ++this._turnToken;
     if (!s.untimed) {
@@ -58,7 +104,7 @@ export class MatchSpDraft {
         if (this.phase !== PHASE.SP_DRAFT || token !== this._turnToken) return;
         const ps = this.players.get(this.spTurn());
         if (!ps) return;
-        const avail = s.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
+        const avail = s.cards.filter(c => this.spCardAvailable(c, ps)).map(c => c.idx);
         if (!avail.length) { this.finishSpDraft(); return; }
         this._applyCard(ps, avail[Math.floor(this.rngDraft() * avail.length)]);
       });
@@ -71,13 +117,67 @@ export class MatchSpDraft {
     this.markPublic();
   }
 
-  scheduleSpBot() {
+  /**
+   * 5–20 人大厅的并发悬赏：**所有还活着的座位同时各选一张**，整段共用一个倒计时。
+   * 这是本服 0.3.3 之前的实现，升级上游时被丢掉，大房间退回成「一个一个按顺序选」。
+   */
+  _concurrentSpStep() {
+    const s = this.sp;
+    if (!s || s.done) return;
+    const deciding = s.order.map((pid) => this.players.get(pid)).filter((ps) => this.spPending(ps));
+    // 都选完了（或没有可选的卡）：结束本阶段
+    if (!deciding.length) {
+      s.done = true;
+      s.turnDeadline = 0;
+      this.setDeadline(0);
+      this.later(0, () => this.finishSpDraft());
+      this.markPublic();
+      return;
+    }
+    if (!s.armed) {
+      s.armed = true;
+      const token = ++this._turnToken;
+      this.setDeadline(this.gd.timer('spFirst'), () => {
+        if (this.phase !== PHASE.SP_DRAFT || token !== this._turnToken || this.sp !== s) return;
+        // 超时：还没选的人各随机拿一张可选的
+        for (const ps of deciding) {
+          if (!this.spPending(ps)) continue;
+          const avail = s.cards.filter((c) => this.spCardAvailable(c, ps)).map((c) => c.idx);
+          if (avail.length) this._applyCard(ps, avail[Math.floor(this.rngDraft() * avail.length)]);
+        }
+        this._concurrentSpStep();
+      });
+      s.turnDeadline = this.deadline;
+    }
+    // ⚠ 这里**不能**有 else { this.setDeadline(0) }：
+    // _applyCard() 每次都会调用 startSpTurn() → _concurrentSpStep()，而 s.armed 只在前
+    // 一次为 false。若在 else 里清零，那么**只要有任何一人选了卡**，整个阶段的倒计时就被
+    // 抹掉（前端不发 m.public.deadline），界面上的计时器随之消失；剩下还在犹豫的人
+    // 只能干等，掉线的人更是永远卡在这个界面 —— 玩家反馈的正是这个。
+    // 并发草稿的倒计时是「整个阶段共用一次性」的（与 _concurrentBandStep 一致：
+    // 那边也没有 else 分支），设置过一次之后必须一直保持到阶段结束。
+    // AI / 托管座位立刻出手；真人各选各的
+    const humansDeciding = deciding.some((p) => p && !p.isBot);
+    for (const ps of deciding) {
+      if (ps.botControlled && (!this.aiPicksLast || !ps.isBot || !humansDeciding)) this.scheduleSpBot(ps);
+    }
+    this.markPublic();
+  }
+
+  scheduleSpBot(target = null) {
     const token = this._turnToken;
+    const s = this.sp;
+    // 并发草稿：每个座位只排一次
+    if (s?.concurrent) {
+      if (!target || s.botQueued?.has(target.playerId)) return;
+      (s.botQueued ||= new Set()).add(target.playerId);
+    }
     this.later(this.scaled(DELAYS.BOT_ACTION), () => {
-      if (this.phase !== PHASE.SP_DRAFT || token !== this._turnToken || !this.sp) return;
-      const ps = this.players.get(this.spTurn());
-      if (!ps || !ps.botControlled) return;
-      const avail = this.sp.cards.filter(c => this.spCardAvailable(c)).map(c => c.idx);
+      if (s?.concurrent) s.botQueued.delete(target.playerId);
+      if (this.phase !== PHASE.SP_DRAFT || token !== this._turnToken || !this.sp || this.sp !== s) return;
+      const ps = s.concurrent ? target : this.players.get(this.spTurn());
+      if (!ps || !ps.botControlled || !this.spPending(ps)) return;
+      const avail = s.cards.filter(c => this.spCardAvailable(c, ps)).map(c => c.idx);
       if (!avail.length) return;
       const fallback = () => this._applyCard(ps, this.botFor(ps).pickCard(this, ps, this.sp.cards, avail));
       if (this.botFor(ps).decide?.(this, ps, { kind: 'card',
@@ -91,20 +191,23 @@ export class MatchSpDraft {
     if (this.phase !== PHASE.SP_DRAFT || !this.sp) return fail(ERR.WRONG_PHASE);
     if (!ps.alive) return fail(ERR.ELIMINATED);
     if (this.sp.picks[ps.playerId] != null) return fail(ERR.ALREADY);
-    if (this.spTurn() !== ps.playerId) return fail(ERR.NOT_YOUR_TURN);
+    // 并发草稿里人人同时选，没有轮次限制
+    if (!this.sp.concurrent && this.spTurn() !== ps.playerId) return fail(ERR.NOT_YOUR_TURN);
     if (!Number.isInteger(idx) || idx < 0 || idx >= this.sp.cards.length) return fail(ERR.BAD_TARGET);
-    if (!this.spCardAvailable(this.sp.cards[idx])) return fail(ERR.SOLD_OUT);
+    if (!this.spCardAvailable(this.sp.cards[idx], ps)) return fail(ERR.SOLD_OUT);
     this._applyCard(ps, idx);
     return OK;
   }
 
   _applyCard(ps, idx) {
     const s = this.sp;
-    if (!s || s.picks[ps.playerId] != null || !this.spCardAvailable(s.cards[idx])) return;
-    const card = s.cards[idx];
+    if (!s || s.picks[ps.playerId] != null || !this.spCardAvailable(s.cards[idx], ps)) return;
+    // 5–20 人大厅里同一张卡可能被多人选中：每人拿一份独立的副本，
+    // 否则 applyCard 会改到共享的卡片对象，后面选同一张的人就被前面的人影响了。
+    const card = this.capacityExperiment ? structuredClone(s.cards[idx]) : s.cards[idx];
     if (!card) return;
     s.picks[ps.playerId] = idx;
-    s.taken[idx] = ps.playerId;
+    if (s.taken[idx] == null) s.taken[idx] = ps.playerId;
     try { applyCard(this, ps, card); } catch (e) { this.reportError(`applyCard ${card.id}`, e); }
     this.markPrivate(ps);
     this.markPublic();
@@ -137,6 +240,10 @@ export class MatchSpDraft {
     if (!candidates.length) return fail(ERR.BAD_TARGET, '当前没有可用的战术特训'); // i18n-ignore: developer error detail
     const cards = this.rngMeta.shuffle(candidates.slice()).slice(0, PERSONAL_OFFER_SIZE);
     ps.personalChoice = { id: `${this.battlePrefix}.choice.${this.nextUid()}`, round: this.round, sourceItemId, cards };
+    // ★ 2026-11-30（维护者：悬赏目标这类选择界面出现时也不该计时）：
+    //   这个面板铺满屏幕、要玩家当场选，以前开着的时候准备倒计时照跑 —— 玩家还在看选项就被扣时间，
+    //   超时还会替他随机选一个。现在和祝福 / 补给一样把准备时钟按住（深潜专属，普通房没有这些面板）。
+    try { this._echoPausePrepClock?.(); } catch { /* 按住失败不影响选择本身 */ }
     ps.dirty();
     return OK;
   }
@@ -151,6 +258,9 @@ export class MatchSpDraft {
     if (!Number.isInteger(idx) || idx < 0 || idx >= pending.cards.length) return fail(ERR.BAD_TARGET);
     if (!this.addBounty(ps, pending.cards[idx])) return fail(ERR.BAD_TARGET);
     ps.personalChoice = null;
+    // ★ 2026-11-30：选完了就把准备时钟接回来（配合 offerBountyChoice 里的 `_echoPausePrepClock`）。
+    //   没有别的面板还开着时它才真的恢复 —— 判据在 `_echoMaybeResumePrepClock` 里。
+    try { this._echoMaybeResumePrepClock?.(); } catch { /* 恢复失败不影响选择本身 */ }
     ps.dirty();
     return OK;
   }

@@ -53,8 +53,8 @@
   bottom: 0;
   height: 6rem;
   background:
-    radial-gradient(48% 42% at 50% 78%, rgba(23, 249, 183, .40), rgba(23, 249, 183, .08) 62%, transparent 76%),
-    radial-gradient(26% 26% at 50% 80%, rgba(120, 255, 215, .30), transparent 70%);
+    radial-gradient(48% 42% at 50% 78%, rgba(var(--mint-rgb), .40), rgba(var(--mint-rgb), .08) 62%, transparent 76%),
+    radial-gradient(26% 26% at 50% 80%, rgba(var(--mint-c14-rgb), .30), transparent 70%);
   filter: blur(6px);
   animation: glow-breathe 7s ease-in-out infinite;
 }
@@ -69,10 +69,10 @@
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background:
-    radial-gradient(circle, transparent 0 .05rem, rgba(78, 216, 175, .5) .05rem .065rem, transparent .065rem),
-    repeating-radial-gradient(circle, transparent 0 .69rem, rgba(78, 216, 175, .16) .69rem .7rem),
-    linear-gradient(rgba(78, 216, 175, .12), rgba(78, 216, 175, .12)) center / 100% 1px no-repeat,
-    linear-gradient(rgba(78, 216, 175, .12), rgba(78, 216, 175, .12)) center / 1px 100% no-repeat;
+    radial-gradient(circle, transparent 0 .05rem, rgba(var(--mint-500-rgb), .5) .05rem .065rem, transparent .065rem),
+    repeating-radial-gradient(circle, transparent 0 .69rem, rgba(var(--mint-500-rgb), .16) .69rem .7rem),
+    linear-gradient(rgba(var(--mint-500-rgb), .12), rgba(var(--mint-500-rgb), .12)) center / 100% 1px no-repeat,
+    linear-gradient(rgba(var(--mint-500-rgb), .12), rgba(var(--mint-500-rgb), .12)) center / 1px 100% no-repeat;
   -webkit-mask-image: radial-gradient(circle, #000 55%, transparent 71%);
   mask-image: radial-gradient(circle, #000 55%, transparent 71%);
   opacity: .8;
@@ -85,7 +85,7 @@
      clockwise from 0deg (12 o'clock), and radar-sweep rotates clockwise too — so the bright end has
      to sit at 100% (== 0deg) and fade counter-clockwise from there. Written the other way round
      (bright at 0% fading to 22%) the glow fans out AHEAD of the beam and the sweep reads backwards. */
-  background: conic-gradient(from 0deg, transparent 0 78%, rgba(23, 249, 183, .28) 100%);
+  background: conic-gradient(from 0deg, transparent 0 78%, rgba(var(--mint-rgb), .28) 100%);
   animation: radar-sweep 6s linear infinite;
 }
 @keyframes radar-sweep { to { transform: rotate(360deg); } }
@@ -188,7 +188,7 @@
   letter-spacing: .34em;
   padding-left: .34em;
   color: var(--mint-500);
-  text-shadow: 0 0 .18rem rgba(23, 249, 183, .45);
+  text-shadow: 0 0 .18rem rgba(var(--mint-rgb), .45);
 }
 .title-cn {
   margin-top: .14rem;
@@ -203,7 +203,7 @@
 .title-cn__colon { color: #f4f6f5; }
 /* a title in an alphabetic script (English …; screens/title.js): the display face, smaller so "Stronghold Protocol: Alliance" fits one line */
 .title-cn--latin { font-family: var(--font-display); font-size: .6rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; white-space: nowrap; }
-.title-cn em { font-style: normal; color: var(--mint-500); text-shadow: 0 0 .26rem rgba(23, 249, 183, .45); }
+.title-cn em { font-style: normal; color: var(--mint-500); text-shadow: 0 0 .26rem rgba(var(--mint-rgb), .45); }
 .title-tag {
   margin-top: .12rem;
   font-size: calc(.19 * var(--t));
@@ -224,7 +224,7 @@
   padding: .24rem .28rem .2rem;
   background: linear-gradient(180deg, rgba(20, 25, 23, .82), rgba(10, 13, 12, .88));
   border: 1px solid var(--line-2);
-  box-shadow: 0 .2rem .5rem rgba(0, 0, 0, .5), 0 0 .5rem rgba(23, 249, 183, .06);
+  box-shadow: 0 .2rem .5rem rgba(0, 0, 0, .5), 0 0 .5rem rgba(var(--mint-rgb), .06);
   -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   animation: rise-in 600ms 260ms var(--ease-out) backwards;
@@ -251,6 +251,8 @@
 .asset-download__errors { color: var(--amber); }
 .asset-download__errors ul { max-height: 1.8rem; overflow: auto; padding-left: .24rem; }
 .asset-download__errors code { overflow-wrap: anywhere; font-size: calc(.13 * var(--t)); }
+/* 「导出清单 / 复制清单」：失败列表下方的一行按钮（玩家反馈失败文件看不到、也没法导出）。 */
+.asset-download__export { display: flex; gap: .1rem; flex-wrap: wrap; margin-top: .1rem; }
 .asset-import__row { display: flex; flex-wrap: wrap; gap: .08rem; margin: .08rem 0; }
 .asset-import__drop {
   margin: .08rem 0;
@@ -315,7 +317,12 @@ html[data-script="alphabetic"] .title-login .btn--xl { letter-spacing: .3em; }
   font-size: calc(.13 * var(--t));
   color: var(--text-dim);
 }
-.title-foot__meta { display: flex; align-items: flex-end; gap: .16rem; flex-wrap: wrap; justify-content: flex-end; }
+/* 本服：让「项目仓库 · 版本号」始终贴在页脚右下角。
+   原始（上游）布局是 .title-foot 的 space-between + flex-wrap：宽度够时它就在右边，
+   但版权那句话（「非官方同人复刻 · 游戏素材版权归 …」）一长，整组会被挤到换行后的
+   第二行左边，看起来像跑到了左下角。维护者要求它**总在右下角**。
+   margin-left:auto 在 flex 里会把该元素推到行尾；若它单独换到一行，同样贴右。 */
+.title-foot__meta { display: flex; align-items: flex-end; gap: .16rem; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
 .title-repo { color: inherit; text-decoration: none; border-bottom: 1px solid transparent; }
 .title-repo:hover, .title-repo:focus-visible { color: var(--text-hi); border-bottom-color: currentColor; }
 /* a development build (shared/constants.js DEV_BUILD): an unmissable tag in the footer */
@@ -416,4 +423,28 @@ html[data-script="alphabetic"] .title-login .btn--xl { letter-spacing: .3em; }
   pointer-events: none;
 }
 @media (prefers-reduced-motion: reduce) { .rf [data-n="effect_season_on"]::before { animation: none; } }
+
+/* 备案号（screens/title.js 直接渲染，不再靠注入脚本的浮动徽章）：跟在版权行后面，低调但可点 */
+.title-icp { color: var(--text-dim, #6f8188); text-decoration: none; font-size: inherit; letter-spacing: inherit; }
+.title-icp:hover { color: var(--mint-400); text-decoration: underline; }
+
+/* 法务行：备案号 + ` · ` + 「非官方同人复刻…」作为一组（维护者 2026-11-16：连成一句、居中） */
+/* 维护者 2026-11-16：这一行要**相对画面居中**。
+   光写 `margin: 0 auto` 不够：.title-foot 是 space-between + 右侧 `.title-foot__meta` 带
+   `margin-left: auto`，自由空间被它吃掉，法务行仍然贴左。所以让它单独占一整行、再居中。 */
+.title-foot__legal {
+  flex: 1 0 100%;
+  order: 2;
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: center;
+  white-space: nowrap;
+  text-align: center;
+  margin: 0;
+}
+@media (max-width: 720px) { .title-foot__legal { white-space: normal; } }
+
+/* 同 authGate.css：老注入器塞的 .mm-icp 一律不显示（备案号只写在页脚那一处） */
+.mm-icp { display: none !important; }
 .sp-coarse .rf [data-n="effect_season_on"]::before { animation: none; }

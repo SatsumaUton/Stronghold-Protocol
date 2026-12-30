@@ -98,9 +98,10 @@ export class BounceFx {
     if ((kind !== 'mantraArc' && kind !== 'mantraHop') || !extra || !this.w.ofx.active) return false;
     const proj = this.w.idx?.projectiles?.[PROJ_ID];
     const motion = bounceMotion(proj);
-    if (!motion || !this._owner(extra)) return false;
-    if (kind === 'mantraArc') return this._land(x, y, motion, extra);
-    return this._hop(x, y, extra, motion);
+    const owner = this._owner(extra);
+    if (!motion || !owner) return false;
+    if (kind === 'mantraArc') return this._land(x, y, motion, extra, owner);
+    return this._hop(x, y, extra, motion, owner);
   }
 
   release() { /* hops are not tied to a unit's life: a shot already in the air finishes */ }
@@ -123,9 +124,11 @@ export class BounceFx {
     return k && this.w.ofx.lib.has(k) ? k : null;
   }
 
-  _spark(x, y, z, key) {
+  _spark(x, y, z, key, skinView = null) {
     if (!key || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const h = this.w.ofx.spawn(key, { pos: boardToUnity(x, y, Number.isFinite(z) ? z : 0), yaw: 0, groundZ: 0, rootRot: ID_ROT }, { important: true });
+    const k = this.w.skinKey(key, skinView);
+    if (!k || !this.w.ofx.lib.has(k)) return false;
+    const h = this.w.ofx.spawn(k, { pos: boardToUnity(x, y, Number.isFinite(z) ? z : 0), yaw: 0, groundZ: 0, rootRot: ID_ROT }, { important: true });
     return !!h;
   }
 
@@ -167,23 +170,23 @@ export class BounceFx {
    * other hits on that enemy show), through FxWiring.playOn. When that unit is gone, the same hit-point height
    * above the tile, not the floor.
    */
-  _hitOn(targetId, x, y, key) {
+  _hitOn(targetId, x, y, key, skinView = null) {
     if (!key) return false;
     const tv = targetId != null ? this.w.view(targetId) : null;
     if (tv && tv.alive !== false && !tv.destroyed) {
-      const h = this.w.playOn(key, tv, { important: true });
+      const h = this.w.playOn(key, tv, { important: true, skinView: skinView || undefined });
       if (h) return true;
     }
-    return this._spark(x, y, this._hitZ(tv && tv.alive !== false && !tv.destroyed ? tv : null, x, y), key);
+    return this._spark(x, y, this._hitZ(tv && tv.alive !== false && !tv.destroyed ? tv : null, x, y), key, skinView);
   }
 
-  _land(x, y, motion, extra) {
+  _land(x, y, motion, extra, owner = null) {
     const key = this._hitKey(motion);
     if (!key || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    return this._hitOn(extra?.target, x, y, key);
+    return this._hitOn(extra?.target, x, y, key, owner);
   }
 
-  _hop(x, y, extra, motion) {
+  _hop(x, y, extra, motion, owner = null) {
     const tx = Number(extra.tx), ty = Number(extra.ty);
     const kit = Number(extra.speed);
     const segs = bounceSegments(
@@ -194,8 +197,9 @@ export class BounceFx {
     const seg = segs && segs[0];
     if (!seg) return false;
     const hit = this._hitKey(motion);
-    if (!(seg.dur > 0)) return hit ? this._hitOn(extra.target, seg.x1, seg.y1, hit) : false;
-    if (!motion.main || !this.w.ofx.lib.has(motion.main)) return false;
+    if (!(seg.dur > 0)) return hit ? this._hitOn(extra.target, seg.x1, seg.y1, hit, owner) : false;
+    const mainKey = motion.main && this.w.ofx.lib.has(motion.main) ? this.w.skinKey(motion.main, owner) : null;
+    if (!mainKey || !this.w.ofx.lib.has(mainKey)) return false;
     const fromV = this._viewAt(seg.x0, seg.y0);
     const toV = extra.target != null ? this.w.view(extra.target) : this._viewAt(seg.x1, seg.y1);
     const z0 = this._hitZ(fromV, seg.x0, seg.y0);
@@ -205,7 +209,7 @@ export class BounceFx {
       born: this.w.ofx.time || 0, dur: seg.dur, x0: seg.x0, y0: seg.y0, z0, x1: seg.x1, y1: seg.y1, z1,
       hit: false, onHit: hit, target: extra.target ?? null,
     };
-    shot.h = this.w.ofx.spawn(motion.main, {
+    shot.h = this.w.ofx.spawn(mainKey, {
       pos: boardToUnity(shot.x, shot.y, z0), yaw: shot.yaw, groundZ: 0, rootRot: ID_ROT,
     }, {
       important: true, loop: true,

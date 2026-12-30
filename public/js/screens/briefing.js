@@ -13,7 +13,7 @@
 // (css/screens/briefing.css 开局转场). 规程 (config.version.family === 'regulation') uses ui/regulationBriefing.js
 // instead; the return below is every other version, unchanged.
 
-import { useState } from '../../vendor/hooks.module.js';
+import { useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button, Icon } from '../ui/components.js';
 import { useGameData } from '../ui/gameComponents.js';
 import { StepHeader, ExitModal } from '../ui/matchChrome.js';
@@ -99,7 +99,8 @@ export function BriefingScreen() {
       <${Button} variant="primary" size="xl" class="brief-go" icon=${me?.ready ? 'check' : me ? 'play' : 'eye'} active=${!!me?.ready} loading=${busy}
         disabled=${!!me?.ready || !me || !!pub.rerollVote || info.choice?.picked === null} onClick=${ready}>${me?.ready ? t('已就绪') : me ? t('准备就绪') : t('观战中')}<//>
     </footer>
-    <${ExitModal} open=${exit} onClose=${() => setExit(false)} solo=${solo} />
-    <${MatchBondDialog} dimUnowned=${false} bondId=${bondId} onClose=${() => setBondId(null)} priv=${priv} banned=${info.banned} off=${info.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)} />
+    ${exit ? html`<${ExitModal} open=${true} onClose=${() => setExit(false)} solo=${solo} />` : null}
+    <${MatchBondDialog} dimUnowned=${false} bondId=${bondId} onClose=${() => setBondId(null)} priv=${priv} banned=${info.banned} off=${info.sets.off.has(bondId)} coreAbsent=${regulationCoreAbsent(info, bondId)}
+      echo=${pub?.echo || null} meId=${myId} />
   </div>`;
 }

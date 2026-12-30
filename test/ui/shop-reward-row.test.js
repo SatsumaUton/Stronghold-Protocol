@@ -72,13 +72,31 @@ test('RewardCards: the empty fronts first, then the reward group: the header (fi
 // ---- geometry: the reward row against the shop row it replaces --------------------------------------------------------
 
 const REM = 100;
-/** px of a CSS length: Nrem, Npx, calc(a + b). */
+/** 顶层括号内按 sep 切（不切括号里的）。 */
+const splitTop = (s, sep) => {
+  const out = []; let depth = 0, cur = '';
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === sep && depth === 0) { out.push(cur); cur = ''; } else cur += ch;
+  }
+  out.push(cur);
+  return out;
+};
+/** px of a CSS length: Nrem, Npx, calc(a + b), A * B, max(a, b, …), var(--sp-ui, 1)。
+ *  （本服 --reg-card-h 用 max()/calc(A*var(--sp-ui,1))，0.4.2 的商店几何测试照常按它算。） */
 function px(v) {
   const s = String(v).trim();
-  const calc = s.match(/^calc\((.+)\)$/);
-  if (calc) return calc[1].split('+').reduce((sum, part) => sum + px(part), 0);
-  const m = s.match(/^(-?[\d.]+)(rem|px)$/);
+  const vari = s.match(/^var\(--[a-z\d-]+,\s*(.*)\)$/);
+  if (vari) return px(vari[1]);
+  const mx = s.match(/^max\((.*)\)$/);
+  if (mx) return Math.max(...splitTop(mx[1], ',').map((part) => px(part)));
+  const calc = s.match(/^calc\((.*)\)$/);
+  if (calc) return splitTop(calc[1], '+').reduce((sum, part) => sum + px(part), 0);
+  if (s.includes('*')) return splitTop(s, '*').reduce((product, part) => product * px(part), 1);
+  const m = s.match(/^(-?[\d.]+)(rem|px|)?$/);
   assert.ok(m, `a length: ${s}`);
+  // 无单位数字只出现在乘数上（calc(88px * var(--sp-ui, 1)) 的兜底 1）
   return Number(m[1]) * (m[2] === 'rem' ? REM : 1);
 }
 /** The value of `prop` in the rule whose selector list includes `sel` exactly (the last such rule wins). */
@@ -97,9 +115,19 @@ function family(reg) {
   const shop = read('public/css/screens/game-shop.css');
   const regCss = read('public/css/screens/game-reghud.css');
   const pick = (sel, prop, regSel = `.shopbar--reg ${sel}`) => (reg && decl(regCss, regSel, prop)) || decl(shop, sel, prop);
+  // 本服 deviation（2026-11-20）：规程手机卡高抽成 --reg-card-h（一处改三块跟变）。几何测试直接解析这个变量。
+  const regCardH = (() => {
+    let v = '';
+    for (const m of regCss.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/\.shopbar--reg\s*\{([^}]*)\}/g)) {
+      const d = m[1].match(/--reg-card-h\s*:\s*([^;]+);/);
+      if (d) v = d[1].trim();
+    }
+    return v;
+  })();
+  const cardHRaw = pick('.scard', 'height');
   const itemBorder = reg ? 0 : px(decl(shop, '.shopbar__item', 'border-left').split(' ')[0]);
   return {
-    cardW: px(pick('.scard', 'width')), cardH: px(pick('.scard', 'height')),
+    cardW: px(pick('.scard', 'width')), cardH: px(cardHRaw === 'var(--reg-card-h)' ? regCardH : cardHRaw),
     cardsGap: px(pick('.shopbar__cards', 'gap')), rowGap: px(reg ? decl(regCss, '.shopbar--reg .shopbar__row', 'gap') : decl(shop, '.shopbar__row', 'gap')),
     itemPad: px(pick('.shopbar__item', 'padding-left')) + itemBorder,
     frontGap: px(pick('.shopbar__rwfronts', 'gap')), groupGap: px(pick('.shopbar__reward', 'gap')), rwcardsGap: px(pick('.shopbar__rwcards', 'gap')),

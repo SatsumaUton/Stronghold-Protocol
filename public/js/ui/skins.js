@@ -24,6 +24,8 @@
 import { createStore, loadPref, savePref } from '../store.js';
 import { data } from '../data.js';
 import { SKIN_LIMITS } from '../../../shared/protocol.js';
+// 本站优先、资源站兜底：与 ui/assetUrls.js 共用同一实现，避免两份规则漂移。
+import { sameOriginAsset } from './assetUrls.js';
 
 /** The localStorage preference (`sp.pref.<key>`) of this browser's skin choices: `{ [charId]: skinId }`. */
 export const SKINS_PREF = 'skins';
@@ -151,6 +153,13 @@ export const skinFor = (charId) => (str(charId) ? (skinsStore.get()[SKINS_KEY] |
  * @returns {{ id: string, name: string, group: string, playable: boolean, portrait: string|null, avatar: string|null,
  *   illust: string|null }[]}
  */
+/**
+ * 把 manifest 里的资源站绝对地址改写成本站同源路径（`/assets/…`）。
+ * 为什么需要：同源那份资源是完整的，资源站域名上缺一批 _1 立绘与 act3 BGM ——
+ * 皮肤格子直接用了原始地址，于是 404、格子空白（维护者 2026-11-16 的 404 截图）。
+ * 与 gameComponents.js 的 localAssetSrc 保持一致：每次调用现算 origin（模块求值时它还没就绪）。
+ */
+// sameOriginAsset 已移到 ui/assetUrls.js（共用实现，见上方 import）
 export function availableSkins(charId) {
   const id = str(charId);
   if (!id) return [];
@@ -159,9 +168,9 @@ export function availableSkins(charId) {
   // a record without `skins` still has its own appearance (the 默认 row below), because the picker's global display rule
   // shows the section for an operator the plugins wrote no skin for (hasAnySkinChoices, docs/SKINS.md)
   if (!rec) return [];
-  const ownIllust = str(rec.illust);
-  const ownPortrait = str(rec.portrait);
-  const ownAvatar = str(rec.avatar);
+  const ownIllust = sameOriginAsset(str(rec.illust));
+  const ownPortrait = sameOriginAsset(str(rec.portrait));
+  const ownAvatar = sameOriginAsset(str(rec.avatar));
   const rows = [];
   for (const [skinId, skin] of Object.entries(isObj(rec.skins) ? rec.skins : {})) {
     if (!str(skinId) || !isObj(skin)) continue;
@@ -170,14 +179,15 @@ export function availableSkins(charId) {
     // the tile art: the fixed-size portrait family first (a 1:2 box the grid lines up on), then the illustration, then
     // the avatar; the operator's own portrait when the skin ships none (`fallbackArt`, which the picker draws a little
     // differently so a plugin that replaced only the model is legible)
-    const ownArt = str(skin.portrait) || str(skin.portraitE2) || str(skin.illust);
+    const ownArt = sameOriginAsset(str(skin.portrait)) || sameOriginAsset(str(skin.portraitE2)) || sameOriginAsset(str(skin.illust));
     const portrait = ownArt || ownPortrait;
-    const avatar = str(skin.avatar) || str(skin.avatarE2) || str(skin.illust) || ownAvatar;
-    const illust = str(skin.illust) || portrait;
+    const avatar = sameOriginAsset(str(skin.avatar)) || sameOriginAsset(str(skin.avatarE2)) || sameOriginAsset(str(skin.illust)) || ownAvatar;
+    const illust = sameOriginAsset(str(skin.illust)) || portrait;
     rows.push({
       id: skinId,
       name: str(skin.name) || skinId,
       group: str(skin.group) || '',
+      type: str(skin.type) || '',
       playable,
       pictureOnly: playable && !hasModel,
       portrait,
@@ -197,11 +207,15 @@ export function availableSkins(charId) {
   // the top, exactly as it already does for a skin that ships only an illust. Never null while the record has any of
   // the three: an empty art box is the one thing this row must not draw.
   rows.unshift({
-    id: '', name: '', group: '', playable: true,
+    id: '', name: '', group: '', type: '', playable: true,
     portrait: ownIllust || ownPortrait, avatar: ownAvatar,
     illust: ownIllust || ownPortrait, fallbackArt: false, own: true,
   });
-  return rows;
+  // Keep 精英二 directly after 默认, then the outfits in manifest order.
+  const own = rows.shift();
+  const e2 = rows.filter((r) => r.type === 'e2' || r.name === '精英二');
+  const rest = rows.filter((r) => r.type !== 'e2' && r.name !== '精英二');
+  return [own, ...e2, ...rest];
 }
 
 /**

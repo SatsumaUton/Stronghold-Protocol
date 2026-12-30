@@ -72,16 +72,22 @@ export function errorText(code, msg) {
 
 /** Error thrown/rejected by requests. `code` is an ERR code or a CLIENT_ERR_TEXT key. */
 export class NetError extends Error {
-  /** @param {string} code @param {string} [msg] server text @param {string} [detail] server developer detail */
-  constructor(code, msg, detail) {
-    // only hello's protocol check (server/net.js: BAD_MSG "version mismatch: server N"): a refusal whose detail merely
-    // names an official version (VERSION_UNSUPPORTED, "not a mode of this version", a plugin's versions) keeps its text
-    const versionMismatch = code === 'BAD_MSG' && typeof detail === 'string' && /^version mismatch\b/i.test(detail);
+  /**
+   * @param {string} code
+   * @param {string} [msg] server text
+   * @param {string} [detail] server developer detail (or the Chinese rendering of `detailMsg`)
+   * @param {{ msgid?: string, params?: unknown } | null} [detailMsg] the same detail as a translatable message
+   */
+  constructor(code, msg, detail, detailMsg = null) {
+    const versionMismatch = typeof detail === 'string' && /version/i.test(detail);
     super(versionMismatch ? CLIENT_ERR_TEXT.VERSION : errorText(code, msg));
     this.name = 'NetError';
     this.code = String(code || 'INTERNAL');
     this.serverMsg = msg ?? null;
     this.detail = typeof detail === 'string' ? detail : null;
+    // 2026-11-08：`fail(ERR.X, msg('…'))` 的 detail 以前在路上变成 "[object Object]"，玩家永远看不到那句
+    // 解释（例如「深潜房只支持第二期下半」）。现在服务端同时发 detailMsg（结构化），这里留着给上层翻译。
+    this.detailMsg = detailMsg && typeof detailMsg === 'object' && typeof detailMsg.msgid === 'string' ? detailMsg : null;
   }
 }
 
@@ -167,6 +173,9 @@ export class Net {
     this._helloRid = null;
     this._helloSentName = null;
     this._helloToken = null;
+    // hello 已发出、welcome 未回：此间服务端的会话身份可能与 store 里的 me.playerId 不同
+    // （重发 hello 换新 playerId / 同账号接管），room.state 不能拿旧 id 判定"我还在不在座位上"。
+    this.playerIdPending = false;
     this._lastRx = 0;
     this._unansweredSince = null; // time of the oldest ping sent since the last inbound frame
     this._clockSamples = [];   // [{ offset, rtt }]
@@ -303,8 +312,22 @@ export class Net {
     this._sendHello();
   }
 
-  _onOpen() {
-    this._openedAt = this.now();
+  /**
+   * 重新握手：把当前的 __SP_ACCOUNT_TOKEN / __SP_ADMIN_TOKEN 重新带给服务端。
+   *
+   * 页面启动时 WebSocket 常常比账号接口先连上，那时 hello 里没有账号令牌，
+   * 服务端的 session.admin 就会一直是 false —— 表现是管理员建房没有
+   * 「不自动销毁」、维护开关也拦管理员。账号令牌到达后必须重发一次 hello，
+   * 服务端接受同一连接上的重复 hello 并重新同步身份。
+   * @returns {boolean} 是否真的发了 hello
+   */
+  rehandshake() {
+    if (!this.ws || this.ws.readyState !== WS_OPEN || !this.name) return false;
+    this._sendHello();
+    return true;
+  }
+
+  _onOpen() {    this._openedAt = this.now();
     this._lastRx = this._openedAt;
     this._unansweredSince = null;
     this.retryAt = 0;
@@ -387,7 +410,17 @@ export class Net {
     const rid = this._nextRid();
     // `delta` says this build decodes `m.state` frames (shared/stateDelta.js). A server that does not speak it ignores
     // the field, and the client then keeps receiving the plain m.public / m.private frames it always got.
-    const msg = { t: 'hello', rid, name: this.name, version: PROTOCOL_VERSION, delta: STATE_DELTA_VERSION };
+    // guest 的判定不要只看 __SP_ACCOUNT_USER：它是账号脚本 render() 时才写的，
+    // 而 hello 往往先发出去。若此时账号名还没到、但令牌已经在了，old 逻辑会把
+    // 管理员标成游客，服务端 lobby 的「游客不能建房」会直接拦掉他。
+    // 有 accountToken/adminToken 就是已登录，不是游客。
+    const hasTok = (typeof window.__SP_ACCOUNT_TOKEN === 'string' && window.__SP_ACCOUNT_TOKEN.length > 0)
+      || (typeof window.__SP_ADMIN_TOKEN === 'string' && window.__SP_ADMIN_TOKEN.length > 0);
+    const msg = { t: 'hello', rid, name: this.name, version: PROTOCOL_VERSION, delta: STATE_DELTA_VERSION, guest: !window.__SP_ACCOUNT_USER && !hasTok };
+    try {
+      if (typeof window.__SP_ADMIN_TOKEN === 'string' && window.__SP_ADMIN_TOKEN.length > 0) msg.adminToken = window.__SP_ADMIN_TOKEN;
+      if (typeof window.__SP_ACCOUNT_TOKEN === 'string' && window.__SP_ACCOUNT_TOKEN.length > 0) msg.accountToken = window.__SP_ACCOUNT_TOKEN;
+    } catch { /* 隐私模式 */ }
     let token = null;
     try { token = this.getToken(); } catch { token = null; }
     if (typeof token === 'string' && token.length > 0 && token.length <= 64) {
@@ -399,6 +432,11 @@ export class Net {
     this._helloToken = token;
     this._helloRid = rid;
     this._helloSentName = this.name;
+    // ★ 从这一刻到 welcome 回来之间，服务端看到的会话身份可能已经和本页 store 里的 me.playerId 不一致：
+    //   重发 hello（账号令牌后到）会换一个新 playerId，同账号接管也会把座位换成新会话。
+    //   这段时间里收到的 room.state 不能拿旧的 me.playerId 去判断「我还在不在座位上」，
+    //   否则会把刚接管的房间当成"已被踢出"清掉，界面卡在「正在进入模拟…」。
+    this.playerIdPending = true;
     if (this.status !== 'handshaking') this._setStatus('handshaking');
     if (!this._sendRaw(msg)) return;
     this._clearTimer('_helloTimer', 'clearTimeout');
@@ -417,6 +455,8 @@ export class Net {
   _onWelcome(msg) {
     this._clearTimer('_helloTimer', 'clearTimeout');
     this._helloRid = null;
+    // 新会话身份已经确定，下面的 room.state 可以正常比对了（见 _sendHello 的 playerIdPending）。
+    this.playerIdPending = false;
     // Compare future setName() calls against what we sent (the server may normalise the name).
     this.helloName = this._helloSentName;
     this.serverName = typeof msg.name === 'string' && msg.name ? msg.name : this._helloSentName;
@@ -432,7 +472,9 @@ export class Net {
   _onHelloError(msg) {
     this._clearTimer('_helloTimer', 'clearTimeout');
     this._helloRid = null;
-    this.lastError = new NetError(msg.code, msg.msg, msg.detail);
+    // hello 被拒不会有 welcome，标志必须在这里清掉，否则 room.state 的身份比对会一直被跳过。
+    this.playerIdPending = false;
+    this.lastError = new NetError(msg.code, msg.msg, msg.detail, msg.detailMsg);
     this._setStatus('connected');
     // Queued requests can't be sent without a session.
     this._failPending('OFFLINE', true);
@@ -614,13 +656,13 @@ export class Net {
       this._clearEntryTimer(entry);
       handled = true;
       try {
-        if (t === 'error') entry.reject(new NetError(msg.code, msg.msg, msg.detail));
+        if (t === 'error') entry.reject(new NetError(msg.code, msg.msg, msg.detail, msg.detailMsg));
         else entry.resolve(msg);
       } catch (err) { console.error('[net] request callback failed', err); }
     }
     const late = rid != null && !handled && this._expired.delete(rid); // reply to a request that already timed out
     if (t === 'error' && !handled && !isHelloError && !late) {
-      this._emit('unhandledError', new NetError(msg.code, msg.msg, msg.detail));
+      this._emit('unhandledError', new NetError(msg.code, msg.msg, msg.detail, msg.detailMsg));
     }
 
     this._emit(t, msg);
@@ -743,11 +785,36 @@ const K_WELCOME = 'sp.tokenWelcome'; // sessionStorage: { hash, at } from the fi
 const K_RECENT = 'sp.tokens';    // localStorage: this browser's recent tokens, most recent first
 const K_MATCHES = 'sp.matches'; // local metadata for explicit recovery of another closed tab's seat
 const K_ENTERED = 'sp.entered';  // sessionStorage: this tab passed the title screen
+// 隐身观战页（?adminWatch=1，管理员功能）自己的会话：**只存在这个标签页的 sessionStorage**，
+// 不进 localStorage 的共享候选列表，所以别的标签页永远不会采纳它。
+const K_WATCH_TOKEN = 'sp.watchToken';
 const RECENT_MAX = 4;
 const TOKEN_MAX_LEN = 64;        // protocol limit for hello.token
 const CHANNEL_NAME = 'sp.identity';
 /** How long init() waits for other tabs to claim a candidate token (ms). */
 export const CLAIM_QUERY_MS = 150;
+
+/**
+ * 隐身观战页（?adminWatch=1）：管理后台点「隐身观战」打开的那个页面。
+ *
+ * 它连进节点只是为了看别人的对局，进门靠的是 URL / sessionStorage 里的 watch token
+ * （服务端 lobby.spectate 的 verifyWatchToken），**和玩家的玩家会话毫无关系**。
+ * 但它以前走的是普通身份流程：先看 sessionStorage（window.open 会把开它的那个标签页的
+ * sessionStorage 一起复制过来！），再退到 localStorage 的最近 token 里挑一个 ——
+ * 挑中的往往就是管理员自己正在用的会话，于是两边抢同一个 token：
+ *   · 管理员自己的页面被顶掉，弹「该身份已在其他页面登录」；
+ *   · 点「在此页面继续」把自己的会话抢回来，观战页又变成「没席位、也不是观战者」，
+ *     前端只好按普通玩家渲染（服务端会拦掉它的 g.*，看起来就是「只能看不能动」）。
+ *
+ * 所以观战页只认它自己创建过的 token，绝不采纳、也绝不接管别人的会话，并且不往
+ * localStorage 的共享候选列表里写 —— 两边从此井水不犯河水。
+ */
+const WATCH_ONLY = (() => {
+  try {
+    const q = new URLSearchParams(globalThis.location?.search || '');
+    return q.get('adminWatch') === '1';
+  } catch { return false; }
+})();
 
 function safeStorage(kind) {
   try {
@@ -801,7 +868,26 @@ function defaultChannel() {
 export function createIdentity(deps = {}) {
   const local = deps.local !== undefined ? deps.local : safeStorage('localStorage');
   const session = deps.session !== undefined ? deps.session : safeStorage('sessionStorage');
-  const tabId = deps.tabId || Math.random().toString(36).slice(2) + Date.now().toString(36);
+  // ★ 2026-10-30：标签页 id **持久化在 sessionStorage**（刷新后不变）。
+  //
+  // 以前每次页面加载都随机生成，于是「刷新后的新 document」无法认出
+  // 「频道上应答的那个 from 就是我自己上一个 document」，把自己的 token 让了出去，
+  // init() 随即 sdelete sp.token → hello 不带 token → 服务端建新会话 → playerId 变
+  // → main.js 的 backToLobby() → 玩家刷新后掉回大厅。
+  // 实测轨迹：刷新瞬间收到 who（from=旧document, claims.owned=true）→ 两行后 sp.token 被换掉。
+  //
+  // 复制出来的标签页：sessionStorage 会被复制，所以它一开始带着同一个 tabId；
+  // 下面的 dupId 用一个「存活声明」把它换掉（见 markTabAlive）。
+  const TAB_KEY = 'sp.tabId';
+  const tabId = deps.tabId || (() => {
+    let id = null;
+    try { id = session ? session.getItem(TAB_KEY) : null; } catch { /* ignore */ }
+    if (!id || typeof id !== 'string' || id.length < 6) {
+      id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+      try { if (session) session.setItem(TAB_KEY, id); } catch { /* ignore */ }
+    }
+    return id;
+  })();
   const setTimer = deps.setTimeout || ((fn, ms) => globalThis.setTimeout(fn, ms));
   const now = deps.now || (() => Date.now());
   const queryMs = Number.isFinite(deps.queryMs) && deps.queryMs >= 0 ? deps.queryMs : CLAIM_QUERY_MS;
@@ -863,8 +949,16 @@ export function createIdentity(deps = {}) {
   };
   const peerWins = (peer, from, ours) => {
     if (!peer || !ours) return true; // an older client answering "mine" is conservatively treated as live
+    // ★ 2026-10-30：对方自报的标签页 id 与我相同 ⇒ 那是**同一标签页的上一个 document**
+    //   （刷新时旧页面还没销毁，它的 BroadcastChannel 仍在应答）。
+    //   tabId 现在持久化在 sessionStorage，刷新后不变，所以这个比较是可靠的。
+    //   以前 tabId 每次加载都随机，认不出自己，于是把自己的 token 让了出去 ——
+    //   这正是「第一次刷新 token 必变、之后才稳定」的原因。
+    if (from === tabId) return false;
     const a = Number.isFinite(peer.at) && peer.at >= 0 ? peer.at : Infinity;
     const b = Number.isFinite(ours.at) && ours.at >= 0 ? ours.at : Infinity;
+    // `at` 完全相同也只可能是同一个标签页的两个 document（独立连接不会同毫秒 welcome）
+    if (a === b && a !== Infinity) return false;
     if (a !== b) return a < b;
     if (!!peer.owned !== !!ours.owned) return !!peer.owned;
     if (!!peer.live !== !!ours.live) return !!peer.live;
@@ -904,6 +998,12 @@ export function createIdentity(deps = {}) {
   }
 
   async function resolveToken() {
+    // 隐身观战页：只用本页自己创建过的会话。不建 BroadcastChannel、不读共享候选列表，
+    // 所以既不会抢别人的 token，也不会被别人抢（见 WATCH_ONLY 的注释）。
+    if (WATCH_ONLY) {
+      const ownWatch = sget(session, K_WATCH_TOKEN);
+      return isToken(ownWatch) ? ownWatch : null;
+    }
     channel = deps.channel !== undefined ? deps.channel : defaultChannel();
     if (channel) {
       if (typeof channel.addEventListener === 'function') channel.addEventListener('message', onChannelMessage);
@@ -912,7 +1012,8 @@ export function createIdentity(deps = {}) {
     // Without a channel we cannot tell whether a shared token is in use: never adopt one.
     const candidates = owned ? [owned] : channel ? [...new Set(readRecent())] : [];
     if (!channel || candidates.length === 0) return owned;
-    return queryCandidates(candidates);
+    const picked = await queryCandidates(candidates);
+    return picked;
   }
 
   async function queryCandidates(candidates) {
@@ -983,6 +1084,12 @@ export function createIdentity(deps = {}) {
     getToken() {
       if (current) return current;
       if (initialized) return null;
+      // 隐身观战页：window.open 会把开它的标签页的 sessionStorage 复制过来，
+      // 那份 K_TOKEN 是管理员的玩家会话，绝不能拿来发 hello（会把人家顶下线）。
+      if (WATCH_ONLY) {
+        const ownWatch = sget(session, K_WATCH_TOKEN);
+        return isToken(ownWatch) ? ownWatch : null;
+      }
       const own = sget(session, K_TOKEN);
       return isToken(own) ? own : null;
     },
@@ -1004,6 +1111,12 @@ export function createIdentity(deps = {}) {
       owned = token;
       welcomed = true;
       current = token;
+      // 隐身观战页只把会话记在自己的 sessionStorage 里：写进 K_TOKEN 不算问题（那是本标签页的），
+      // 但**绝不能**进 localStorage 的共享候选列表 —— 否则别的标签页会来采纳它、跟观战页抢。
+      if (WATCH_ONLY) {
+        sset(session, K_WATCH_TOKEN, token);
+        return;
+      }
       sset(session, K_TOKEN, token);
       sset(session, K_WELCOME, JSON.stringify({ hash: tokenHash(token), at: welcomeAt }));
       writeRecent([token, ...readRecent().filter((t) => t !== token)]);
@@ -1016,6 +1129,7 @@ export function createIdentity(deps = {}) {
       owned = null; welcomeAt = null; welcomed = false;
       sdel(session, K_TOKEN);
       sdel(session, K_WELCOME);
+      if (WATCH_ONLY) { sdel(session, K_WATCH_TOKEN); return; }
       if (t) writeRecent(readRecent().filter((x) => x !== t));
     },
     /** Whether this tab already passed the title screen (survives reloads, not new tabs). */
@@ -1030,3 +1144,4 @@ export const identity = createIdentity({ onYield: () => net.reconnectNow(net.hel
 
 /** Browser connection singleton (created lazily-safe: nothing touches the network until connect()). */
 export const net = new Net({ getToken: () => identity.getToken(), getTokenClaim: () => identity.getTokenClaim() });
+

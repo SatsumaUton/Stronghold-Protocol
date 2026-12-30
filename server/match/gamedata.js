@@ -108,6 +108,14 @@ export class GameData {
     // Mode-level globals inherit field by field; the vanilla mode never changes its config object.
     const overrides = Object.fromEntries(Object.keys(this.config).filter(k => k !== 'modes' && Object.hasOwn(this.mode, k)).map(k => [k, this.mode[k]]));
     if (Object.keys(overrides).length) this.config = mergeData(this.config, overrides);
+    /** Set by Match for an expanded co-op room: the 鸭爵 strategy is not offered. */
+    this.disableDuckLord = false;
+    /**
+     * 鸭爵叠加（本服新增）：Set by Match when the room allows repeating strategies *and* the host turned
+     * stacking on. Several teammates holding 鸭爵 then each replace their share of the wave instead of the
+     * single winner-takes-all draw the upstream design does (server/sim/content/bands/meta.js duckGlobal).
+     */
+    this.stackDuckLord = false;
     this.economy = this.config.economy && typeof this.config.economy === 'object' ? this.config.economy : {};
     const chess = this.raw.chess && typeof this.raw.chess === 'object' ? this.raw.chess : {};
     this._chess = chess;
@@ -143,6 +151,8 @@ export class GameData {
     this.tuning = this.raw.tuning && typeof this.raw.tuning === 'object' ? this.raw.tuning : {};
     /** standIn memo: chess id → composed 补位 record | null */
     this._standIns = new Map();
+    /** plannableBondIds memo (预约盟约, g.bondPlan) */
+    this._plannableBonds = null;
   }
 
   /**
@@ -217,6 +227,24 @@ export class GameData {
     return this._fusedItems;
   }
   bond(id) { return own(this._bonds, id); }
+
+  /**
+   * 预约盟约（移植自参考版）：可以「预约」的盟约 = 所有**核心盟约**（`isCore === true`）。
+   *
+   * 为什么只算核心盟约：预约是「这一局我打算走哪个核心」，而 精准 / 迅捷 那些特质盟约是
+   * 顺带叠出来的，不是可以「打算」的目标。数据顺序（identifier）排列并冻结，三次调用返回同一个数组。
+   * @returns {readonly string[]}
+   */
+  plannableBondIds() {
+    if (!this._plannableBonds) this._plannableBonds = Object.freeze(this.bondIds.filter((id) => this.bond(id)?.isCore === true));
+    return this._plannableBonds;
+  }
+
+  /** @param {unknown} bondId @returns {boolean} bondId 是不是 plannableBondIds() 之一（g.bondPlan 的校验） */
+  bondPlannable(bondId) {
+    return typeof bondId === 'string' && this.plannableBondIds().includes(bondId);
+  }
+
   band(id) { return own(this.raw.bands, id); }
   garrison(id) { return own(this.raw.garrisons, id); }
   effect(id) { return own(this.raw.effects, id); }
@@ -323,7 +351,11 @@ export class GameData {
     const extra = Object.values(this.raw.bands || {}).filter(b => b.effectRef && ids.includes(b.effectRef)).map(b => b.bandId);
     return extra.length ? [...ids, ...extra] : ids;
   }
-  get defaultBandId() { return typeof this.economy.defaultBandId === 'string' ? this.economy.defaultBandId : DEFAULTS.defaultBandId; }
+  get defaultBandId() {
+    const id = typeof this.economy.defaultBandId === 'string' ? this.economy.defaultBandId : DEFAULTS.defaultBandId;
+    if (!this.disableDuckLord || id !== 'band_ducklord') return id;
+    return this.bandAllowed(DEFAULTS.defaultBandId) ? DEFAULTS.defaultBandId : this.bandIds()[0] ?? DEFAULTS.defaultBandId;
+  }
   get defaultStartLp() { return posIntOr(this.economy.defaultStartLp, DEFAULTS.defaultStartLp); }
 
   rewardOffer() {
@@ -480,9 +512,20 @@ export class GameData {
     };
   }
 
-  /** Enemy multipliers of round r = the official table (baseEnemyScale; no custom multiplier). */
+  /**
+   * Enemy multipliers of round r.
+   *
+   * `echoScaleOf` is the only extension point: 「深渊回响」(DESIGN-ABYSS.md) installs it on a deepecho room's own
+   * GameData instance to synthesise the rounds past the official table (which stops at R15 — `baseEnemyScale` answers
+   * `hpMul: 1` there, so a dive round would be as weak as R1). Every other match leaves it null and takes exactly the
+   * official values it always took.
+   * @type {null | ((round: number, official: { hpMul: number, atkMul: number, speedMul: number }) => any)}
+   */
+  echoScaleOf = null;
+
   enemyScale(r) {
-    return this.baseEnemyScale(r);
+    const official = this.baseEnemyScale(r);
+    return this.echoScaleOf ? this.echoScaleOf(r, official) : official;
   }
 
   timer(key) {
@@ -585,18 +628,56 @@ export class GameData {
       skipsPerPlayer: Number.isInteger(b.skipsPerPlayer) && b.skipsPerPlayer >= 0 ? b.skipsPerPlayer : DEFAULTS.bandDraft.skipsPerPlayer,
       // a strategy this mode offers: the configured one, else the default band, else the mode's first (GitHub #1048:
       // 规程's data named 盟约's band_bldsk, which 规程 does not have)
-      timeoutBandId: [b.timeoutBandId, this.defaultBandId].find((id) => typeof id === 'string' && this.bandAllowed(id)) ?? this.bandIds()[0] ?? this.defaultBandId,
+      // 本服：「禁用鸭爵策略」打开时，休整期的超时策略也不能是鸭爵（与 allowedBands 的前端过滤同一规则）。
+      timeoutBandId: [b.timeoutBandId, this.defaultBandId, ...this.bandIds()].find((id) => typeof id === 'string'
+        && this.bandAllowed(id) && !(this.disableDuckLord && id === 'band_ducklord')) ?? this.defaultBandId,
     };
   }
 
-  /** Bosses weights for the boss round / hidden round. */
+  /**
+   * The wave template of `bossId` in any round of the current mode (first round that names it), or null.
+   * 深潜会把别的版本的基础 boss 并进 `raw.bosses` / 权重，并补齐对应模板（2026-12-28 起全版本 BOSS 模板
+   * 都会由 crossVersionBosses 合并）；当前模式的 `rounds[*].bossTemplates` 里没有它的模板时仍不能当首领，
+   * 否则只能回退成别的 boss 的模板。
+   */
+  bossTemplateFor(bossId) {
+    if (typeof bossId !== 'string' || !bossId) return null;
+    const rounds = this.mode && this.mode.rounds;
+    if (!rounds || typeof rounds !== 'object') return null;
+    for (const rc of Object.values(rounds)) {
+      const t = rc && rc.bossTemplates && typeof rc.bossTemplates === 'object' ? rc.bossTemplates[bossId] : null;
+      if (typeof t === 'string' && t && this.wave(t)) return t;
+    }
+    return null;
+  }
+
+  /** Whether any round of the current mode has a usable boss template for `bossId`. */
+  hasBossTemplate(bossId) {
+    return !!this.bossTemplateFor(bossId);
+  }
+
+  /**
+   * Bosses weights for the boss round / hidden round.
+   * 只返回当前模式回合确实配了 boss 模板的首领（模式完全没写 bossTemplates 的老/特殊数据保持原表）：
+   * 深潜跨版本合并进来的基础 boss（boss_5 等）没有模板，抽到它会让面板显示一只、波次回退成另一只
+   * （2026-12-23 玩家：第 14 回合敌方情报显示的首领与实际打的对不上 / 看不到 boss）。
+   */
   bossWeights(hidden = false) {
     const w = hidden ? this.mode.hiddenBossWeights : this.mode.bossWeights;
-    return w && typeof w === 'object' ? Object.entries(w).filter(([id, v]) => this.boss(id) && Number(v) > 0) : [];
+    if (!w || typeof w !== 'object') return [];
+    const entries = Object.entries(w).filter(([id, v]) => this.boss(id) && Number(v) > 0);
+    const rounds = this.mode && this.mode.rounds;
+    const hasAnyTemplates = rounds && typeof rounds === 'object'
+      && Object.values(rounds).some((rc) => rc && rc.bossTemplates && typeof rc.bossTemplates === 'object'
+        && Object.keys(rc.bossTemplates).length > 0);
+    return hasAnyTemplates ? entries.filter(([id]) => this.hasBossTemplate(id)) : entries;
   }
 
   /** Band usable in this mode type. */
   bandAllowed(bandId) {
+    // 赛事房禁用策略（Match 构造函数写入；普通房没有这个字段 → 行为不变）
+    if (this.tournamentBannedBands && this.tournamentBannedBands.has(bandId)) return false;
+    if (this.disableDuckLord && bandId === 'band_ducklord') return false;
     const b = this.band(bandId);
     if (!b) return false;
     // 规程 turns a band off per mode (bands.json inactiveModeIds: 30 strategies are not offered in 极速模拟)
@@ -639,7 +720,7 @@ export class GameData {
    * deployable summons (tokens.json `placeable`: 医疗探机, 诅咒娃娃, 海嗣, 狼群, 流形, 爬行号·防护单元; user playtest #6)
    * that the chess makes under `loadout` ({ skillIndex } from shared/protocol.js resolveLoadout; absent ⇒ its default
    * skill): the owner variant's `sources` (`bySkill[skillIndex]` for a non-default skill) name a talent or a skill —
-   * 赫默 / 巫恋 on S1 make no drone / doll. `count` = the summon's deploy limit (PRTS 卫戍协议/帮助 "根据召唤物部署数量
+   * 赫默 / 巫恋 on S1 make no drone / doll. `count` = the summon's deploy limit (PRTS Stronghold-Protocol/帮助 "根据召唤物部署数量
    * 上限（非初始持有量），发送等量召唤物至手牌区": 凯瑟琳 2 of her 3 devices).
    */
   placeableTokens(chessId, loadout = null) {

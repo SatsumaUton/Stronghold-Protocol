@@ -14,8 +14,10 @@
 // UI selection logic: test/ui/watch-bonds.test.js; on screen: test/ui/watch-bonds.e2e.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { PHASE, BOND_LAYER_CAP } from '../../shared/constants.js';
 import { bondsWithGains, computeBonds } from '../../server/match/bondsMeta.js';
+import { attachLiveBondLayers, liveBondLayers, FieldRunner } from '../../server/match/fields.js';
 import { createBattleRunner } from '../../public/js/battle/runner.js';
 import { createStore, initialState } from '../../public/js/store.js';
 import * as specMod from '../../server/sim/spec.js';
@@ -324,7 +326,9 @@ for (const elite of [false, true]) test(`runner: watched ${elite ? 'elite' : 'no
   for (const pid of ['p_0', 'p_1']) assert.deepEqual(h.m.handle(pid, { t: 'g.ready', ready: true }), { ok: true });
   h.runToPhase(PHASE.COMBAT, 1);
   const ownStart = structuredClone(h.lastTo('p_0', 'b.start'));
+  // 2026-11-07: watching a teammate while the own battle runs is allowed (the own battle keeps running off screen)
   assert.deepEqual(h.m.handle('p_0', { t: 'g.watch', fieldId: 'n:p_1' }), { ok: true });
+  assert.deepEqual(h.m.handle('p_0', { t: 'g.watch', fieldId: 'n:p_0' }), { ok: true });
   assert.deepEqual(h.m.handle('s_spec', { t: 'g.watch', fieldId: 'n:p_1' }), { ok: true });
   const start = JSON.parse(JSON.stringify(h.lastTo('s_spec', 'b.start')));
   assert.deepEqual([start.watch, start.authoritative, start.elapsed], [true, false, 0]);
@@ -366,4 +370,62 @@ for (const elite of [false, true]) test(`runner: watched ${elite ? 'elite' : 'no
   r.net.emit('b.start', start);
   await r.settle();
   assertHuang(ownerBoard(r.store.get().match.field, 'p_1', r.runner.ownerOps('p_1')));
+});
+
+test('server-run combat streams live bond layers with b.snap (the tournament rooms\' strip)', () => {
+  // A server-run field's battle is the only source: compare the live copy against the battle input's start, like the
+  // client runner's noteLayers, so hidden starting counts and noStack bonds never surface.
+  const battle = {
+    players: [
+      { playerId: 'p_0', input: { bonds: { yanShip: { layers: 10 }, sargonShip: { layers: 0 } } } },
+      { playerId: 'p_1', input: { bonds: { yanShip: { layers: 4 } } } },
+    ],
+    getPlayer(id) {
+      if (id === 'p_0') return { bonds: { yanShip: { layers: 14 }, sargonShip: { layers: 0 }, kjeragShip: { layers: 2 } } };
+      if (id === 'p_1') return { bonds: { yanShip: { layers: 4 } } };
+      return null;
+    },
+    tempLayersSnapshot: () => ({ p_0: { yanShip: 3 } }),
+  };
+  assert.deepEqual(liveBondLayers(battle), { p_0: { yanShip: 14, kjeragShip: 2 } }, 'only bonds that grew past the start');
+  const frame = attachLiveBondLayers(battle, { t: 0, units: [] });
+  assert.deepEqual(frame.bondLayers, { p_0: { yanShip: 14, kjeragShip: 2 } });
+  assert.deepEqual(frame.bondTempLayers, { p_0: { yanShip: 3 } });
+  assert.equal(attachLiveBondLayers(null, frame), frame, 'no battle: the frame is untouched');
+  // 战斗结束后服务端视图已经带上 pendingLayerGains；live 只增不减，客户端取两者较大值（watchBonds.withLiveLayers）。
+  assert.ok(bondsWithGains(computeBonds(gdOf(), { board: new Map(), hand: [], layers: { yanShip: 14 } }), { yanShip: 2 }).yanShip.layers >= 14);
+});
+
+test('FieldRunner._emit attaches the live bond layers to every b.snap of a server-run field', () => {
+  const battle = {
+    finished: false,
+    maxBattleTime: 60,
+    time: 12,
+    players: [{ playerId: 'p', input: { bonds: { yanShip: { layers: 10 } } } }],
+    getPlayer: () => ({ bonds: { yanShip: { layers: 13 } } }),
+    tempLayersSnapshot: () => ({}),
+    snapshot: () => ({ t: 12, units: [] }),
+    drainEvents: () => [],
+  };
+  const frames = [];
+  // fieldViewers: 这个战场要发给谁（_emit 用 watchersOf + 延迟观战的 buffered 观战者）
+  const m = { sched: { now: () => 0, instant: true }, reportError() {}, watchersOf: () => ['p'], fieldViewers: () => ['p'], sendTo: (_pid, msg) => frames.push(msg) };
+  const f = { fieldId: 'n:p', kind: 'normal', players: ['p'], battle, live: true };
+  const runner = new FieldRunner(m, [f], { onDone() {} });
+  runner._emit(f);
+  const snap = frames.find((x) => x.t === 'b.snap');
+  assert.ok(snap, 'a snapshot is streamed to the field\'s watcher');
+  assert.deepEqual(snap.bondLayers, { p: { yanShip: 13 } }, 'the strip\'s live numbers travel with it');
+});
+
+test('server-run live layers are wired: FieldRunner snapshots, the first m.field snapshot and the client strip', () => {
+  const read = (rel) => readFileSync(new URL(`../../${rel}`, import.meta.url), 'utf8');
+  const fieldsSrc = read('server/match/fields.js');
+  assert.match(fieldsSrc, /export function liveBondLayers/, 'the shared helper');
+  assert.match(fieldsSrc, /attachLiveBondLayers\(f\.battle, snapFrame\(/, 'every streamed snapshot of a server-run battle carries them');
+  const watchSrc = read('server/match/match/watch.js');
+  assert.match(watchSrc, /attachLiveBondLayers\(f\.battle, snapFrame\(/, 'the first snapshot after entering/watching a field too');
+  const gameSrc = read('public/js/screens/game.js');
+  assert.match(gameSrc, /s\.match\.liveBonds/, 'the client keeps the server feed');
+  assert.match(gameSrc, /bondLayers: stripLive/, 'the bond strip reads it when there is no local simulation');
 });

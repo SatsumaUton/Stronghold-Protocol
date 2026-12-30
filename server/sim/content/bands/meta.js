@@ -479,8 +479,15 @@ const notOwn = (s) => !s || s.tag === 'bounty' || s.tag === 'duck';
  * (`routes[routeIndex]`) starts at the lower gate (gateOf; `leader`: a boss / hidden field's rows). The 鸭爵 enemy is one
  * per call, drawn with `typeRng` (the player's own stream; default `rng`). `side` ('L' | 'R', a pair boss field) limits
  * the draw to the units whose route ends on that half.
+ *
+ * 鸭爵叠加（本服新增，2026-10-27 维护者要求「补抽」）：`exclude` 是一组已经被别的持有者选走的槽位
+ * （`${action}#${k}`）。传入时这些槽位**不参与本次抽取**，于是这一路抽到的每一个都落在「还没被换过的敌人」上，
+ * 不会因为撞车而白白浪费一次抽取。
+ *
+ * ⚠ `exclude` 为空/未传时，`rng.shuffle(ok)` 的输入与上游逐字相同，随机流的消耗顺序也完全一致 ——
+ *   不叠加（只有 1 个持有者）时行为与上游**一字不差**，这是硬约束（见 duckGlobal 的注释）。
  */
-export function duckPicks(gd, rng, base, p, { routes = null, side = null, leader = false, typeRng = rng } = {}) {
+export function duckPicks(gd, rng, base, p, { routes = null, side = null, leader = false, typeRng = rng, exclude = null } = {}) {
   const ducks = list(p.enemylist).filter((k) => gd.enemy(k));
   if (!ducks.length || !Array.isArray(base)) return [];
   const lo = Math.max(0, int(p.min, 0)), hi = Math.max(lo, int(p.max, lo));
@@ -514,7 +521,7 @@ export function duckPicks(gd, rng, base, p, { routes = null, side = null, leader
   flat.sort((a, b) => a.t - b.t || a.i - b.i || a.k - b.k);
   const w0 = num(p.minweight, 0), w1 = num(p.maxweight, 1);
   const n = flat.length;
-  const ok = flat.filter((f, j) => {
+  let ok = flat.filter((f, j) => {
     const s = base[f.i];
     const e = gd.enemy(s.enemyKey);
     const frac = n > 1 ? j / (n - 1) : 0;
@@ -522,10 +529,61 @@ export function duckPicks(gd, rng, base, p, { routes = null, side = null, leader
     return !s.tag && s.countInTotal !== false && e && e.rank !== 'BOSS' && !e.notCountInTotal && e.stats?.motion !== 'FLY'
       && frac >= w0 - 1e-9 && frac <= w1 + 1e-9 && gateOf(route?.start, leader) === 'lower';
   });
+  // 叠加时把已被别人选走的槽位剔除，让这一路的 want 个全都落在新目标上（补抽）。
+  // 只在真的传了 exclude 时才做，保证不叠加时与上游逐字相同。
+  if (exclude && exclude.size) {
+    ok = ok.filter((f) => !exclude.has(`${f.action}#${f.k}`));
+  }
   const picked = rng.shuffle(ok).slice(0, want);
   if (!picked.length) return [];
   const enemyKey = typeRng.pick(ducks);
   return picked.map((f) => ({ action: f.action, k: f.k, enemyKey }));
+}
+
+/**
+ * 本回合可被鸭爵替换的槽位总数（`${action}#${k}` 的数组），不消耗随机流。
+ *
+ * 叠加时用来判断「还有没有能换的」：全部被换过之后就应该停止触发，
+ * 而不是让后面每个持有者都空跑一次抽取（那会白白消耗随机流、日志也难看）。
+ *
+ * 与 duckPicks 的候选过滤条件完全一致（同一份 ok 规则），所以两者永远同步。
+ */
+export function duckCandidates(gd, base, p, { routes = null, side = null } = {}) {
+  const ducks = list(p.enemylist).filter((k) => gd.enemy(k));
+  if (!ducks.length || !Array.isArray(base)) return [];
+  const half = side === 'L' || side === 'R';
+  const onHalf = (s) => {
+    if (!half) return true;
+    const r = Array.isArray(routes) ? routes[s.routeIndex] : null;
+    const c = r && Array.isArray(r.end) ? Number(r.end[1]) : NaN;
+    return side === 'R' ? c > BOSS_MID_COL : c < BOSS_MID_COL;
+  };
+  const flat = [];
+  const seen = new Map();
+  let pos = -1;
+  for (let i = 0; i < base.length; i++) {
+    const s = base[i];
+    if (notOwn(s)) continue;
+    pos++;
+    const action = unitAction(s, pos);
+    const cnt = Math.max(1, int(s.count, 1));
+    const k0 = seen.get(action) ?? 0;
+    seen.set(action, k0 + cnt);
+    if (!onHalf(s) || s.tag === 'boss' || s.tag === 'part') continue;
+    for (let k = 0; k < cnt; k++) flat.push({ i, action, k: k0 + k, t: num(s.time, 0) + k * num(s.interval, 0) });
+  }
+  flat.sort((a, b) => a.t - b.t || a.i - b.i || a.k - b.k);
+  const w0 = num(p.minweight, 0), w1 = num(p.maxweight, 1);
+  const n = flat.length;
+  return flat
+    .filter((f, j) => {
+      const s = base[f.i];
+      const e = gd.enemy(s.enemyKey);
+      const frac = n > 1 ? j / (n - 1) : 0;
+      return !s.tag && s.countInTotal !== false && e && e.rank !== 'BOSS' && !e.notCountInTotal && e.stats?.motion !== 'FLY'
+        && frac >= w0 - 1e-9 && frac <= w1 + 1e-9;
+    })
+    .map((f) => `${f.action}#${f.k}`);
 }
 
 /**
@@ -577,17 +635,49 @@ export function duckReplace(ctx, spawns, p, ownerPlayerId, { routes = null, side
 const duckGlobal = {
   onBattleStart(ctx, ev) {
     if (!ev || !DUCK_KINDS.has(ev.kind) || !Array.isArray(ev.spawns)) return;
-    const holder = [ctx, ...ctx.teammates()].find(t => duckParams(t.bandId(), t.commandEffectId));
-    if (!holder) return;
-    const p = duckParams(holder.bandId(), holder.commandEffectId);
+    const holders = [ctx, ...ctx.teammates()].filter((t) => duckParams(t.bandId(), t.commandEffectId));
+    if (!holders.length) return;
+    const p = duckParams(holders[0].bandId(), holders[0].commandEffectId);
     if (!p || ctx.round < int(p.round, 1)) return;
+    // 鸭爵叠加（本服新增，实验性开关 stackDuckLord）：上游取第一个持有者，多个队友选鸭爵也只算 1 份。
+    // 开关打开时每个持有者各抽一份，用各自的随机流（带持有者序号），合并后统一去重 —— 同一只敌人只换一次。
+    // 只有一个持有者时走下面同一条路，随机流与上游逐字相同（`duck:<round>`），行为完全不变。
+    const stack = ctx.gd.stackDuckLord === true && holders.length > 1;
     // one draw per round for every player (GitHub #839): its own stream from the match seed — no player's meta stream,
     // the same in the stats preview and the bot rehearsals — on the wave before the player's bounties (ev.waveSpawns);
     // the kind from the player's own stream
+    //
+    // 第 0 路必须与上游逐字相同（`duck:<round>`），否则叠加会偏离「单人时的抽取结果」。第 1 路起才加序号。
     const seeded = typeof ctx.seedFor === 'function';
-    const rng = seeded ? createRng(ctx.seedFor(`duck:${ctx.round}`)) : ctx.rng;
-    const typeRng = seeded ? createRng(ctx.seedFor(`duck:${ctx.round}:${ctx.playerId}`)) : rng;
-    duckReplace(ctx, ev.spawns, p, ctx.playerId, { routes: ev.routes, side: ev.side, leader: ev.kind !== 'normal', base: ev.waveSpawns, rng, typeRng });
+    const streamOf = (i) => (i === 0 ? `duck:${ctx.round}` : `duck:${ctx.round}:${stack ? i : 0}`);
+    const rngFor = (i) => (seeded ? createRng(ctx.seedFor(streamOf(i))) : ctx.rng);
+    const typeRngFor = (i) => (seeded ? createRng(ctx.seedFor(`${streamOf(i)}:${ctx.playerId}`)) : rngFor(i));
+    if (!stack) {
+      duckReplace(ctx, ev.spawns, p, ctx.playerId, { routes: ev.routes, side: ev.side, leader: ev.kind !== 'normal', base: ev.waveSpawns, rng: rngFor(0), typeRng: typeRngFor(0) });
+      return;
+    }
+    const base = Array.isArray(ev.waveSpawns) ? ev.waveSpawns : ev.spawns.filter((s) => !notOwn(s));
+    const bySlot = new Map();
+    // 第 0 路就是上游那一路（`duck:<round>`）：它单独决定了「至少换这么多」，保证叠加永远不弱于不叠加。
+    //
+    // ★ 「补抽」（维护者 2026-10-27）：后一路抽取时把已选槽位传给 duckPicks，让它的 want 个
+    //   全都落在**还没被换过的敌人**上，而不是撞到已选的就跳过。
+    //   改前：20 人叠加时有 33% 的抽取因为撞车被浪费（实测 20 路抽 21 次只落下 14 个不同槽位）。
+    //   改后：每人次的抽取都有效，覆盖数提升到 min(总抽取次数, 候选池大小)。
+    //   第 0 路不传 exclude，随机流与上游逐字相同（单持有者时行为不变）。
+    //
+    // ★ 「耗尽即停」（维护者要求）：「如果已经没有怪可以变了就停止触发效果」。
+    //   候选池被换完之后，后面的持有者**不再抽取** —— 既不做无意义的随机、也不产生空转。
+    const candidates = duckCandidates(ctx.gd, base, p, { routes: ev.routes, side: ev.side });
+    for (let i = 0; i < holders.length; i++) {
+      if (bySlot.size >= candidates.length) break;   // 没有可换的了，停止触发
+      const taken = i === 0 ? null : new Set(bySlot.keys());
+      for (const pk of duckPicks(ctx.gd, rngFor(i), base, p, { routes: ev.routes, side: ev.side, leader: ev.kind !== 'normal', typeRng: typeRngFor(i), exclude: taken })) {
+        const slot = `${pk.action}#${pk.k}`;
+        if (!bySlot.has(slot)) bySlot.set(slot, pk);
+      }
+    }
+    applyDuckPicks(ev.spawns, [...bySlot.values()], ctx.playerId);
   },
 };
 

@@ -2,6 +2,8 @@
 // every grid in the owner's row (UP/DOWN) or column (LEFT/RIGHT). WithEdgeBehaviour offsets
 // the visible pieces 0.4 in the deploy direction, chooses vertical art by camera side, and
 // adds caps on invalid neighbouring tiles. Source/root are controllers, not one-shot casts.
+import { skinEffectFor } from './skinfx.js';
+
 export const YU_WALL_SOURCE = 'yu_skill3_range_01_source';
 const lc = (key) => typeof key === 'string' ? key.toLowerCase() : null;
 const fields = (def, name) => def?.nodes?.flatMap((n) => n.behaviours || []).find((b) => b.class === name && b.enabled !== false)?.fields;
@@ -38,8 +40,9 @@ export function yuWallLayout(v, rect, cfg, cameraX = 10) {
 
 /** A skill-held composite handle, including asynchronous prefab loads and owner removal. */
 export class YuWall {
-  constructor(w, owner) {
-    this.w = w; this.owner = owner; this.key = YU_WALL_SOURCE; this.alive = true;
+  constructor(w, owner, { skinKey = null } = {}) {
+    this.w = w; this.owner = owner; this.key = YU_WALL_SOURCE; this.skinKey = skinKey;
+    this.alive = true;
     this.parts = []; this.started = false; this.at = w.ofx.time; this.next = this.at;
     // Placement is fixed at cast, even if the owner later moves.
     this.origin = { x: owner.x, y: owner.y, dir: owner.dir };
@@ -51,9 +54,14 @@ export class YuWall {
     if (!this.alive) return;
     if (!this.w.ofx.active || this.owner.destroyed || this.owner.alive === false) { this.stop(); return; }
     const ofx = this.w.ofx;
-    const source = fields(ofx.lib.def(this.key), 'YuS3EffectBehaviour');
+    const useSkin = (key) => {
+      if (!key) return key;
+      const alt = skinEffectFor(this.w.skinFx, this.skinKey, key);
+      return alt && ofx.lib.has(alt) ? alt : key;
+    };
+    const source = fields(ofx.lib.def(useSkin(this.key)), 'YuS3EffectBehaviour');
     const rootKey = lc(source?._effectEachGrid);
-    const cfg = fields(ofx.lib.def(rootKey), 'YuS3EffectWithEdgeBehaviour');
+    const cfg = fields(ofx.lib.def(useSkin(rootKey)), 'YuS3EffectWithEdgeBehaviour');
     if (!cfg || !this.rect) return; // remain pending while recursive preloading completes
     if (!this.started) {
       this.started = true;

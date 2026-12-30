@@ -105,14 +105,25 @@ export class PlayerViews {
     return out;
   }
 
+  /**
+   * 挂机移出警告：下一回合备战结束仍没有实质操作就会被移出（参考版口径，维护者 2026-11-06 补齐移植）。
+   * 与 `_checkIdle` 的判定同源：差一回合时给客户端一条常驻提示，而不是只弹一次几秒就消失的 toast。
+   */
+  afkWarned() {
+    // 与 _checkIdle 同一个口径：深渊回响的生效回合数比普通房宽（Match._afkLimit）
+    const limit = typeof this.m._afkLimit === 'function' ? this.m._afkLimit() : this.m.afkRemoveRounds;
+    return limit > 1 && !this.isBot && !this.left && !this.botControlled && !this.afkActed && this.afkRounds >= limit - 1;
+  }
+
   privateView() {
-    const slots = this.shop.slots.map((s) => (s ? { kind: s.kind, id: s.id, price: this.priceOf(s), basePrice: s.basePrice, sold: !!s.sold, frozen: !!s.frozen } : null));
-    const offer = this.offers[0] || null;
+    const slots = this.shop.slots.map((s) => (s ? { kind: s.kind, id: s.id, price: this.priceOf(s), basePrice: s.basePrice, sold: !!s.sold, frozen: !!s.frozen } : null));    const offer = this.offers[0] || null;
     const free = this.shop.freeRefreshes > 0;
     const board = [];
     for (const { r, c, piece } of boardOrder(this.board)) board.push(this.pieceView(piece, [r, c]));
     // a boss round's prep: the partner's board on its half of the boss field (Match.bossMateView, item 51)
     const bossMate = typeof this.m.bossMateView === 'function' ? this.m.bossMateView(this) : null;
+    const echoPanelOpen = this.m.echoVariant === 'deepecho'
+      && typeof this.m._echoChoiceOpen === 'function' && this.m._echoChoiceOpen() === true;
     return {
       t: 'm.private',
       playerId: this.playerId,
@@ -120,11 +131,23 @@ export class PlayerViews {
       seat: this.seat,
       alive: this.alive,
       lp: this.lp,
+      pendingDeath: this.pendingDeath === true,
+      revived: this.revived === true,
+      ...(this.revivalUnavailableReason ? { revivalUnavailableReason: this.revivalUnavailableReason } : {}),
       funds: this.funds,
       bandId: this.bandId,
       ...(this.command ? { command: commandView(this), commandDraft: commandDraftView(this) } : {}),
       ready: this.ready,
-      canReady: this.alive && !this.tempBlocksReady && !this.personalChoice && !this.commandDrafts.length && this.m.phase === PHASE.PREP,
+      echoPanelOpen,
+      canReady: this.alive && !this.tempBlocksReady && !this.personalChoice && !this.commandDrafts.length
+        && !echoPanelOpen && this.m.phase === PHASE.PREP,
+      afkWarn: this.afkWarned(),
+      // 「盟约投影」每人各自选（维护者 2026-11-07）：自己已经选过哪一项（候选索引；= 候选数表示放弃）
+      projectionPick: (() => {
+        const box = this.m && this.m.echoProjectionOffer;
+        if (!box || box.round !== this.m.round || !(box.picks instanceof Map)) return null;
+        return box.picks.has(this.playerId) ? box.picks.get(this.playerId) : null;
+      })(),
       personalChoice: this.personalChoice ? {
         id: this.personalChoice.id,
         round: this.personalChoice.round,
@@ -135,17 +158,19 @@ export class PlayerViews {
         level: this.shop.level,
         maxLevel: this.gd.maxShopLevel,
         upgradePrice: this.shop.level >= this.gd.maxShopLevel ? 0 : this.shop.upgradePrice,
-        refreshPrice: free ? 0 : this.gd.refreshPrice,
+        // 深潜 16 层后刷新价随深度上涨（深渊通胀）+ 诅咒通胀：这里必须发**实际价格**，
+        // 否则按钮显示 1、服务端收 2，玩家满资金点下去却提示「资金不足」（维护者 2026-11-05 实测）。
+        refreshPrice: free ? 0 : Math.max(0, Math.round(this.gd.refreshPrice * this._refreshPriceMul())),
         freeRefreshes: this.shop.freeRefreshes,
         frozen: this.shop.frozen,
+        // 上游 0.4.1：画布商店按 refreshSeq 播放整行刷新动画；特殊刷新（佩佩升级/助力排队）
+        // 用 specialRefresh / specialRefreshArmed 表示「本行是特殊状态」「还有充能未用」。
         refreshSeq: Number(this.shop.refreshSeq) || 0,
         specialRefresh: !!this.shop.specialRefresh,
-        // A charge that is waiting for its roll, from either source: 佩佩's armed count (one per 2/4/6 upgrade,
-        // specialRefreshCharges), or a garrison's queued bondRefresh. Boolean in the view: the button shows
-        // its special state while AT LEAST one charge is pending. A 指挥 refresh does not spend bondRefresh and
-        // does not set specialRefresh [ASSUMED], so a queued charge stays armed and the row stays ordinary.
         specialRefreshArmed: (Number(this.shop.specialRefreshCharges) || 0) > 0
           || (Array.isArray(this.shop.bondRefresh) && this.shop.bondRefresh.length > 0),
+        // Empty slots carry no kind. The server knows whether each slot belongs to the operator
+        // or equipment column, so the shop can keep an unopened equipment slot on its own side.
         layout: { ...(this.shop.layout || this.gd.shopSlots(this.shop.level)) },
         slots,
         // `source` 'merge' = the promotion reward (晋升奖励); any other offer (a strategy, an item, a 特质) carries the
@@ -154,6 +179,8 @@ export class PlayerViews {
       },
       hand: this.hand.map((p) => (p ? this.pieceView(p) : null)),
       temp: (this.equipHand ? this.temp.slice(0, this.gd.tempSize) : this.temp).map((p) => (p ? this.pieceView(p) : null)),
+      // 深渊工坊可分解的手牌/临时栏装备（2026-12-27，仅深潜房间下发，普通房间键集不变）
+      ...(this.m.echoVariant === 'deepecho' ? { echoSalvage: this.m._echoWorkshopSalvageView?.(this) || [] } : {}),
       ...(this.equipHand ? { stashCount: this.tempPieces().length } : {}),
       board,
       // 「同盟盟约速查」浮窗（PR #922 批注）：自己的场上干员，供该浮窗使用。刻意按观众裁剪——m.public 是一条面向

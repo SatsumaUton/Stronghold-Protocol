@@ -25,7 +25,7 @@
 // Updates are immutable at the top level: `set` shallow-merges a patch object, `patch(key, obj)`
 // shallow-merges into one nested object. Subscribers are notified synchronously.
 
-import { useLayoutEffect, useReducer, useRef } from '../vendor/hooks.module.js';
+import { useLayoutEffect, useReducer, useRef } from '../vendor/hooks.module.v2.js';
 import { PHASE } from '../../shared/constants.js';
 import { t } from '../../shared/i18n.js';
 
@@ -77,12 +77,12 @@ export function createStore(initial) {
 }
 
 /** Fresh (empty) match slice. */
-export const emptyMatch = () => ({ public: null, private: null, field: null, result: null, battle: null, peek: null });
+export const emptyMatch = () => ({ public: null, private: null, field: null, result: null, battle: null, peek: null, liveBonds: null });
 
 /** Initial app state (exported for tests and resets). */
 export const initialState = Object.freeze({
   connection: { status: 'idle', ping: null, attempt: 0, retryAt: 0, lastError: null, everOnline: false },
-  me: { playerId: null, name: '', token: null },
+  me: { playerId: null, name: '', tag: null, token: null, tournamentCaptain: false },
   content: null,
   // how many unofficial plugins the server has (DESIGN §32 P1a: /healthz or welcome `content.plugins`; content.js)
   installedPlugins: 0,
@@ -92,6 +92,16 @@ export const initialState = Object.freeze({
   room: null,
   // welcome.testMode (DESIGN §34.8). The server omits the key when the switch is off; the client cannot set it.
   testMode: false,
+  // 本服：welcome.adminTools —— 三道门（身份 + 权限 + 验码）**同时通过**时服务端才下发 true。
+  // 用它决定「要不要创建管理员工具面板」；前端无法自行置真，改这里也没用（服务端仍会拒绝 g.test）。
+  adminTools: false,
+  // 本服：三道门各自的真实状态（服务端下发，前端不猜）
+  adminId: false,      // 身份门：是 owner/admin 账号
+  gameTool: false,     // 权限门：这个管理员账号有 tools.game 权限（owner 恒真）
+  adminCode: false,    // 验码门：这次连接带着有效的验码令牌
+  // 账号角色（'owner' / 'admin'；普通玩家为 null）。随 welcome 下发，赛事房据此判断
+  // 「最高管理员才能打开游戏内工具」—— 不依赖 window.__SP_ACCOUNT_ROLE 的异步探测时机。
+  accountRole: null,
   match: emptyMatch(),
   ticker: [],
   emotes: [],
@@ -123,6 +133,10 @@ export function selectRoute(s) {
   if (phase && phase !== PHASE.LOBBY) return 'game';
   if (s.room?.inMatch) return 'game'; // match starting: m.public is on its way
   if (s.room) return 'room';
+  // 已经认下了房间码、正在加入（含跨节点 `?n=` 跳过来的深链）：先显示「正在进入同盟…」，
+  // 不要先闪一格大厅再切进房间 —— 玩家从「公开同盟」进来应该是一步到位。
+  // 加入失败时 main.js 的 schedulePendingJoin 会清掉 pendingJoin，这个状态自然结束。
+  if (s.ui?.pendingJoin) return 'entering';
   return 'lobby';
 }
 
@@ -134,6 +148,10 @@ export function selectRoute(s) {
  * @returns {boolean}
  */
 export function isSpectating(room, playerId) {
+  // 隐身观战（adminWatch，管理员功能）：服务端只把 hiddenWatch 发给本人。
+  // 这种会话既不在 seats 也不在 spectators 里，不认这个标记的话前端会按「普通玩家」
+  // 渲染整个房间 —— 管理员看到的就是「跟平时一样，但点什么都不动」（服务端会拦掉它的 g.*）。
+  if (room && room.hiddenWatch === true) return true;
   return playerId != null && Array.isArray(room?.spectators) && room.spectators.some((s) => s && s.playerId === playerId);
 }
 

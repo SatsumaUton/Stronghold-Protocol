@@ -2,8 +2,8 @@
 // Import stays on this device. Switching calls selectTheme, which paints immediately. 更换主题 opens the official theme
 // screen (screens/themeScreen.js, §37.404), whose 设置主题 applies a theme the same way (uiTheme.js applyThemeChoice).
 
-import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
-import { html, Button, MicroLabel, confirmDialog } from './components.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
+import { Button, Icon, MicroLabel, confirmDialog, html } from './components.js';
 import { t } from '../../../shared/i18n.js';
 import {
   BUILTIN_ID, applyThemeChoice, bootUiThemes, deleteTheme, importThemeFiles, importThemeZip, themeCards, themeStatus,

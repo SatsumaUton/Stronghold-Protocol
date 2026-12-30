@@ -60,8 +60,11 @@ export function cardPoolIds(backups) {
 /**
  * The card candidates of one data set, by charId: every isCardChess record (the elite record's fields when there is one,
  * `golden` true) and then every pool id without one (name and rarity from `backups.diy.operators`, else
- * `backups.units`; the appellation from `backups.units`; `golden` false). The keys are the room's card whitelist
- * (server/lobby.js cardCharIds).
+ * `backups.units`; the appellation from `backups.units`; `golden` true when its unit carries golden art
+ * (`assets.portraitGolden` / `avatarGolden`), else false). `golden` means one thing on every path — the card draws the
+ * operator's E2 art — and ui/seatArt.js cardOperators reads the same unit art the same way, so a 自选-only operator
+ * shows its E2 form in every period's room, never E1 in one room and E2 in another (0.4.2, 莫菲丝). The keys are the
+ * room's card whitelist (server/lobby.js cardCharIds).
  * @param {any} chess the data set's chess.json
  * @param {any} backups the data set's backups.json
  * @returns {Map<string, CardEntry>}
@@ -84,7 +87,9 @@ export function cardEntries(chess, backups) {
     if (out.has(id)) continue;
     const op = own(diyOps, id);
     const unit = own(units, id);
-    out.set(id, { name: op?.name ?? unit?.name, appellation: unit?.appellation ?? '', rarity: op?.rarity ?? unit?.rarity, golden: false });
+    const ua = unit && unit.assets && typeof unit.assets === 'object' ? unit.assets : null;
+    const golden = !!(ua && (ua.portraitGolden || ua.avatarGolden));
+    out.set(id, { name: op?.name ?? unit?.name, appellation: unit?.appellation ?? '', rarity: op?.rarity ?? unit?.rarity, golden });
   }
   return out;
 }

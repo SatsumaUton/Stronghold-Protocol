@@ -35,25 +35,27 @@
 // screen's 局内数值 section draws the same ones for the chosen skill / module, without a live entry (GitHub issue #64).
 
 import { progressLabel } from '../itemProgress.js';
-import { itemText, garrisonText } from './showTags.js';
+import { garrisonText, itemText } from './showTags.js';
 import { BondTimers } from './bondTimers.js';
 import { bondDisplay } from './bondStrip.js';
-import { useEffect, useMemo } from '../../vendor/hooks.module.js';
-import { html, Icon, TierChip, MicroLabel, Button, confirmDialog, useTicker } from './components.js';
-import { OperatorImage, Img, RichText, UnitThumb, BondGlyph, GIcon, diyToken, TokenAvatar } from './gameComponents.js';
-import { attackInterval, rangeGridBox, fmtNum, tileKey, chessLoadout, nextThreshold, bondCountCap, bondTier, bondPhased, briefingBondTip, pieceBondIds, grantedBonds, morphPairings, ownStandIn, standInOf, standInLoadout, standInLabel, standInTip, standInForText, ownDiyRecord, ownDiyPick, diyRecordFor, pickGetter, unitPick, unitCultivation } from './gameLogic.js';
-import { skillIconUrl, skillRecordIconUrl, profIconUrl, subProfIconUrl, itemIconUrl, enemyIconUrl, tokenAvatarUrl, factionIconUrl, uiUrl, moduleTypeIconUrl } from './assetUrls.js';
+import { useEffect, useMemo } from '../../vendor/hooks.module.v2.js';
+import { Button, Icon, MicroLabel, TierChip, confirmDialog, html, useTicker } from './components.js';
+import { BondGlyph, GIcon, Img, OperatorImage, RichText, TokenAvatar, UnitThumb, diyToken } from './gameComponents.js';
+import { confirmDestroy } from './destroyConfirm.js';
+import { attackInterval, bondCountCap, bondTier, bondPhased, briefingBondTip, chessLoadout, diyRecordFor, fmtNum, grantedBonds, isFriendlyEnemyRecord, morphPairings, nextThreshold, ownDiyPick, ownDiyRecord, ownStandIn, pickGetter, pieceBondIds, rangeGridBox, standInForText, standInLabel, standInLoadout, standInOf, standInTip, tileKey, unitCultivation, unitPick } from './gameLogic.js';
+import { enemyIconUrl, factionIconUrl, itemIconUrl, moduleTypeIconUrl, profIconUrl, skillIconUrl, skillRecordIconUrl, subProfIconUrl, tokenAvatarUrl, uiUrl } from './assetUrls.js';
 import { abilityRows } from './abilityLines.js';
 import { data } from '../data.js';
+import { enemyRecord } from './enemyRecords.js';
+import { store, useStore } from '../store.js';
 import { equipmentCapacity } from '../../../shared/itemRules.js';
 import { attackRangeGrid } from '../../../shared/loadoutRecord.js';
 import { SKILL_SUMMON_START_DEPLOY } from '../../../shared/constants.js';
-import { moduleBadge, fullTraitText } from './loadoutModel.js';
-import { t, tc, N_ } from '../../../shared/i18n.js';
+import { fullTraitText, moduleBadge } from './loadoutModel.js';
+import { N_, t, tc } from '../../../shared/i18n.js';
 import { morphSlotPolicy } from '../../../shared/plugins/rules.js';
 import { audio } from '../audio.js';
-import { store } from '../store.js';
-import { skinsStore, ownerSkin } from './skins.js';
+import { ownerSkin, skinsStore } from './skins.js';
 import { settingsStore } from './settingsStore.js';
 import { tokenVariantFor } from './gameLogic/loadout.js';
 import { useSettings } from './settings.js';
@@ -256,6 +258,33 @@ export function MorphGrantLine({ item, off = null, carried = null, mode = 'offic
   </p>`;
 }
 
+/**
+ * 「盟约投影」的效果条目（维护者 2026-11-06）：拿到投影后，场上每个己方干员都算该核心盟约的成员 ——
+ * 卡面上要像变形同构体那样有一条说明：「盟约投影：视为【X】成员」。
+ * 本来不属于该盟约的干员都挂（见 ChessDetail 的 projectedBond）：场上写「生效中」，没上场写「部署后生效」。
+ *
+ * ★ 2026-12-10（维护者：只收掉效果原文）：这条说明不再附上盟约的效果原文 —— 文字与当前档位 /
+ *   策略替换 / 投影自己的 desc 之间的对应关系玩家读起来只会更乱，效果看盟约条即可。
+ *   服务端 `_echoProjectionInfo` 仍照旧给 `desc` / `effectId`（buff 栏 / 已获祝福 / 战斗都在用），
+ *   只是干员卡这里不再渲染。
+ *
+ * ★ 2026-11-30（维护者：整备区的干员在干员信息界面里还有盟约投影的描述，应该没有）：
+ *   ChessDetail 现在**只在场上**给这类干员挂这条说明（`onBoard` 条件回到了调用点）。
+ *   以前商店 / 备战区的卡片也写一行「部署后生效」，但服务端根本不把投影算给没上场的干员
+ *   （match/effectsMeta.js 的 ctx.pieceBonds 按 area 判断），那行说明是假的。
+ *   本组件的 `onBoard` 参数保留：调用方仍可能传 false，角标要写对。
+ * @param {{ projection: any, bondId: string }} props — projection: 公开视图 `echo.projections[playerId]`
+ */
+export function ProjectionLine({ projection, bondId, onBoard = true }) {
+  const bond = data.lookup('bonds', bondId);
+  if (!projection || !bond) return null;
+  // 维护者 2026-11-07 晚：投影不再强制「满档」—— 场上一名干员算一个成员（同名只算一个），
+  // 激活 / 档位按原版人数门槛走，所以这里只说「视为成员」，档位由盟约条自己显示。
+  return html`<p class=${cx('dhint', 'dhint--morph', 'is-worn')} data-projection=${bondId}>
+    <${Icon} name="info" /><span>${t('盟约投影：视为【{bond}】盟约成员', { bond: bond.name })}<span class="dmorph__tag is-on">${onBoard ? t('生效中') : t('部署后生效')}</span></span>
+  </p>`;
+}
+
 /** An equipped item of the card: icon, name, effect — and for 变形同构体 / a bond item its pairing (`carried`: the wearer's items). */
 function ItemRow({ itemId, progress = null, showTag = null, carried = null, off = null, mode = 'official', onUnequip = null, uid = null }) {
   const it = data.lookup('items', itemId);
@@ -275,10 +304,12 @@ function ItemRow({ itemId, progress = null, showTag = null, carried = null, off 
  * @param {{ bondIds: string[], bonds?: any[], onBond?: (bondId: string) => void, off?: Set<string>|null, granted?: string[] }} props —
  *   off: the bonds the mode never activates (gameLogic modeOffBonds): 本局禁用 instead of the count
  */
-export function BondChips({ bondIds, bonds = [], onBond = null, off = null, granted = [] }) {
+export function BondChips({ bondIds, bonds = [], onBond = null, off = null, granted = [], projected = null }) {
   const ids = Array.isArray(bondIds) ? bondIds.filter((b) => typeof b === 'string') : [];
   if (!ids.length) return null;
   const iso = new Set(Array.isArray(granted) ? granted : []);
+  // 盟约投影：只挂在**已部署到场上**的己方干员卡上，角标写「投影」（维护者 2026-11-05）
+  const projId = typeof projected === 'string' && projected ? projected : null;
   const mine = new Map((Array.isArray(bonds) ? bonds : []).filter((b) => b && typeof b.bondId === 'string').map((b) => [b.bondId, b]));
   return html`<div class="dbonds dbonds--top" role="list" aria-label=${t('所属盟约')}>
     ${ids.map((id) => {
@@ -298,7 +329,8 @@ export function BondChips({ bondIds, bonds = [], onBond = null, off = null, gran
       // top member threshold
       const next = nextThreshold(count, th);
       const cap = bondCountCap(th);
-      const isoTag = iso.has(id) ? t('（变形同构体）') : '';
+      const isProj = projId != null && id === projId;
+      const isoTag = isProj ? t('（盟约投影）') : iso.has(id) ? t('（变形同构体）') : '';
       // the count holds 调和's +1 (the server's bond entry says so, DESIGN §21.26)
       const harmonyTag = !isOff && Number.isInteger(e?.harmony) && e.harmony > 0 ? t('（含调和 +{harmony}）', { harmony: e.harmony }) : '';
       const label = isOff ? briefingBondTip(rec?.name || id, 'off')
@@ -307,15 +339,15 @@ export function BondChips({ bondIds, bonds = [], onBond = null, off = null, gran
         ? html`
         <${BondGlyph} bondId=${id} class="dbond__icon" />
         <span class="dbond__name">${rec?.name || id}</span>
-        ${iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
+        ${isProj ? html`<span class="dbond__iso">${t('投影')}</span>` : iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
         <span class="dbond__off">${t('本局禁用')}</span>`
         : html`
         <${BondGlyph} bondId=${id} class="dbond__icon" />
         <span class="dbond__name">${rec?.name || id}</span>
-        ${iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
+        ${isProj ? html`<span class="dbond__iso">${t('投影')}</span>` : iso.has(id) ? html`<span class="dbond__iso">${t('同构')}</span>` : null}
         <span class=${cx('dbond__count', 'num', next == null && count > 0 && 'is-max')}>${count}${cap != null ? html`<small>/${cap}</small>` : null}</span>
         ${th.length ? html`<span class="dbond__tiers" aria-hidden="true">${th.map((_, i) => html`<i key=${i} class=${i < tier ? 'on' : ''}></i>`)}</span>` : null}`;
-      const cls = cx('dbond', active && 'is-active', isOff && 'is-off', rec?.isCore && 'is-core', iso.has(id) && 'is-granted');
+      const cls = cx('dbond', active && 'is-active', isOff && 'is-off', rec?.isCore && 'is-core', (iso.has(id) || isProj) && 'is-granted');
       return onBond
         ? html`<button key=${id} type="button" role="listitem" class=${cls} title=${label} aria-label=${label}
             data-bond=${id} data-granted=${iso.has(id) ? '1' : null} onClick=${() => onBond(id)}>${body}</button>`
@@ -431,7 +463,7 @@ function ItemProgress({ progress }) {
   return label ? html`<p class="ditem__progress">${t('出售干员')} <strong>${label}</strong></p>` : null;
 }
 
-export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bonds, offBonds = null, loadout, onBond, live = null, hint = null, unitItems = null, unitItemProgress = null, unitGarrisonTags = null, standIn = null, diy = null, cultOpts = null, morphMode = 'official', onUnequip = null, ownerId, skin = null }) {
+export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bonds, offBonds = null, loadout, onBond, live = null, hint = null, unitItems = null, unitItemProgress = null, unitGarrisonTags = null, standIn = null, diy = null, cultOpts = null, morphMode = 'official', onUnequip = null, ownerId, skin = null, echo = null, meId = null, watchTarget = null }) {
   const m = data.get('assets');
   const hp = hpOf(live, snapHp);
   // 0.2.0 自选编队: `chess` is then the composed 自选 record (the operator, the slot's tier / price); its skill and module are
@@ -463,9 +495,53 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
   // teammate's unit's UnitInfo items, a bond popup 同构 row's wearer's)
   const carried = piece ? items : (Array.isArray(unitItems) ? unitItems : []);
   const getItem = (id) => data.lookup('items', id);
-  const bondIds = pieceBondIds(c, carried, getItem, morphMode);
+  // 「盟约投影」（维护者 2026-11-05）：投影对所有**已部署到场上**的己方干员生效，
+  // 所以只在棋盘上的干员卡上挂一条徽章（像「变形同构体」那样，角标写「投影」）。
+  // 备战区（手牌第 7 行 / 临时区第 8 行）的干员还没上场，不挂。
+  // `meId` / `echo` / `watchTarget` 由 DetailPanel 从 store 读出传进来 —— 本组件保持纯函数（测试直接调用它）。
+  // 观战 / 前往查看：卡片可能属于**别人**，投影要按那位玩家取（`watchTarget` 由 screens/game.js 按屏幕上的盟约主人发布）
+  // 「盟约投影」：三条同源数据里取第一条拿得到的 ——
+  //   ① `echo.projections[那位玩家]`（每人各自选，2026-11-07：服务端按 playerId 下发）
+  //      自己的卡 = 自己那条；观战队友的卡 = **他**那条（否则看到的内容和对局中玩家不一致）
+  //   ② **本局盟约视图**里 `projected: true` 的那条（服务端给投影那条打的标记，盟约条/面板读的就是它）
+  // ② 是 2026-11-06 加的兜底：卡面这一路读不到前一份时，至少和盟约面板保持一致。
+  const projOwner = ownerId != null ? String(ownerId) : (watchTarget || meId);
+  const projection = (() => {
+    const mine = projOwner != null && echo && echo.projections && typeof echo.projections === 'object' ? echo.projections[projOwner] : null;
+    if (mine && typeof mine.id === 'string') return mine;
+    // bonds 可能是数组（视图）也可能是 { bondId: entry } 的字典，两种都兜住
+    const rows = Array.isArray(bonds) ? bonds : (bonds && typeof bonds === 'object' ? Object.values(bonds) : []);
+    const row = rows.find((x) => x && x.projected === true && (typeof x.bondId === 'string' || typeof x.id === 'string'));
+    if (row) return { id: String(row.bondId || row.id), name: '', desc: '' };
+    return null;
+  })();
+  const projectedId = projection && typeof projection.id === 'string' ? projection.id : null;
+  const onBoard = (() => {
+    const row = Number(piece?.row);
+    if (Number.isInteger(row)) return row >= 9 && row <= 12;
+    if (piece && typeof piece.area === 'string') return piece.area === 'board';
+    return !!unit;
+  })();
+  // 干员**本身就有**这条盟约时不再追加、也不打「投影」角标（维护者 2026-11-05）。
+  // 2026-11-06 维护者确认：投影只对**已部署到场上**的干员生效。
+  // 2026-11-07：不再限定「自己的干员」—— 观战队友时他的干员同样挂着**他**那条投影，
+  // 否则观战看到的内容和对局中玩家自己看到的不一致（玩家反馈）。
+  // ★ 2026-11-07 晚（维护者截图反馈「buff 栏和已获祝福里都有了，干员描述卡片里还是没有」）：
+  //   那一版为了让玩家在买人 / 编队时也看得到自己选的投影，把说明行的 `onBoard` 条件去掉了。
+  // ★ 2026-11-30（维护者：整备区的干员在干员信息界面里还有盟约投影的描述，应该没有）：
+  //   投影的规则是「**场上**己方干员都算它的成员」—— 一个还躺在整备区、这一回合没上场的干员
+  //   在卡面上写着「盟约投影：视为【X】盟约成员」是错的（服务端也已经不把投影算给它了，
+  //   见 match/effectsMeta.js 的 ctx.pieceBonds 与 match/bondsMeta.js 的 membership）。
+  //   现在说明行**重新带上 `onBoard`**：只有场上的干员卡才画这条，和盟约角标（561 行）同一口径。
+  //   想看自己这层选的是哪条投影，buff 栏 / 盟约面板 / 已获祝福里都有，不靠在整备区卡片上写一行假的。
+  const nativelyHas = Array.isArray(c.bonds) && c.bonds.includes(projectedId);
+  const projectedBond = nativelyHas ? null : projectedId;
+  const bondIds = (() => {
+    const list = pieceBondIds(c, carried, getItem, morphMode);
+    return onBoard && projectedBond && !list.includes(projectedBond) ? [...list, projectedBond] : list;
+  })();
   const slotPolicy = morphSlotPolicy(morphMode === 'plus' ? 'plus' : 'official', (it) => !!getItem(typeof it === 'string' ? it : it?.id)?.canGiveBond);
-  const grantedIds = bondIds.filter((b) => !(Array.isArray(c.bonds) && c.bonds.includes(b)));
+  const grantedIds = bondIds.filter((b) => !(Array.isArray(c.bonds) && c.bonds.includes(b)) && b !== projectedBond);
   const sell = Number.isFinite(piece?.sellPrice) ? piece.sellPrice : (c.sellPrice ?? 1);
   const blocks = {};
   blocks.head = html`
@@ -492,7 +568,8 @@ export function ChessDetail({ chess, piece, unit, snapHp, editable, onSell, bond
           <span class="dhead__pos">${body.position === 'MELEE' ? t('近战位') : t('远程位')}</span>
         </div>
         ${hp ? html`<div class="dhp"><i style=${`width:${Math.max(0, Math.min(100, (hp.hp / Math.max(1, hp.max)) * 100))}%`}></i><span class="num">${fmtNum(hp.hp)} / ${fmtNum(hp.max)}</span></div>` : null}
-        <${BondChips} bondIds=${bondIds} bonds=${bonds} off=${offBonds} onBond=${onBond} granted=${grantedIds} />
+        <${BondChips} bondIds=${bondIds} bonds=${bonds} off=${offBonds} onBond=${onBond} granted=${grantedIds} projected=${onBoard ? projectedBond : null} />
+        ${projectedBond && projection && onBoard ? html`<${ProjectionLine} projection=${projection} bondId=${projectedBond} onBoard=${onBoard} />` : null}
       </div>
     </div>`;
   blocks.garrison = garrisons.length > 1
@@ -574,6 +651,15 @@ export function ItemDetail({ item, piece, progress = piece?.progress, editable, 
 }
 
 function EnemyDetail({ enemy, snapHp, count, live = null }) {
+  // 「深渊回响」：本回合的侵蚀词条挂在**每一个**敌人身上，所以详情面板直接列出它们
+  //（维护者 2026-11-04：看单只怪的说明时也该知道它有没有这个词条）。
+  const echo = useStore((s) => s.match.public?.echo);
+  // 召唤物不吃侵蚀词条（维护者 2026-11-06）：`echo.words` 是「本回合全体」的列表，
+  // 不挡的话详情面板会给人「召唤物身上也挂了 4 条」的错觉；名单由服务端下发（`echo.summonKeys`）。
+  // 2026-12-12：迷雾 / 遮蔽时服务端把 `echo.words` 清空并标 `wordsHidden`，详情页同样不显示。
+  const summonKeys = Array.isArray(echo?.summonKeys) ? echo.summonKeys : [];
+  const isSummon = !!(enemy && (summonKeys.includes(enemy.key) || isFriendlyEnemyRecord(enemy)));
+  const words = isSummon || echo?.wordsHidden === true ? [] : (Array.isArray(echo?.words) ? echo.words : []);
   const m = data.get('assets');
   const s = enemy.stats || {};
   const types = Array.isArray(enemy.acTypes) ? enemy.acTypes : enemy.acType ? [enemy.acType] : [];
@@ -581,6 +667,8 @@ function EnemyDetail({ enemy, snapHp, count, live = null }) {
   const imm = Object.entries(s.immunities || {}).filter(([, v]) => v).map(([k]) => ({ stun: t('晕眩'), silence: t('沉默'), sleep: t('沉睡'), frozen: t('冻结'), levitate: t('浮空') }[k] || k));
   const interval = attackInterval(s.bat, s.aspd);
   const hp = hpOf(live, snapHp);
+  // the HP shield it still holds (维护者 2026-11-07: 敌对目标的护盾要能看到还剩多少) — the battle's live number, 0 without
+  const shield = live && live.src === 'battle' && Number.isFinite(live.shield) && live.shield > 0 ? live.shield : 0;
   // a battle enemy: its live stats against its spawned ones (the round's multipliers included — unitStatsEntry base)
   const st = {
     maxHp: liveStat(live, 'maxHp', s.maxHp), atk: liveStat(live, 'atk', s.atk), def: liveStat(live, 'def', s.def),
@@ -601,6 +689,7 @@ function EnemyDetail({ enemy, snapHp, count, live = null }) {
         <h3 class="dhead__name">${enemy.name}</h3>
         <div class="dfactions">${types.map((t) => html`<span key=${t} class="dfaction"><${Img} src=${factionIconUrl(m, factions[t]?.icon)} />${factions[t]?.name || t}</span>`)}</div>
         ${hp ? html`<div class="dhp dhp--enemy"><i style=${`width:${Math.max(0, Math.min(100, (hp.hp / Math.max(1, hp.max)) * 100))}%`}></i><span class="num">${fmtNum(hp.hp)} / ${fmtNum(hp.max)}</span></div>` : null}
+        ${shield ? html`<div class="dshield" data-testid="enemy-shield"><${Icon} name="shield" /><b class="num">${fmtNum(shield)}</b><span>${t('护盾')}</span></div>` : null}
       </div>
     </div>
     <div class=${cx('dstats', live && 'is-live')} data-live=${live ? live.src || 'battle' : undefined}>
@@ -615,6 +704,9 @@ function EnemyDetail({ enemy, snapHp, count, live = null }) {
       <${Stat} k=${t('目标价值')} v=${s.lpr ?? 1} />
     </div>
     ${imm.length ? html`<p class="dhint"><${Icon} name="shield" />${t('免疫：{list}', { list: imm })}</p>` : null}
+    ${words.length ? html`<${Section} title=${t('本回合侵蚀词条')} micro="EROSION">
+      <ul class="echo-list echo-list--enemy">${words.map((w) => html`<li key=${w.id}><b>${w.name}</b><span>${w.desc || ''}</span></li>`)}</ul>
+    <//>` : isSummon ? html`<p class="dhint"><${Icon} name="info" />${t('召唤物不受侵蚀词条影响')}</p>` : null}
     ${Array.isArray(enemy.abilities) && enemy.abilities.length ? html`<${Section} title=${t('能力')} micro="ABILITIES">
       <ul class="dabil">${abilityRows(enemy.abilities, !!live?.silenced).map((a, i) => html`<li key=${i} class=${a.off ? 'is-off' : null}><${RichText} text=${a.text} /></li>`)}</ul>
     <//>` : enemy.descRaw || enemy.desc ? html`<${Section} title=${t('说明')}><${RichText} as="p" text=${enemy.descRaw || enemy.desc} class="dtext" /><//>` : null}`;
@@ -762,6 +854,23 @@ function TerrainDetail({ terrain }) {
  * @param {{ name:string, tag:string, lines:string[], facts?:string[], stats?:{k:string,v:any}[] }} device
  * @param {{ hp:number, max:number }|null} snapHp
  */
+/** 我方单位 / 装置用了 enemies.json 的记录（模拟宝藏 `enemy_9038_achest`）：按装置卡展示，不套敌方详情与侵蚀词条。 */
+function friendlyDeviceDetail(enemy, u = null, unitId = null) {
+  const s = (enemy && enemy.stats) || {};
+  const lines = (enemy && Array.isArray(enemy.abilities) ? enemy.abilities : [])
+    .map((a) => (a && (a.text || a.textRaw)) || '').filter(Boolean);
+  return {
+    type: 'device',
+    device: {
+      name: (enemy && enemy.name) || (u && u.name) || '',
+      tag: t('召唤物'),
+      lines,
+      ...(s.maxHp > 0 ? { stats: [{ k: t('生命上限'), v: fmtNum(s.maxHp) }] } : {}),
+    },
+    ...(unitId != null ? { unitId } : {}),
+  };
+}
+
 function DeviceDetail({ device, snapHp = null, live = null }) {
   const hp = hpOf(live, snapHp);
   return html`
@@ -842,12 +951,22 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     return c ? { type: 'chess', ...appearance, chess: c, hint: target.hint || null, standIn: si, ...(items.length ? { unitItems: items } : {}), ...(cv ? { cultOpts: cv } : {}), ...tap } : null;
   }
   if (target.kind === 'item') { const it = data.lookup('items', target.id); return it ? { type: 'item', item: it } : null; }
-  if (target.kind === 'enemy') { const en = data.lookup('enemies', target.id); return en ? { type: 'enemy', enemy: en, count: target.count } : null; }
+  if (target.kind === 'enemy') {
+    const en = enemyRecord(target.id);
+    if (!en) return null;
+    if (isFriendlyEnemyRecord(en)) return friendlyDeviceDetail(en);
+    return { type: 'enemy', enemy: en, count: target.count };
+  }
   if (target.kind === 'token') { const t = data.lookup('tokens', target.id) || diyToken(target.id); return t ? { type: 'token', token: t } : null; }
   if (target.kind === 'unit') {
     const u = target.unit || {};
     const own = Number.isInteger(u.uid) ? pieces?.get(u.uid) : null;
-    if (u.side === 'enemy') { const en = data.lookup('enemies', u.defId); return en ? { type: 'enemy', enemy: en, unitId: u.id } : null; }
+    if (u.side === 'enemy') { const en = enemyRecord(u.defId); return en ? { type: 'enemy', enemy: en, unitId: u.id } : null; }
+    // 模拟宝藏等用 enemies.json 记录的我方装置（休整期 prepMapChars / 战斗中的 device）：显示装置卡，不当敌对目标。
+    if (u.side === 'ally' && (u.kind === 'device' || String(u.defId || '').startsWith('enemy_'))) {
+      const en = store.get()?.match?.public?.echo ? enemyRecord(u.defId) : data.lookup('enemies', u.defId);
+      if (isFriendlyEnemyRecord(en || u)) return friendlyDeviceDetail(en, u, u.kind === 'device' && u.id != null ? u.id : null);
+    }
     // a hand item on a scouted prep board (m.field units, kind 'item'): the item's own card
     if (u.kind === 'item') { const it = data.lookup('items', u.defId); return it ? { type: 'item', item: it, piece: { showTag: u.showTag }, progress: u.progress } : null; }
     const c = data.lookup('chess', u.defId);
@@ -863,11 +982,13 @@ export function resolveDetail(target, pieces, { priv = null, backups = data.get(
     // 0.2.2: another player's unit says its 潜能 / 练度 itself (UnitInfo potential / cultivate); an own piece's unit follows
     // m.private.ops (the panel's `cultOpts`)
     const cv = { ...(own?.piece ? {} : { cultOpts: { cultivation: unitCultivation(u) } }), unitItemProgress: u.itemProgress, unitGarrisonTags: u.garrisonTags };
-    if (dr) return { type: 'chess', ...appearance, chess: dr, piece: own?.piece || null, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: null, diy: pick, ...cv };
-    if (c) return { type: 'chess', ...appearance, chess: c, piece: own?.piece || null, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: si, ...cv };
+    if (dr) return { type: 'chess', ...appearance, chess: dr, piece: own?.piece || null, unit: u, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: null, diy: pick, ...cv };
+    if (c) return { type: 'chess', ...appearance, chess: c, piece: own?.piece || null, unit: u, unitId: u.id, unitItems: Array.isArray(u.items) ? u.items : null, standIn: si, ...cv };
     const t = data.lookup('tokens', u.defId) || diyToken(u.defId);
-    if (t) return { type: 'token', token: t, unitId: u.id, ownerId: u.ownerId ?? tokenOwnerId(own?.piece, pieces), skin: u.skin || null };
-    const en = data.lookup('enemies', u.defId);
+    if (t) return { type: 'token', token: t, unitId: u.id, ownerId: tokenOwnerId(own?.piece, pieces) };
+    // 跨版本敌人（带 `<version>:` 前缀）只出现在深渊回响：那时服务端把记录随快照发下来，
+    // 必须走 enemyRecord 才能查到。普通对局仍读本房数据表，行为与上游逐字节一致。
+    const en = store.get()?.match?.public?.echo ? enemyRecord(u.defId) : data.lookup('enemies', u.defId);
     return en ? { type: 'enemy', enemy: en, unitId: u.id } : null;
   }
   return null;
@@ -922,6 +1043,10 @@ export function selectVoiceOutfit(detail, { myId = null, players = [], localSkin
  */
 export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestroy, bonds = [], offBonds = null, loadout = null, ops = null, onBond = null, side = 'left', shopOpen = false, live = null, bondTimers = null, voice = false, morphMode = 'official', onUnequip = null, unequipAllowed = false }) {
   const getter = typeof live === 'function' ? live : null;
+  // 「盟约投影」：ChessDetail 是纯函数（测试直接调用），三份 store 状态在这里读、按 props 传下去
+  const meId = useStore((s) => s.me.playerId);
+  const echo = useStore((s) => s.match?.public?.echo || null);
+  const watchTarget = useStore((s) => s.ui?.watchTarget || null);
   useTicker(detail && (getter || bondTimers) ? 250 : 0);
   // 选中干员 voice (audio.voice 'select'): once per opened operator — the panel stays mounted while the target changes,
   // so the key carries what identifies it (its chess record, its piece / battle unit id, the card tap: selectVoiceKey)
@@ -949,17 +1074,17 @@ export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestr
     onSell(piece);
   };
   const destroyIt = async (piece, item) => {
-    const ok = await confirmDialog({ title: t('销毁道具'), text: t('道具无法出售。确定要销毁「{name}」吗？', { name: item?.name || '' }), okText: t('销毁'), danger: true });
-    if (ok) onDestroy(piece);
+    if (await confirmDestroy(item?.name || '')) onDestroy(piece);
   };
   return html`<aside class=${cx('dpanel', 'brackets', `dpanel--${detail.type}`, side === 'right' && 'dpanel--right', side === 'right' && shopOpen && 'is-shop')} role="dialog" aria-label=${t('详情')}
       data-side=${side === 'right' ? 'right' : 'left'}>
     <button type="button" class="dpanel__close" aria-label=${t('关闭')} onClick=${onClose}><${Icon} name="close" /></button>
     <div class="dpanel__scroll">
       ${bondTimers ? html`<${BondTimers} rows=${bondTimers()} />` : null}
-      ${detail.type === 'chess' ? html`<${ChessDetail} chess=${detail.chess} ownerId=${detail.ownerId} skin=${detail.skin} piece=${detail.piece} snapHp=${snapHp} editable=${editable} onSell=${sellIt}
+      ${detail.type === 'chess' ? html`<${ChessDetail} chess=${detail.chess} ownerId=${detail.ownerId} skin=${detail.skin} piece=${detail.piece} unit=${detail.unit || null} snapHp=${snapHp} editable=${editable} onSell=${sellIt}
         bonds=${bonds} offBonds=${offBonds} loadout=${loadout} onBond=${onBond} live=${liveNow} hint=${detail.hint || null} unitItems=${detail.unitItems || null} unitItemProgress=${detail.unitItemProgress || null} unitGarrisonTags=${detail.unitGarrisonTags || null}
-        standIn=${detail.standIn || null} diy=${detail.diy || null} cultOpts=${detail.cultOpts || { ops }} morphMode=${morphMode} onUnequip=${onUnequip} />` : null}
+        standIn=${detail.standIn || null} diy=${detail.diy || null} cultOpts=${detail.cultOpts || { ops }} morphMode=${morphMode} onUnequip=${onUnequip}
+        echo=${echo} meId=${meId} watchTarget=${watchTarget} />` : null}
       ${detail.type === 'item' ? html`<${ItemDetail} item=${detail.item} progress=${detail.progress || detail.piece?.progress} piece=${detail.piece} editable=${editable} onDestroy=${destroyIt} offBonds=${offBonds} morphMode=${morphMode} unequipAllowed=${unequipAllowed} />` : null}
       ${detail.type === 'enemy' ? html`<${EnemyDetail} enemy=${detail.enemy} snapHp=${snapHp} count=${detail.count} live=${liveNow} />` : null}
       ${detail.type === 'token' ? html`<${TokenDetail} token=${detail.token} piece=${detail.piece} ownerId=${detail.ownerId ?? null} skin=${detail.skin ?? null} snapHp=${snapHp} live=${liveNow} />` : null}
@@ -968,4 +1093,3 @@ export function DetailPanel({ detail, editable, snapHp, onClose, onSell, onDestr
     </div>
   </aside>`;
 }
-

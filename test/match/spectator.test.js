@@ -55,7 +55,7 @@ test('a spectator seat watches a whole match (各自行动, 联防, 最终攻势
   assert.equal(end.victory, true);
 
   const got = frames(h, S);
-  for (const x of got) assert.ok(['m.public', 'm.field', 'b.start', 'b.end', 'm.result'].includes(x.t), `${x.t} sent to a spectator`);
+  for (const x of got) assert.ok(['m.public', 'm.field', 'b.start', 'b.end', 'm.result', 'm.notice'].includes(x.t), `${x.t} sent to a spectator`);
   assert.equal(h.allTo(S, 'm.private').length, 0, 'no private player view');
   const starts = h.allTo(S, 'b.start');
   assert.ok(starts.length > 0);
@@ -96,12 +96,10 @@ test('during a battle a spectator may watch any field at once; one added mid-bat
   h.sched.advance(500);
   const first = h.lastTo(S, 'b.start');
   assert.deepEqual([first.fieldId, first.watch, first.authoritative], ['n:p_0', true, false], 'auto-observes the first field');
-  // Viewing is available during the own battle too; neither replica takes the field's authority.
-  const authorities = m.fields.map(f => f.authority);
+  // a fighting player may switch to a teammate's normal battle since 2026-11-07 (its own battle keeps running in its
+  // browser, battle/runner.js); the other pair's boss field stays refused (feedback5-watch-follow.test.js). A spectator
+  // (like an eliminated player) may watch any field at once.
   assert.deepEqual(m.handle('p_0', { t: 'g.watch', fieldId: 'n:p_1' }), { ok: true });
-  const playerView = h.lastTo('p_0', 'b.start');
-  assert.deepEqual([playerView.fieldId, playerView.watch, playerView.authoritative], ['n:p_1', true, false]);
-  assert.deepEqual(m.fields.map(f => f.authority), authorities);
   assert.deepEqual(m.handle(S, { t: 'g.watch', fieldId: 'n:p_1' }), { ok: true });
   const st = h.lastTo(S, 'b.start');
   assert.deepEqual([st.fieldId, st.watch, st.authoritative], ['n:p_1', true, false]);

@@ -10,6 +10,8 @@
 //   * a solo pause (Match.paused, g.pause) skips the intervals: the field clock stands still (HeadlessPacer too).
 // Every SNAP_EVERY (3) ticks of a field its events are drained; watchers of that field get `b.ev` then `b.snap`, both
 // carrying the field's game time `gt` (`emit: false` skips the streaming: server-run fields under client-side combat).
+// A snapshot from a server-run battle also carries `bondLayers` / `bondTempLayers` (liveBondLayers): the bond strip's
+// live numbers, which a client-side battle reads from its own simulation instead.
 // Per-field isolation: an exception from step() force-ends that field as a timeout (and, if even that throws, the
 // field is closed with a synthetic result). A hard cap (HARD_CAP_SECONDS of game time) force-ends anything left.
 // Results that did not come from a finished battle carry `synthetic: true` (the match never charges LP for them).
@@ -44,6 +46,8 @@ const TEMP_LAYERS_FLAT = 200;
 export const MAX_TICKS_PER_INTERVAL = 8;
 export const INTERVAL_MS = 1000 / 30;
 export const GAME_SPEED = 2;
+/** The highest gameSpeed any path accepts (opts.combatSpeed, the 2 倍速 vote's product). */
+export const MAX_GAME_SPEED = 200;
 export const HARD_CAP_SECONDS = 3700;
 const SNAP_EVERY = Number.isInteger(SNAPSHOT_EVERY) && SNAPSHOT_EVERY > 0 ? SNAPSHOT_EVERY : 3;
 
@@ -59,6 +63,43 @@ export function maxTicksPerInterval(speed) {
 export function snapFrame(fieldId, snap) {
   const { t: gt, ...rest } = snap || {};
   return { ...rest, t: 'b.snap', fieldId, gt: typeof gt === 'number' && Number.isFinite(gt) ? gt : 0 };
+}
+
+/**
+ * The bond layers a server-run field's battle has reached so far (DESIGN §20.15), in the shape the client's bond strip
+ * overlays (battle/runner.js noteLayers): { [pid]: { [bondId]: n } } holding only the bonds whose live copy grew past
+ * the battle input's start (`start = player.input.bonds`), so a noStack / hidden starting count never surfaces.
+ * A client-side field reads the same numbers from its own simulation; server-run fields (a tournament room, SP_COMBAT)
+ * have no client simulation, so this feed keeps their strip live during the battle instead of only at the result.
+ */
+export function liveBondLayers(battle) {
+  if (!battle || typeof battle.getPlayer !== 'function' || !Array.isArray(battle.players)) return null;
+  let out = null;
+  for (const p of battle.players) {
+    const live = p?.playerId != null ? battle.getPlayer(p.playerId) : null;
+    if (!live || !live.bonds) continue;
+    const start = p.input && p.input.bonds ? p.input.bonds : {};
+    for (const [bondId, b] of Object.entries(live.bonds)) {
+      const from = Number(start[bondId]?.layers) || 0;
+      const now = Number(b?.layers) || 0;
+      if (!(now > from)) continue;
+      if (!out) out = {};
+      const row = out[p.playerId] || (out[p.playerId] = {});
+      row[bondId] = now;
+    }
+  }
+  return out;
+}
+
+/** Lay a server-run battle's live bond layers (and temporary layer ledgers) onto its `b.snap` frame. */
+export function attachLiveBondLayers(battle, snap) {
+  if (!snap) return snap;
+  const layers = liveBondLayers(battle);
+  if (layers) snap.bondLayers = layers;
+  let temp;
+  try { temp = typeof battle?.tempLayersSnapshot === 'function' ? battle.tempLayersSnapshot() : null; } catch { temp = null; }
+  if (temp && Object.keys(temp).length) snap.bondTempLayers = temp;
+  return snap;
 }
 
 /** Synthetic per-player result used when a field could not run at all (never punishes the player). */
@@ -112,6 +153,9 @@ export class FieldRunner {
     this.done = false;
     this.stopped = false;
     this.crashes = 0;
+    // Deep echo's own battle may ask for more than HARD_CAP_SECONDS (its wave is thousands of enemies);
+    // take the longest cap among these fields, defaulting to the engine's hard cap for every other mode.
+    this.hardCap = Math.max(HARD_CAP_SECONDS, ...fields.map((f) => Number(f.battle?.maxBattleTime) || 0));
   }
 
   /** Game seconds elapsed on the master clock (all fields step in lockstep). */
@@ -134,7 +178,7 @@ export class FieldRunner {
   }
 
   _runInstant() {
-    const cap = Math.ceil(HARD_CAP_SECONDS / TICK);
+    const cap = Math.ceil(this.hardCap / TICK);
     while (!this.stopped && !this.done && this.ticks < cap) { // loop-cap: tick cap
       this._tick();
       if (this.fields.every((f) => !f.live)) break;
@@ -158,7 +202,7 @@ export class FieldRunner {
       this._tick();
       if (this.fields.every((f) => !f.live)) break;
     }
-    if (this.time >= HARD_CAP_SECONDS) this._forceAll('timeout');
+    if (this.time >= this.hardCap) this._forceAll('timeout');
     this._checkDone();
   }
 
@@ -209,16 +253,28 @@ export class FieldRunner {
     let ev = [];
     try { ev = f.battle.drainEvents() || []; } catch (e) { this.m.reportError(`field ${f.fieldId} drainEvents`, e); }
     if (!this.emit) return;
-    const watchers = this.m.watchersOf(f.fieldId);
+    const watchers = this.m.fieldViewers(f.fieldId);
     if (!watchers.length) return;
     let snapMsg = null;
-    try { snapMsg = snapFrame(f.fieldId, f.battle.snapshot()); } catch (e) { this.m.reportError(`field ${f.fieldId} snapshot`, e); }
+    try { snapMsg = attachLiveBondLayers(f.battle, snapFrame(f.fieldId, f.battle.snapshot())); } catch (e) { this.m.reportError(`field ${f.fieldId} snapshot`, e); }
     const time = Number(f.battle.time);
     const gt = snapMsg ? snapMsg.gt : Number.isFinite(time) ? time : 0;
     const evMsg = ev.length ? { t: 'b.ev', fieldId: f.fieldId, gt, ev } : null;
     for (const pid of watchers) {
       if (evMsg) this.m.sendTo(pid, evMsg);
       if (snapMsg) this.m.sendTo(pid, snapMsg);
+    }
+    // 延迟观战的观战者：场上单位增减时补一份 meta。他们的 stash 里因此有这一场**最新**的阵型 ——
+    // 在延迟回放里切过来时，后出现的单位不会被画成占位（m.field 的 units 只在开局发过一次）。
+    const buffered = this.m.bufferedSpectatorIds?.() || [];
+    if (buffered.length) {
+      const n = Array.isArray(snapMsg?.units) ? snapMsg.units.length : 0;
+      if (f._metaUnitCount !== n) {
+        f._metaUnitCount = n;
+        let meta = null;
+        try { meta = f.battle.fieldMeta(); } catch { meta = null; }
+        if (meta) for (const pid of buffered) this.m.sendTo(pid, { t: 'm.field', ...meta, fieldId: f.fieldId, kind: f.kind, live: !!f.live });
+      }
     }
   }
 
@@ -298,7 +354,7 @@ export class HeadlessJob {
     this.players = players;
     this.timeline = [timelineSample(battle)];
     this.every = Math.max(1, Math.round(TIMELINE_EVERY / TICK));
-    this.cap = Math.ceil(HARD_CAP_SECONDS / TICK);
+    this.cap = Math.ceil((Number(battle?.maxBattleTime) || HARD_CAP_SECONDS) / TICK);
     this.n = 0;
     this.crashed = false;
     this.done = false;
@@ -404,7 +460,7 @@ export class HeadlessPacer {
    * normal pacing — so a takeover late in a boss fight never stalls the host's event loop.
    */
   skipTo(entry, gt, { budgetTicks = Infinity } = {}) {
-    const cap = Math.ceil(Math.min(Number(gt) || 0, HARD_CAP_SECONDS) / TICK);
+    const cap = Math.ceil(Math.min(Number(gt) || 0, Number(entry.battle?.maxBattleTime) || HARD_CAP_SECONDS) / TICK);
     if (Number.isFinite(budgetTicks) && budgetTicks > 0) {
       entry.skipTicks = cap;
       entry.skipBudget = Math.max(1, Math.floor(budgetTicks));
@@ -465,7 +521,7 @@ export class HeadlessPacer {
           try { b.forceEnd('timeout'); } catch { /* ignore */ }
           break;
         }
-        if (b.time >= HARD_CAP_SECONDS) { try { b.forceEnd('timeout'); } catch { /* ignore */ } }
+        if (b.time >= (Number(b.maxBattleTime) || HARD_CAP_SECONDS)) { try { b.forceEnd('timeout'); } catch { /* ignore */ } }
       }
       if (e.onTick) { try { e.onTick(e); } catch (err) { this.m.reportError('pacer onTick', err); } }
       if (b.finished) this._finish(e);
@@ -637,7 +693,7 @@ function layerAllowanceOf(p, gd) {
       if (given && given.eventType === 'IN_BATTLE') credit(given, units.length, raises);
     }
   }
-  if (extra) for (const b of out.keys()) out.set(b, Infinity);
+  if (extra) for (const b of new Set([...out.keys(), ...lineup])) out.set(b, Infinity);
   return out;
 }
 
@@ -886,7 +942,7 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
       for (const [bondId, n] of Object.entries(p.layerGains || {})) {
         // ≤ 60 + 4·round + what the player's layer 特质 can add to the bond (layerAllowanceOf; uncapped ones: no flat
         // bound), and never past BOND_LAYER_CAP from the layers the bond started with (Battle.addLayers clamps)
-        const bound = Math.min(B.layerCap + (own.layerAllow.get(bondId) || 0), layerGainRoom(own.startLayers.get(bondId) || 0, Infinity));
+        const bound = Math.min(B.layerCap + (own.layerAllow.get(bondId) || 0), layerGainRoom(own.startLayers.get(bondId) || 0, Infinity, spec.flags?.layerCapOff === true));
         if (!finiteIn(n, 0, bound)) return bad('layer bound');
         if (n > 0 && spec.flags && spec.flags.layerGainsEnabled === false) return bad('layers disabled');
         if (gd && typeof gd.bond === 'function' && !gd.bond(bondId)) return bad('bond');
@@ -901,7 +957,13 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
         // [ASSUMED] a sanity bound, not a proof (round 83, the PR #923 review): a modified client could report up to the
         // ledger's 10000 and a later 联防 would fight with them. At most 8 per counted knock-out (乌萨斯 at 6 members 4 +
         // 塔露拉 精锐 4) plus 200 for the battle-start and equipment sources (烈夏 +8 a copy, 多功能补剂 up to 24 a copy).
-        const tempBound = Math.min(1e4, TEMP_LAYERS_PER_KO * p.killed + TEMP_LAYERS_FLAT);
+        // 2026-12-12（KUXB 的「temp layers」误拒）：深渊回响解除层数上限，像「多功能补给」这种按
+        // 载体/盟约分别封顶的装备会把临时层数堆到几千；8×击杀+200 的固定公式会误杀合法结果，服务端复算
+        // 又慢又可能被同场存活上限截断，最终表现成「全打完不结束」。深潜（layerCapOff）直接放到临时层账本的
+        // 硬上限 10000；普通模式仍用原来的 8×击杀+200。
+        const tempBound = spec.flags?.layerCapOff === true
+          ? 1e4
+          : Math.min(1e4, TEMP_LAYERS_PER_KO * p.killed + TEMP_LAYERS_FLAT);
         for (const [bondId, rawN] of Object.entries(p.tempLayerGains)) {
           const n = Math.floor(Number(rawN));
           if (!finiteIn(n, 0, tempBound)) return bad('temp layers');
@@ -985,6 +1047,22 @@ export function validateClientResult(spec, raw, { gd = null } = {}) {
       }
       if (unspawned.length > B.spawnCount) return bad('unspawned');
       if (unspawned.length) result.unspawned = unspawned;
+    }
+    // 悬赏卡回执（2026-11-06）：客户端跑战斗时把「这一场打掉了哪几张悬赏卡」报回来。
+    // 只接受 spec 里真有的那几张卡的 id（伪造的整份结果会被拒、转服务端复算），去重后带进结果。
+    if (Array.isArray(raw.bountyPaid) && raw.bountyPaid.length) {
+      const allowedBounty = new Set();
+      for (const s of spec.spawns || []) {
+        const id = s && s.mods && s.mods.bountyId;
+        if (id != null) allowedBounty.add(String(id));
+      }
+      if (!allowedBounty.size) return bad('bounty');
+      const paid = [];
+      for (const id of raw.bountyPaid) {
+        if (typeof id !== 'string' || !allowedBounty.has(id)) return bad('bounty');
+        if (!paid.includes(id)) paid.push(id);
+      }
+      if (paid.length) result.bountyPaid = paid;
     }
     return { ok: true, result };
   } catch (e) {

@@ -499,7 +499,9 @@ test('HTTP (M1, DESIGN §35.23): an enabled version\'s data is served (immutable
     const vanilla = await vr.json();
     assert.equal(Object.hasOwn(vanilla, 'version'), false);
     assert.equal(Object.hasOwn(vanilla, 'bounds'), false);
-    assert.ok(Object.values(vanilla.data).every((d) => /^\/data\/[a-z]+\.json\?v=[0-9a-f]{8}$/.test(d.url)));
+    // The names are the data files' basenames, so the pattern allows this fork's hyphenated runtime config
+    // (data/create-room.json, data/room-ttl.json) next to the built ones.
+    assert.ok(Object.values(vanilla.data).every((d) => /^\/data\/[a-z0-9-]+\.json\?v=[0-9a-f]{8}$/.test(d.url)));
     assert.deepEqual(vanilla, srv.content.index);
     assert.equal((await get(`/cs/${srv.versions.csOf('act1autochess').slice(0, 16)}/data/chess.json`)).status, 404);
     // /healthz names them, how many have their data loaded (the two whose /cs/ manifest was read: its bounds read the data)

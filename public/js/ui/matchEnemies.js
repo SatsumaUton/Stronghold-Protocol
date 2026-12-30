@@ -30,6 +30,14 @@ export const factionDescId = (scope, type) => `${scope}-fdesc-${String(type).rep
 /** What a 特训敌人 tooltip keeps clear of: the leader block — the portrait with its tag, and each line of its text. */
 export const leaderBlockOf = (el) => el.closest('.brief-enemy')?.querySelectorAll('.brief-boss, .brief-boss__text > *') || [];
 
+/** 该模式的战场池（config.json modes[].stages）：标准永远是战场#01，险境+ 随机抽一张。
+ *  @param {any} mode */
+export function stagePoolLine(mode, overrideN) {
+  // overrideN：深渊回响用（它按难度分池，张数不等于当前版本 config 的 stages 长度）
+  const poolN = Number.isInteger(overrideN) ? overrideN : Array.isArray(mode?.stages) ? mode.stages.length : 0;
+  return poolN > 1 ? t('战场随机（共{poolN}张）', { poolN }) : poolN === 1 ? t('战场固定') : '';
+}
+
 /** A faction's name with a break opportunity after each '/' (「特训敌人/飞行」: English 「Tactical Training/Flying」 broke
  * inside 「Flying」, a slash between letters giving none — §35.51 review); its text and accessible name unchanged. */
 const slashBreaks = (s) => String(s).split('/').flatMap((part, i) => (i ? [html`/<wbr />`, part] : [part]));
@@ -114,6 +122,9 @@ export function MatchEnemies({ pub, gd, idScope = 'brief', layout = null }) {
   const factions = gd.factions?.types || {};
   const m = gd.m;
 
+  // 「深渊回响」：整个「本局遭遇敌方」块都不显示 —— 深潜的敌人（包括返场 boss）全部由威胁预算随机组合，
+  // 提前公布某个具体领袖/特训类型反而误导（维护者 2026-11-03 定）。普通房间照旧，行为不变。
+  if (pub?.echo) return null;
   if (layout === 'regulation') {
     return regulationEnemies({ boss, bossEnemy, m, mode, pub, stage, pool, types, factions, idScope });
   }

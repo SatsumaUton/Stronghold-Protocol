@@ -2,7 +2,7 @@
 //
 // The ground (low tile tops, the island's cliff edges) is one PIXI.Mesh with a custom perspective-correct shader:
 // every quad carries (u·w, v·w, w) texture coordinates with w = 1/depth, so the material atlas (render/textures.js:
-// the real 卫戍协议 board art of the local client when installed — render/boardArt.js — else procedural) maps onto
+// the real Stronghold-Protocol board art of the local client when installed — render/boardArt.js — else procedural) maps onto
 // the trapezoid tiles without the affine "kink". Vertices are re-projected only when the camera changes. Draw
 // order (painter's): backdrop ground plane → cliff faces → low tops. The island stands on a large textured ground
 // plane (the board art's concrete backdrop) with baked contact shadows, fading into fog with distance.
@@ -266,6 +266,10 @@ export class TileField {
     this.flashes = [];             // objective leak flashes { r, c, t }
     this._p = { x: 0, y: 0, s: 0, depth: 0 };
     this.levels = [0];
+    // 真实棋盘边界（拾取用）：pickTile 的 rows/cols 默认值只是 19×21 的兜底，
+    // 尺寸不同的地图必须按真实值判断，否则边界外的区域恒返回 null（点不到）。
+    this.boardRows = 19;
+    this.boardCols = 21;
     this.band = [0, ROWS - 1];
     this.field = [0, 13];
     this.focus = null;
@@ -275,6 +279,7 @@ export class TileField {
 
   /** Let an external (3D) board layer draw the board: only highlights / airflow / grid queries stay here. */
   setExternal(on) {
+    globalThis.__spExt = on;
     const next = !!on;
     if (next === this.external) return;
     this.external = next;
@@ -339,6 +344,9 @@ export class TileField {
   _rebuild() {
     const stage = this.stage;
     this.grid = parseStage(stage, this.band, this.field);
+    // 真实棋盘边界（拾取用）：尺寸不同的地图不能让 pickTile 用 19×21 的默认值
+    this.boardRows = this.grid.length || 19;
+    this.boardCols = (this.grid[0] && this.grid[0].length) || 21;
     const F = this.focus;
     for (const row of this.grid) for (const t of row) {
       t.focus = !F || (t.r >= F.r0 && t.r <= F.r1 && t.c >= F.c0 && t.c <= F.c1);

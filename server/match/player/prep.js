@@ -20,8 +20,7 @@ export class PlayerPrep {
   /**
    * g.reward {idx}: the pick of the first queued offer (promotion reward, a strategy's special refresh, an item offer).
    * A pick is a 招募 like a purchase: a full regular hand refuses it, also when it would complete a merge (PRTS
-   * 卫戍协议/帮助 §手牌区, see buy; GitHub #82). Refused once the player is ready; an offer left unpicked lapses at its
-   * due prep's end (PlayerState.lapseOffers, DESIGN §37.339).
+   * Stronghold-Protocol/帮助 §手牌区, see buy; GitHub #82).
    */
   pickReward(idx) {
     const g = this._gate(); if (g) return g;
@@ -78,6 +77,12 @@ export class PlayerPrep {
     if (this.m.phase !== PHASE.PREP) return fail(ERR.WRONG_PHASE);
     if (on && this.personalChoice) return fail(ERR.BAD_TARGET, '请先完成教鞭选择'); // i18n-ignore: developer error detail
     if (on && this.commandDrafts?.length) return fail(ERR.BAD_TARGET, 'command choice pending');
+    // 深渊回响：决策面板还开着时不能准备 —— 单人深潜的面板没有超时，绕过它会让准备阶段带着未结算面板结束，
+    // canSnapshot 永久拒绝存档（玩家重启后回滚到很早的检查点）。见 snapshot.js / `_echoChoiceOpen`。
+    if (on && this.m.echoVariant === 'deepecho'
+      && typeof this.m._echoChoiceOpen === 'function' && this.m._echoChoiceOpen()) {
+      return fail(ERR.WRONG_PHASE, 'echo choice pending'); // i18n-ignore: developer error detail
+    }
     if (on && this.tempBlocksReady) return fail(ERR.TEMP_NOT_EMPTY);
     if (this.ready === !!on) return OK;
     this.ready = !!on;

@@ -321,7 +321,10 @@ test('the card view says a locked loadout once — the chip after the two blocks
   assert.match(src, /\$\{locked \? html`<span class="lo-lockchip" role="status" data-testid="loadout-deck-locked" title=\$\{lockedText\}><\$\{Icon\} name="info" \/><span>\$\{t\('本局已锁定 · 下一局生效'\)\}<\/span><\/span>` : null\}/,
     'the chip keeps it, its full text the title');
   // the list view keeps its own note and the detail's
-  assert.match(src, /: html`<p class=\$\{cx\('lo-note', locked && 'is-locked'\)\}><\$\{Icon\} name="info" \/>\$\{locked \? lockedText : fromText\}<\/p>`\}/);
+  // 这条 lo-note 仍由「是否锁定」驱动（锁定态文字仍来自 lockedText）
+  assert.match(src, /cx\('lo-note', \(locked \|\| diyDropped\) && 'is-locked'\)/);
+  assert.match(src, /: locked \? lockedText : fromText\}/, 'the lock text still comes from locked / lockedText');
+  assert.match(src, /tab === 'diy' && diyDropped \? t\('已保存的自选编队不在本版可选范围内/, 'the same note explains a dropped 自选编队');
   assert.doesNotMatch(readFileSync(path.join(ROOT, 'public/css/screens/loadout.css'), 'utf8'), /lo-top__note\.is-locked/);
 });
 
@@ -402,7 +405,8 @@ test('the deck keeps the combined 甄选干员 card outside 规程\'s official l
   const src = readFileSync(path.join(ROOT, 'public/js/screens/loadout.js'), 'utf8');
   assert.match(src, /\$\{diyCards \? \(diyHidden \? null : \[/, 'the official look: the picks, then the + card');
   assert.match(src, /: !filtered && g\.tier \? html`<\$\{DiyDeckCard\}/, 'else the 甄选干员 card as before');
-  assert.match(src, /const diyCards = useMemo\(\(\) => \(officialDiy && view === 'deck' \? diyDeckPicks\(diyLegal, diyData\(\)\) : null\)/);
+  assert.match(src, /const diyCards = useMemo\(\(\) => \(officialDiy && view === 'deck' \? diyDeckPicks\(diyShown, diyData\(\)\) : null\)/,
+    'the card view builds its 自选 cards from the sanitised set, falling back to the saved picks when all were dropped');
   assert.match(src, /const diyHidden = nFilters - \(st\.filters\?\.\[dim\] \? 1 : 0\) > 0;/, 'any filter but the index\'s own hides them');
   assert.match(src, /ui\.current\.setDiySel\?\.\(null\);/, '←/→ go back to the roster');
   assert.match(src, /nearestCard\(deckRef\.current, diySel, drawer \? drawerW\.current : 0, 'diySlot'\)/, 'a picked 自选 card scrolls in by its nearest copy');

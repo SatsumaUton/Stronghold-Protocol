@@ -12,7 +12,7 @@
 // FORCED_EXIT — down on their tile, redeploy timer running) and then fires `battleStart`.
 // An operator that left the field — knocked out, or forced out by its own effects (史尔特尔's 余烬 …, GitHub #60) — lies
 // on its `body` tile — where it fell, or its own home when it fell on another board piece's home — and redeploys there;
-// no ally deploys or moves onto that tile meanwhile (PRTS 卫戍协议/帮助 §作战阶段 单位部署; `isDown`, `_layBody`, `downOn`,
+// no ally deploys or moves onto that tile meanwhile (PRTS Stronghold-Protocol/帮助 §作战阶段 单位部署; `isDown`, `_layBody`, `downOn`,
 // `restTile`, `isReservedTile`; docs/SIM.md §1).
 // Tick order: scheduled callbacks → spawns → DP → buffs → enemies (attack, move, block) → enemy index →
 //   allies (skill tick, attack) → projectiles → redeploys → boss sync → `tick` hook → release hooks of removed units →
@@ -45,7 +45,7 @@
 //   leaderHits.js    per-operator damage taken off the current leader pool (boss / hidden only; not in BattleResult)
 //   util.js          fin / clone
 
-import { TICK, ROWS, COLS, DP_DEFAULTS, MAX_HOOK_DEPTH, AUTO_OP_COOLDOWN } from './constants.js';
+import { TICK, ROWS, COLS, DP_DEFAULTS, MAX_HOOK_DEPTH, AUTO_OP_COOLDOWN, MAX_ALIVE_ENEMIES, MAX_BATTLE_TIME } from './constants.js';
 import { GEO } from '../../shared/constants.js';
 import { createRng } from './rng.js';
 import { Grid } from './grid.js';
@@ -53,6 +53,7 @@ import { ProjectileSystem } from './projectiles.js';
 import { remainingDistance } from './ai.js';
 import { toDataSource, normalizeRoute, normalizeStage } from './simdata.js';
 import { installContent } from './content/index.js';
+import { installEchoRules } from './battle/echoRules.js';
 import { BattlePlayers } from './battle/players.js';
 import { BattleLifecycle } from './battle/lifecycle.js';
 import { BattleHooks } from './battle/hooks.js';
@@ -105,6 +106,17 @@ export class Battle {
     this.timeLimit = opts.timeLimit == null || !(tl > 0) ? (bossLike ? Infinity : 60) : tl;
     // startOpCooldown: the operation cooldown of the battle-start deployment (skills.js AUTO_OP_COOLDOWN)
     this.flags = { layerGainsEnabled: this.kind === 'normal', ...DP_DEFAULTS, startOpCooldown: AUTO_OP_COOLDOWN, ...(opts.flags || {}) };
+    // 「深渊回响」的深层只数会超过普通模式的 600；该模式在自己的 spec flags 里带 `maxAliveEnemies`，
+    // 只放开这一场战斗，`constants.js MAX_ALIVE_ENEMIES` 对普通模式/原版不变（2026-12-11）。
+    const maxAlive = Number(opts.flags?.maxAliveEnemies ?? opts.maxAliveEnemies);
+    // Hard safety ceiling: a spec may only lift its own battle's cap, never allocate an unbounded queue.
+    this.maxAliveEnemies = Number.isSafeInteger(maxAlive) && maxAlive > 0
+      ? Math.min(maxAlive, 20000) : MAX_ALIVE_ENEMIES;
+    // The battle's own hard time cap. Deep echo needs more than MAX_BATTLE_TIME (3600) once its wave is
+    // thousands of enemies; the spec carries that per battle. Everything else keeps 3600.
+    const maxBattle = Number(opts.flags?.maxBattleTime ?? opts.maxBattleTime);
+    this.maxBattleTime = Number.isSafeInteger(maxBattle) && maxBattle > 0
+      ? Math.min(maxBattle, 86400) : MAX_BATTLE_TIME;
     const soc = Number(this.flags.startOpCooldown);
     this.flags.startOpCooldown = this.flags.startOpCooldown != null && Number.isFinite(soc) && soc >= 0 ? soc : AUTO_OP_COOLDOWN;
     // DP knobs may arrive as undefined/null/strings (e.g. a template without `dp`): never let them poison DP with NaN.
@@ -131,6 +143,8 @@ export class Battle {
     this.allyUnits = [];
     this._hooks = Object.create(null);
     this._emitDepth = 0;
+    // 本轮递归链里深度闸门是否已经触发过（触发后剩下的层静默跳过，见 battle/hooks.js 的 emit）
+    this._depthTripped = false;
     this._frameName = new Array(MAX_HOOK_DEPTH).fill(null);   // open hook/callback frames (diagnostics, _chain)
     this._frameOwner = new Array(MAX_HOOK_DEPTH).fill(null);
     this._frameCtx = new Array(MAX_HOOK_DEPTH).fill(null);
@@ -194,6 +208,11 @@ export class Battle {
     } else {
       for (const u of this.allyUnits) if (!u.kit) this._setupUnit(u);
       if (typeof opts.setup === 'function') this._safe(() => opts.setup(this), 'opts.setup');
+    }
+    // 「深渊回响」的战斗规则（spec flags `echoRules`，2026-11-06）：侵蚀词条 / 对敌异常 / 祝福加成由 spec 驱动，
+    // 客户端按同一份 spec 重建战斗时也会装上。flag 缺省 = 空操作，原版与 golden 逐字节不变。
+    if (this.flags && this.flags.echoRules) {
+      try { installEchoRules(this); } catch (e) { this._handlerError('installEchoRules', null, e); }
     }
   }
 

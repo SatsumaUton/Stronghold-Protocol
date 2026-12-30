@@ -59,7 +59,7 @@ export class MatchViews {
         return this.draft && this.draftTurn() === ps.playerId ? 'deciding' : 'acting';
       case PHASE.SP_DRAFT:
         if (this.sp && this.sp.picks[ps.playerId] != null) return 'ready';
-        return this.sp && this.spTurn() === ps.playerId ? 'deciding' : 'acting';
+        return this.sp && (this.sp.concurrent ? this.spPending(ps) : this.spTurn() === ps.playerId) ? 'deciding' : 'acting';
       case PHASE.PREP: return ps.ready ? 'ready' : 'acting';
       case PHASE.COMBAT: case PHASE.FINAL_ASSAULT: case PHASE.HIDDEN_CORE: {
         const f = this.fields.find((x) => x.players.includes(ps.playerId));
@@ -86,6 +86,9 @@ export class MatchViews {
       serverNow: this.sched.now(),
       modeId: this.modeId,
       difficulty: this.difficulty,
+      playerCapacity: this.playerCapacity,
+  ...(this.capacityExperiment || this.poolPlan ? { poolGroups: this.poolGroups.map((g) => ({ id: g.id, scale: g.scale || 1, playerIds: g.playerIds.slice() })) } : {}),
+      experimental: { ...this.experimental },
       stageId: this.stageId,
       // a non-default official version's match (DESIGN §35.23): its registry id, so a page that never saw the room (a
       // reload after it closed: the lobby's result replay) reads the frames with that version's data; absent for the
@@ -98,22 +101,52 @@ export class MatchViews {
         voters: this.setupVote.voters.slice(),
         agreed: [...this.setupVote.agreed],
       } : null,
+      // 战斗 2 倍速 (speedVote.js): { agreed, voters, need, next, on, speed }
+      speedVote: this.speedVoteView(),
+      // 「暂停游戏」的全员投票（维护者 2026-11-08，pauseVote.js）：只在深渊回响的多人局下发，
+      // 普通房间的视图保持逐字不变。pauseVote = { voters, agreed, need, pass, paused }，
+      // pauseActive = { by, byName, reason, resumed, voters, need, ready, endsAt }（没暂停时是 null）。
+      // 赛事房只开放「掉线自动暂停」：下发 pauseActive 供暂停浮层与继续确认，但**不下发 pauseVote**（不能手动投票暂停）。
+      ...(this.pauseVoteAllowed() ? { pauseVote: this.pauseVoteView() } : {}),
+      ...(this.pauseActiveAllowed() ? { pauseActive: this.pauseResumeView() } : {}),
       factions: this.factions.slice(),
       disabledBonds: [...new Set([...this.disabledBonds, ...this.staticInactiveBonds])].sort(),
       drawnDisabledBonds: this.disabledBonds.slice(),
       bannedChess: this.bannedChess.slice(),
+      // 赛事房禁用策略：客户端据此把被禁策略从选策略列表里去掉（普通房不带这个键）。
+      ...(this.tournamentBannedBands && this.tournamentBannedBands.size
+        ? { bannedBands: [...this.tournamentBannedBands].sort() } : {}),
       ...(this.gd.regulationBondDraw ? { bondDraw: 'regulation' } : {}),
       ...(this.bondChoice ? { bondChoice: { groups: this.bondChoice.groups.map(g => g.slice()), picked: this.bondChoice.picked } } : {}),
       bossId: this.bossId,
       hiddenBossId: this.hiddenBossId,
       bossRound: this.gd.bossRound,
       hiddenRound: this.gd.hiddenRound,
+      // 「深渊回响」: 深潜进度与本期侵蚀词条。普通房间不出现这个键，帧与加这个模式之前逐字节相同。
+      ...(this.echoVariant === 'deepecho' ? { echo: this._echoPublic() } : {}),
       bossPairs: this.bossWaves ? this.bossWaves.map(w => w.players.slice()) : this.bossPairs ? this.bossPairs.map(ids => ids.slice()) : null,
       spRound: this.gd.spRounds().includes(this.round),
       // DESIGN §14: 'client' = battles are simulated by the browsers (b.start specs), 'server' = legacy streaming
       combatMode: this.clientCombat ? 'client' : 'server',
       // solo pause (g.pause, DESIGN §14): the battle, its field clock and every deadline are frozen while true
       paused: !!this.paused,
+      // 断点续玩：这一局是从「本回合备战结束」的存档恢复回来的，本回合的战斗要重打一遍
+      // （server/match/snapshot.js restoreMatch({ replay: true })）。客户端据此提示玩家。
+      ...(this.replayRound && this.phase === PHASE.PREP && this.round === this.replayRound ? { replayRound: this.replayRound } : {}),
+      // experimental rescue: the client shows the window and each donor/target predicate; the server rechecks all
+      // 投票移出掉线队友（参考版 GitHub feedback #12 移植）：进行中的投票（无则 null）
+      ...(typeof this.kickVoteView === 'function' ? { kickVote: this.kickVoteView() } : {}),
+      revival: this.revivalEnabled ? {
+        enabled: true,
+        matchId: this.battlePrefix,
+        windowOpen: this.revivalWindowOpen(),
+        deadline: this.revivalWindowOpen() ? this._revival.deadline : 0,
+        // 维护者 2026-12-04：救援资格放宽成「任一存活队友可救」（普通房与深潜同一套口径）。
+        // 这里下发的是**此刻真正能付款的人**（服务端重算，客户端只用来解释按钮为什么可点）。
+        // 不变的是窗口本身：仍然只在联防结算后开。unlimited 仍只对深渊回响（2026-11-06）。
+        unlimited: this.revivalUnlimited === true,
+        eligible: this.revivalWindowOpen() ? this.order.filter((ps) => this.revivalDonorEligible(ps)).map((ps) => ps.playerId) : [],
+      } : { enabled: false },
       players: this.order.map((ps) => ({
         playerId: ps.playerId,
         seat: ps.seat,
@@ -121,10 +154,17 @@ export class MatchViews {
         isBot: ps.isBot,
         ...(Number.isInteger(ps.aiTakeoverRound) ? { aiTakeoverRound: ps.aiTakeoverRound } : {}),
         connected: ps.isBot || (ps.connected && !ps.left),
+        // 掉线由 AI 接管（platform.js _checkOffline）：这个座位是「掉线后被 AI 接管」的，
+        // 客户端据此把「投票移出」的按钮点亮（kickVote.js 的资格判定与它同一口径）。
+        ...(ps.offlineAutoplay && ps.autoplay && !ps.connected ? { offlineTakeover: true } : {}),
         alive: ps.alive,
         lp: Math.max(0, ps.lp),
+        pendingDeath: ps.pendingDeath === true,
+        revived: ps.revived === true,
+        ...(ps.revivalUnavailableReason ? { revivalUnavailableReason: ps.revivalUnavailableReason } : {}),
         bandId: ps.bandId,
         shopLevel: ps.shop.level,
+        poolGroup: this.poolGroupOf(ps),
         boardCount: ps.deployCount,
         ready: this.phase === PHASE.INFO_CHECK ? ps.infoReady : this.phase === PHASE.CUSTOM_CHECK ? ps.diyBring != null : ps.ready,
         // the strip of a teammate watching this player (DESIGN §20.15): every bond with members, layers or an active tier
@@ -132,12 +172,14 @@ export class MatchViews {
         // this round's in-battle gains included once the COMBAT phase ended (PlayerState.bondsView); [] once eliminated —
         // nobody can watch an eliminated player (g.watch refuses them, they have no field) and the result screen reads
         // m.result's own bonds, so their layers would only cost every m.public bytes for the rest of the match
-        // (the mode-off bonds with members included, `off: true`, as in m.private — bondsMeta.offBondCounts).
-        // A 规程 replacement adds `effectId` and, when that bond has no members yet, a zero row the strip does not draw.
-        bonds: ps.alive ? bondList(this.gd, ps.bondsView(), { tempLayers: ps.tempLayers, off: offBondCounts(ps.gd || this.gd, ps), effectOverrides: commandBondOverrides(ps) }) : [],
+        // (the mode-off bonds with members included, `off: true`, as in m.private — bondsMeta.offBondCounts)
+        bonds: ps.alive || ps.pendingDeath ? bondList(this.gd, ps.bondsView(), { tempLayers: ps.tempLayers, off: offBondCounts(ps.gd || this.gd, ps) }) : [],
         fieldId: this.fieldOf(ps),
         status: this.statusOf(ps),
         autoplay: ps.autoplay,
+        // 预约盟约（g.bondPlan，纯显示）：队友和观战者都能看到这个人打算走哪个核心盟约。
+        // 只在预约了的时候下发，默认房间/对局的视图与以前逐字一致（少一个键）。
+        ...(ps.bondPlan ? { bondPlan: ps.bondPlan } : {}),
         // 干员皮肤 (docs/SKINS.md): PUBLIC on purpose — this is how a teammate sees your skin, and the reason the
         // renderer reads the skin off the unit rather than off the local player. Omitted when empty, which is the normal
         // case: the appearance comes from a cosmetic plugin each player switches on for themself, so most have none.
@@ -154,7 +196,12 @@ export class MatchViews {
         return v;
       }),
     };
-    if (this.offers.length) v.offers = this.offerViews();
+    // ★ 2026-11-29：以前只在「有插件声明 offers」时才下发。深潜 16 层引导用的是同一个窗口机制
+    //   （`openConfirmWindow`，没有插件），于是它的窗口永远到不了客户端 —— 玩家看得到阻挡、
+    //   看不到界面。改成「只要有开着的窗口就下发」，两边的窗口都能被客户端看到。
+    if (this.offers.length || (Array.isArray(this.offerWin) && this.offerWin.some((w) => w && !w.closed))) {
+      v.offers = this.offerViews();
+    }
     if (this.teamLp != null) v.teamLp = Math.max(0, Math.round(this.teamLp));
     // 最终攻势 / 隐秘核心: when the overtime drain starts (ms epoch; `deadline` is the level's 120 s countdown)
     if ((this.phase === PHASE.FINAL_ASSAULT || this.phase === PHASE.HIDDEN_CORE) && this.overtimeAt) v.overtimeAt = this.overtimeAt;
@@ -174,17 +221,27 @@ export class MatchViews {
       v.draft = {
         order: d.order.slice(), turn: this.draftTurn(), picks: { ...d.picks }, skipsLeft: { ...d.skipsLeft }, turnDeadline: d.turnDeadline || 0,
         turnSeconds: d.untimed ? 0 : this.bandTurnMs() / 1000, untimed: !!d.untimed,
+        ...(this.allowRepeat ? { allowRepeat: true } : {}),
+        ...(d.concurrent ? { concurrent: true } : {}),
+        // room.setBotBand：已指定给某个 AI 座位、且还没被它选走的策略（bandId → playerId）。
+        // 只在真有指定、且不允许重复时下发，客户端据此把这些策略标成「已预留给 AI」。
+        ...(this.botBands?.size && !this.allowRepeat ? { reserved: this.reservedBands() } : {}),
       };
     }
     if (this.phase === PHASE.SP_DRAFT && this.sp) {
       const s = this.sp;
       v.sp = {
         family: s.family, name: s.name, desc: s.desc, eventId: s.eventId,
-        cards: s.cards.map(c => ({ ...cardView(c), soldOut: c.kind === 'item' && !this.itemPool.canGain(c.id) })), order: s.order.slice(),
+        cards: s.cards.map(c => ({ ...cardView(c), soldOut: c.kind === 'item'
+          && !this.alivePlayers().some((p) => this.itemPoolFor(p).canGain(c.id)) })), order: s.order.slice(),
         turn: this.spTurn(), picks: { ...s.picks }, taken: { ...s.taken }, untimed: !!s.untimed,
+        ...(this.capacityExperiment ? { allowRepeat: true } : {}),
+        ...(s.concurrent ? { concurrent: true } : {}),
       };
     }
-    if (this.phase === PHASE.UNITE && this.unitePlan) v.unite = { helpers: this.unitePlan.helpers.map((p) => p.playerId), leakers: this.unitePlan.leakers.map((p) => p.playerId) };
+    if (this.phase === PHASE.UNITE && this.unitePlan) v.unite = { helpers: this.unitePlan.helpers.map((p) => p.playerId), leakers: this.unitePlan.leakers.map((p) => p.playerId),
+      ...(this.capacityExperiment ? { round: this.unitePlan.uniteRound || 1, timeLimit: this.unitePlan.timeLimit || 0,
+        gameSpeed: this.unitePlan.gameSpeed || 1 } : {}) };
     // SETTLE after a 联防: its outcome as data (settle.js uniteResultView; GitHub #235, PR #112) — { through, helpers,
     // leakers, losses: { playerId: the LP settlement charged this round } } — the client's result box reads the viewer's
     // own charge from it; absent when no 联防 resolved (the client then shows the round's own battle result)
@@ -334,11 +391,47 @@ export class MatchViews {
     if (this.bossWaves) {
       const g = this.bossGroupOf(ps);
       if (!g) return [];
-      return previewOf([...g.wave.spawns, ...bountySpawns(this.gd, this.round, g.wave, ps.bounties, ps.playerId, { solo: this.isSolo, side: g.side })]);
+      return this._echoMaskBountyPreview(previewOf([...g.wave.spawns, ...bountySpawns(this.gd, this.round, g.wave, ps.bounties, ps.playerId, { solo: this.isSolo, side: g.side })]));
     }
     if (!this.wave) return [];
+    // 「深渊回响」深潜：维护者 2026-11-03 定 —— 原版「敌方情报」面板的四项全部保留
+    // （回合数+敌人总数 / 阵营 chips / 逐只敌人列表 / boss 领袖块），所以这里照常发明细；
+    // 额外的威胁值/是否精英/下次节点是 `m.public.echo.intel` 另发的一块，两者并存。
     const bounty = bountySpawns(this.gd, this.round, this.wave, ps.bounties, ps.playerId, { solo: this.isSolo });
-    return previewOf([...this.wave.spawns, ...bounty]);
+    return this._echoMaskBountyPreview(previewOf([...this.wave.spawns, ...bounty]));
+  }
+
+  /**
+   * 深潜的悬赏目标在**准备阶段**整只隐藏成「?」占位（维护者 2026-11-05）：把对手需要打的那只
+   * 换成没有美术数据的 `enemy_unknown`，客户端自然画成占位菱形；战斗开始后 sim 用真实 key 出怪。
+   *
+   * @param {Array<object>} list previewOf 的结果
+   */
+  _echoMaskBountyPreview(list) {
+    if (this.echoVariant !== 'deepecho' || !Array.isArray(list)) return list;
+    // 隐藏核心（15 层）：**不再**把 boss 从 nextEnemies 里过滤掉。
+    // 2026-11-05 曾经在这里整条过滤（「隐藏 boss 的地方情报不要了」），但敌方情报的领袖块是
+    // `echo.bossId` 单独下发的（enemyDrawer），而地图上「领袖站在 boss 场」靠的正是这里的
+    // `boss + start` 条目（render/prepfield.js leaderStand）—— 只砍一边就变成「情报里有、场上没有」。
+    // 2026-11-06 玩家反馈「15 回合准备阶段看不到 boss 模型」，所以两边都保留，与 14 层 / 25·35·45 一致。
+    let out = list;
+    // 悬赏目标只在**16 层以后**才隐藏成「?」占位（维护者 2026-11-05：
+    // 1–13 层的悬赏是玩家自己选的目标，准备阶段要照常显示真身）。
+    // 迷雾/遮蔽：整个准备阶段的敌方情报都换成「?」占位（维护者 2026-11-05：
+    // 玩家要看不到右上角怪物等待区里的怪，只留隐藏图标）
+    let hideAll = false;
+    try {
+      const fx = typeof this._echoCurseFx === 'function' ? this._echoCurseFx() : null;
+      hideAll = !!(fx && (fx.intel || fx.blackout));
+    } catch { hideAll = false; }
+    const hideBounty = hideAll || this._echoDepth(this.round) >= 16;
+    for (const e of out) {
+      // 领袖（boss）永远不打码：它是准备阶段要站到 boss 场上给玩家看站位/模型的那一只。
+      // 「迷雾 / 遮蔽」可以藏敌方情报，但不能把模型藏掉（2026-11-06 的「情报里有、场上没有」）。
+      if (e && e.boss) continue;
+      if (e && (hideAll || (hideBounty && e.source === 'bounty'))) e.enemyKey = 'enemy_unknown';
+    }
+    return out;
   }
 
   /** A 自选 piece's pick (like the sim's UnitInfo.diy): a scout's card composes the operator from it (shared/diy.js). */

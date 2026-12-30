@@ -161,7 +161,8 @@ export class OrbitFx {
     const key = cetsyrOrbitKey(st.U?.skillId || null, !!st.on);
     const proj = this.w.idx?.projectiles?.[key];
     const motion = orbitMotion(proj, !!v.motes?.wide);
-    if (!this.w.ofx.active || !motion || !this.w.ofx.lib.has(motion.main)) {
+    const mainKey = motion?.main && this.w.ofx.lib.has(motion.main) ? this.w.skinKey(motion.main, v) : null;
+    if (!this.w.ofx.active || !mainKey || !this.w.ofx.lib.has(mainKey)) {
       if (v) v.officialMotes = false;
       return false;
     }
@@ -175,7 +176,7 @@ export class OrbitFx {
     while (ring.bodies.length > n) ring.bodies.pop().h?.stop();
     while (ring.bodies.length < n) {
       const body = { h: null, x: v.x, y: v.y, z: plane, yaw: 0 };
-      body.h = this.w.ofx.spawn(motion.main, {
+      body.h = this.w.ofx.spawn(mainKey, {
         pos: boardToUnity(v.x, v.y, plane), yaw: 0, groundZ: 0, rootRot: ID_ROT,
       }, {
         important: true, loop: true,

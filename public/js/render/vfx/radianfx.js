@@ -93,8 +93,10 @@ export class RadianFx {
     const attack = (unit?.modes || []).find((m) => m && m.name === (kind === 'volley' ? 'S2' : 'Default'))?.attack;
     const proj = attack?.projectileKey ? this.w.idx?.projectiles?.[lc(attack.projectileKey)] : null;
     if (!attack || !proj || proj.movement?.class !== 'FarthestPointMovement') return false;
-    const main = lc(proj.main);
-    const hit = lc(Array.isArray(proj.onHit) ? proj.onHit[0] : null);
+    const mainBase = lc(proj.main);
+    const hitBase = lc(Array.isArray(proj.onHit) ? proj.onHit[0] : null);
+    const main = mainBase && this.w.ofx.lib.has(mainBase) ? this.w.skinKey(mainBase, v) : null;
+    const hit = hitBase && this.w.ofx.lib.has(hitBase) ? this.w.skinKey(hitBase, v) : null;
     if (!main || !hit || !this.w.ofx.lib.has(main) || !this.w.ofx.lib.has(hit)) return false;
     const speed = Number(proj.movement?.speed);
     const life = towerShotLife(this.w, v, proj);

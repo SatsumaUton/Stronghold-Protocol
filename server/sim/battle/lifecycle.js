@@ -11,7 +11,7 @@ export class BattleLifecycle {
     if (this.started) return;
     this.started = true;
     this._safe(() => this._spawnStageDevices(), 'stageDevices');
-    // PRTS 卫戍协议/帮助 §作战阶段: "按从上到下>从左到右的顺序部署。优先部署干员，随后为召唤物（如果有）", noted "自卫戍协议：
+    // PRTS Stronghold-Protocol/帮助 §作战阶段: "按从上到下>从左到右的顺序部署。优先部署干员，随后为召唤物（如果有）", noted "自Stronghold-Protocol：
     // 盟约 下半（2026/3/14）起，部署顺序由“从左到右>从下到上”更改为“从上到下>从左到右”" — a scanning order: down each column
     // (top first), the columns from left to right; act 1's along each row, the rows from the bottom. It is the order PRTS
     // gives the 阿戈尔 devour ("从最先部署（更靠左和靠上的）的【阿戈尔】干员开始", content/bonds/core.js egirOrder) and the one
@@ -43,7 +43,7 @@ export class BattleLifecycle {
     // — ranks after all the operators (of every player on the field [ASSUMED]), in the order it came
     const summons = this.allyUnits.filter((u) => u.kind === 'token' && u.alive && u.deployed && u.deploySeq > seq0).sort((a, b) => a.deploySeq - b.deploySeq);
     for (const t of summons) t.aggroSeq = ++this._deploySeq;
-    // 联防 (PRTS 卫戍协议/帮助 "部署完成后…上一阶段为退场状态的干员强制退场"): an operator knocked out at the end of its
+    // 联防 (PRTS Stronghold-Protocol/帮助 "部署完成后…上一阶段为退场状态的干员强制退场"): an operator knocked out at the end of its
     // own combat is withdrawn right after the deployment — down on its tile, its redeploy timer starting now (re-read
     // after battleStart below; DESIGN §5.5). Its HP ratio is the end-of-phase one (0, as after kill()) until it
     // redeploys at full HP.
@@ -144,7 +144,7 @@ export class BattleLifecycle {
   }
 
   /** Run until finished or `maxSeconds` of game time elapsed. Returns the result when finished. */
-  runToEnd(maxSeconds = MAX_BATTLE_TIME) {
+  runToEnd(maxSeconds = this.maxBattleTime ?? MAX_BATTLE_TIME) {
     const limit = this.time + maxSeconds;
     while (!this.finished && this.time < limit) this.step(); // loop-cap: battle time limit
     return this.finished ? this.result() : null;
@@ -162,11 +162,19 @@ export class BattleLifecycle {
     // §5.5) — never merely because it emptied: the h07_04 pair leader (official route: no wait) can walk into the
     // objective, and the field then idles while another field may still empty the pool or the overtime drain ends it.
     const poolHolds = !!this.sharedBoss && (this.kind === 'boss' || this.kind === 'hidden');
-    if (this.autoFinish && !poolHolds && !this._pending.length && this.started && !this._anyEnemyAlive()) {
+    // 2026-12-12（玩家：清完场 / 全部走到红门后不立即结束）：深潜普通场的出怪队列里可能有**不计入总数**的
+    // 部件 / 无害单位（waves.js `countInTotal:false`）。它们既不该拖住 `cleared`，也不该在计数怪清完后
+    // 被「提前补出」拉进场。普通模式没有这个 flag，仍按原来的 `_pending.length` / `_anyEnemyAlive`。
+    const echoCatchUp = this.flags?.echoSpawnCatchUp === true;
+    const pendingBlocks = echoCatchUp
+      ? this._pending.some((p) => p.inTotal || p.tag === 'boss')
+      : this._pending.length > 0;
+    const aliveBlocks = echoCatchUp ? this._anyCountedEnemyAlive() : this._anyEnemyAlive();
+    if (this.autoFinish && !poolHolds && !pendingBlocks && this.started && !aliveBlocks) {
       if (!this._hasPendingEnemySchedules()) { this._finish('cleared'); return; }
     }
     if (this.time >= this.timeLimit - 1e-9) { this._timeout(); return; }
-    if (this.time >= MAX_BATTLE_TIME) { this._timeout(); return; }
+    if (this.time >= (this.maxBattleTime ?? MAX_BATTLE_TIME)) { this._timeout(); return; }
   }
 
   _hasPendingEnemySchedules() {
@@ -178,6 +186,13 @@ export class BattleLifecycle {
   _anyEnemyAlive() {
     const list = this.enemies;
     for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].kind !== 'device') return true;
+    return false;
+  }
+
+  /** Deep echo's clear check: only the HUD's own (counted) enemies block; parts / harmless units never do. */
+  _anyCountedEnemyAlive() {
+    const list = this.enemies;
+    for (let i = 0; i < list.length; i++) if (list[i].alive && list[i].kind !== 'device' && list[i].inTotal) return true;
     return false;
   }
 
@@ -261,6 +276,8 @@ export class BattleLifecycle {
     const res = { time: Math.round(this.time * 1000) / 1000, reason: this.reason, perPlayer, killed: this.killed, total: this.total, resolved: this.resolved, errors: this.errorCount };
     if (this.unspawned && this.unspawned.length) res.unspawned = this.unspawned;
     if (this.sharedBoss) res.bossHpLeft = Math.max(0, this.sharedBoss.hp);
+    // 悬赏卡回执（2026-11-06）：只在真的打掉过卡时出现 —— 普通对局与 golden 的 result 逐字节不变。
+    if (this._bountyPaid && this._bountyPaid.size) res.bountyPaid = [...this._bountyPaid].sort();
     return res;
   }
 

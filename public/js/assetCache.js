@@ -10,13 +10,13 @@
 // also listed in one index entry of the cache (IMPORTED_INDEX_URL): Chrome cannot list a cache that large.
 
 /** Cache Storage name. Bump the suffix to drop previously imported bytes on the next activation. */
-export const IMPORTED_ASSET_CACHE = 'sp-imported-assets-v1';
+export const IMPORTED_ASSET_CACHE = 'sp-imported-assets-v2';
 
 /** Prefix of every version of this cache. Activation deletes other names that start with it. */
 export const IMPORTED_ASSET_CACHE_PREFIX = 'sp-imported-assets-';
 
 /** Pathname of a URL this cache may answer. The hash is the same 16 hex digits as shared/assetPaths.js. */
-export const IMPORTED_ASSET_PATH = /^\/(?:assets|fonts|media)\/~[0-9a-f]{16}\//;
+export const IMPORTED_ASSET_PATH = /^\/(?:assets|fonts|media|assets-cdn)\/~[0-9a-f]{16}\//;
 
 /**
  * Whether a request should be answered from the import cache.
@@ -54,7 +54,10 @@ export function importSupport(nav = globalThis.navigator, secure = globalThis.is
  */
 export function registerImportedAssetWorker(nav = globalThis.navigator, secure = globalThis.isSecureContext) {
   if (!secure || !nav?.serviceWorker?.register) return Promise.resolve(false);
-  return nav.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).then(() => true, () => false);
+  // Version the worker URL as well as its body: an already-open tab can otherwise keep the
+  // pre-/assets-cdn worker active for its whole lifetime.
+  return nav.serviceWorker.register('/sw.js?v=20261024-3', { scope: '/', updateViaCache: 'none' })
+    .then(async (reg) => { try { await reg.update(); } catch { /* browser will retry */ } return true; }, () => false);
 }
 
 /** Content-Type stored with an imported response, chosen from the URL the game will request. */
@@ -205,7 +208,7 @@ export async function countImportedFiles(cachesApi = globalThis.caches) {
   const paths = await listImportedPaths(cachesApi);
   let n = 0;
   for (const path of paths) {
-    if (path.startsWith('/assets/') || path.startsWith('/fonts/')) n++;
+    if (path.startsWith('/assets/') || path.startsWith('/assets-cdn/') || path.startsWith('/fonts/')) n++;
   }
   return n;
 }
@@ -234,7 +237,7 @@ async function pruneImportIndex(wanted, cachesApi) {
       try { gone = await cache.delete(p); } catch { kept.push(p); return; }
       if (!gone) return; // listed but absent: it leaves the index
       removed++;
-      if (p.startsWith('/assets/') || p.startsWith('/fonts/')) removedFiles++;
+      if (p.startsWith('/assets/') || p.startsWith('/assets-cdn/') || p.startsWith('/fonts/')) removedFiles++;
     }));
   }
   await cache.put(IMPORTED_INDEX_URL, new Response(JSON.stringify(kept.sort()), {
@@ -270,6 +273,25 @@ export async function storageEstimate(nav = globalThis.navigator) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Room left for imported art: `{ usage, quota, room }`, or null where the browser cannot say.
+ *
+ * A whole pack is hundreds of MB and tens of thousands of cache entries. iOS Safari **kills the page** when an origin
+ * runs past its storage quota instead of throwing a JS error, which a player reads as 「导入完就闪退」 (2026-11-06).
+ * So the importer asks this *before* it writes anything (assetPack.js) and refuses with 「存储空间不足」 instead.
+ */
+export async function storageRoom(nav = globalThis.navigator) {
+  const est = await storageEstimate(nav);
+  if (!est || !(est.quota > 0)) return null;
+  return { usage: est.usage, quota: est.quota, room: Math.max(0, est.quota - est.usage) };
+}
+
+/** Whether a thrown value is the browser refusing a write for lack of space (Chrome / Safari / Firefox codes). */
+export function isQuotaError(err) {
+  return !!err && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED'
+    || err.code === 22 || err.code === 1014);
 }
 
 /**

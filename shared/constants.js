@@ -3,6 +3,10 @@
 import { N_ } from './i18n.js';
 
 export const PROTOCOL_VERSION = 1;
+/** 多人匹配（大厅「多人匹配」按钮，server/matchmaking.js）的能力与数据契约版本。
+ * 排队中的客户端只要版本不同就不能被配进同一局，所以改了排队/接受的语义就要 +1。
+ * 客户端在 hello 里带上它（net.js），旧页面不带 = 不能进公开匹配。 */
+export const MATCHMAKING_VERSION = 'alliance-2';
 /** Release version shown to players (title screen, server banner, /healthz). Kept equal to package.json "version"
  * (test/version.test.js); PROTOCOL_VERSION above is the separate wire-format number. */
 export const APP_VERSION = '0.4.2';
@@ -19,9 +23,11 @@ export const DEV_BUILD = /-dev$/.test(APP_VERSION);
 export const PLUGIN_API = Object.freeze({ current: 2, min: 1 });
 
 export const MAX_SEATS = 4;
+export const MAX_SEATS_HARD = 20;
 /**
  * Spectator seats of a co-op room (community report #26, owner's decision 2026-10-04) — a remake feature: the official
  * room has 1–4 players and no spectator seat (there only eliminated players and 联防 bystanders watch, research 09 §3.1).
+ * This is the minimum; a room grows to ceil(humans / 2) spectator seats as more players join (room.spectatorLimit()).
  * A spectator never counts as a player, may not act, and watches like an eliminated player (server/lobby.js spectate,
  * server/match/match/watch.js addSpectator).
  */
@@ -64,6 +70,16 @@ export const REHEARSAL_MAX_CANDIDATES = 16;
 export const SETUP_REROLL_COOLDOWN_MS = 30_000;
 export const ROOM_CODE_LEN = 4;
 export const NAME_MAX_LEN = 12;
+
+/**
+ * 同盟列表（room.list / room.setListed，公开同盟）：
+ * 本服**所有合作房都能挂**，所以门槛就是最小容量 MAX_SEATS（4）—— 参考版取 8 是因为它的容量
+ * 只有 [4,8,12,16,20] 五个档位，8 是「比默认 4 大的最小一档」；我们把 isPlayerCapacity 放宽成
+ * 任意 4–20 整数，5/6/7 人房都存在，用 8 会把它们白白挡在外面。
+ * 一次 room.list 最多回 ROOM_LIST_MAX 个房间。
+ */
+export const ROOM_LIST_MIN_CAPACITY = MAX_SEATS;
+export const ROOM_LIST_MAX = 50;
 
 export const DIFFICULTIES = ['FUNNY', 'NORMAL', 'HARD', 'ABYSS'];
 export const DIFFICULTY_NAMES = { FUNNY: N_('标准模拟'), NORMAL: N_('险境模拟'), HARD: N_('绝境模拟'), ABYSS: N_('终极模拟') };
@@ -114,7 +130,7 @@ export const PIECE_KIND = Object.freeze({ CHESS: 'chess', ITEM: 'item', TOKEN: '
 
 /**
  * Whether the placed piece of a skill's summon (赫默's 医疗探机, 巫恋's 诅咒娃娃) also deploys once, for free, at the
- * battle start. true = the PRTS reading (卫戍协议/帮助 §作战阶段: "所有手动部署的召唤物，无视所属干员的持有状态…作战开始时
+ * battle start. true = the PRTS reading (Stronghold-Protocol/帮助 §作战阶段: "所有手动部署的召唤物，无视所属干员的持有状态…作战开始时
  * 立即部署一次", example 赫默's drone), settled by the user on 2026-10-01 after playtest #6 (DESIGN §20); false = the
  * playtest #4 reading ("是赫默开技能释放一次，不是开局直接就部署了"): it takes its tile only when the owner's skill gives one.
  * Either way the piece re-appears on its tile each time the owner's skill gives one.
@@ -165,11 +181,12 @@ export function gateOf(start, leader) {
 /**
  * The layers a gain of `n` actually adds to a bond holding `before` under BOND_LAYER_CAP: min(n, cap − before), never
  * negative (a count already at or over the cap gains 0 and is never lowered); 0 for a non-positive / non-finite `n`
- * except +Infinity (= "the room left").
+ * except +Infinity (= "the room left"). `uncapped`: the room's experimental `disableLayerCap` lifted the cap for this
+ * match (BOND_LAYER_SAFE_MAX instead of BOND_LAYER_CAP).
  */
-export function layerGainRoom(before, n) {
+export function layerGainRoom(before, n, uncapped = false) {
   if (!(n > 0)) return 0;
-  const cap = BOND_LAYER_CAP > 0 ? BOND_LAYER_CAP : Infinity;
+  const cap = uncapped ? BOND_LAYER_SAFE_MAX : BOND_LAYER_CAP > 0 ? BOND_LAYER_CAP : Infinity;
   const b = Number.isFinite(before) && before > 0 ? before : 0;
   return Math.max(0, Math.min(n, cap - b));
 }
@@ -188,6 +205,18 @@ export function layerGainRoom(before, n) {
  */
 export const BOSS_HIT_LIMIT = 300000;
 
+/**
+ * 战斗 2 倍速 (server/match/match/speedVote.js, g.speedVote): how much a passed vote multiplies the match's base game
+ * speed. On top of the forced 2×: 4 game seconds per real second. 移植自另一 fork 的 2026-11-01 规则。
+ */
+export const SPEED_VOTE_MULT = 2;
+
+/**
+ * Where a bond stops in a room with the cap lifted (`experimental.disableLayerCap`). Not a game rule: it only keeps a
+ * runaway board's count an exact integer in every double the layers are multiplied into, and printable on the strip.
+ */
+export const BOND_LAYER_SAFE_MAX = 1e9;
+
 // Snapshot unit flag bits (DESIGN §8.2)
 export const UF = Object.freeze({
   BLOCKED: 1, STUNNED: 2, FROZEN: 4, STEALTH: 8, SKILL: 16, SHIELD: 32, INVULN: 64, COLD: 128, SLEEP: 256, FLYING: 512,
@@ -202,12 +231,21 @@ export const ERR = Object.freeze({
   NOT_IN_ROOM: 'NOT_IN_ROOM',
   ROOM_NOT_FOUND: 'ROOM_NOT_FOUND',
   ROOM_FULL: 'ROOM_FULL',
+  // 房间满员，但**无法判断这次加入的是不是原座位主人**（账号身份还没送到）。
+  // 客户端应等 sp-account-token 事件后重新握手再重试一次，而不是直接报满员 —— 见 lobby.js join()。
+  IDENTITY_PENDING: 'IDENTITY_PENDING',
   SERVER_FULL: 'SERVER_FULL',     // the online cap (SP_MAX_ONLINE) has no seat for a new player
   ROOM_STARTED: 'ROOM_STARTED',
   // a fixed alliance key (--room-code): one room at a time can hold it
   ROOM_CODE_TAKEN: 'ROOM_CODE_TAKEN',
   NOT_HOST: 'NOT_HOST',
   NOT_READY: 'NOT_READY',
+  // 房间里还有排队中的任务（房间串行队列，或多人匹配队列里还有它的玩家）：
+  // 这会儿改规则 / 挂同盟列表 / 开局都会和排队的那件事打架，先等它跑完。
+  QUEUED: 'QUEUED',
+  // 维护开关（维护手册里的「暂停开新局」）：新房间 / 开局 / 加入匹配队列都回这个码，
+  // 已经在对局里的玩家不受影响。见 server/onlineLimit.js 的开关与 Lobby 的 paused()。
+  MAINTENANCE: 'MAINTENANCE',
   WRONG_PHASE: 'WRONG_PHASE',
   NO_FUNDS: 'NO_FUNDS',
   HAND_FULL: 'HAND_FULL',
@@ -221,6 +259,12 @@ export const ERR = Object.freeze({
   TEMP_NOT_EMPTY: 'TEMP_NOT_EMPTY',
   ELIMINATED: 'ELIMINATED',
   SPECTATOR: 'SPECTATOR',         // a spectator seat only watches (MAX_SPECTATORS)
+  // 防消极游戏：这个账号在本房间被判定挂机/消极被移出，本局不许自己加回来。
+  // 由房主或管理员重新邀请才放行（room.join 会认 seat 上的踢出记录）。
+  // ★ 2026-11-02：这个码在 git 里一直有，但部署根的 constants.js 漏了 ——
+  //   lobby.js 的 fail(ERR.IDLE_KICKED) 于是变成 fail(undefined) → {error: undefined}
+  //   → net.js 把不认识的码映射成 INTERNAL，玩家看到「服务器内部错误」而不是真正的提示。
+  IDLE_KICKED: 'IDLE_KICKED',
   // room.setPlugins (DESIGN §32): a plugin this server has not installed; one a room cannot switch on in this version
   // (not a cosmetic or content plugin it loads, not of the room's scope, or not allowed by the server owner's
   // plugins/config.json); a requirement missing or out of range, or a load-order cycle; two plugins in conflict; a set
@@ -256,17 +300,32 @@ export const ERR = Object.freeze({
   VERSION_UNSUPPORTED: 'VERSION_UNSUPPORTED',
   VERSION_VOTE: 'VERSION_VOTE',
   INTERNAL: 'INTERNAL',
+  CREATE_DISABLED: 'CREATE_DISABLED',
+  MATCH_DISABLED: 'MATCH_DISABLED',
+  START_DISABLED: 'START_DISABLED',
+  ECHO_DISABLED: 'ECHO_DISABLED',
 });
 
 export const ERR_TEXT = {
   SESSION_IN_USE: N_('此对局仍在其他窗口中，或当前浏览器无法安全恢复。请关闭原窗口后重试。'),
   BAD_MSG: N_('无效的请求'), RATE: N_('操作过于频繁'), NOT_IN_ROOM: N_('你不在房间中'), ROOM_NOT_FOUND: N_('未找到该同盟密钥对应的房间'),
   ROOM_FULL: N_('房间已满'), SERVER_FULL: N_('服务器已满'), ROOM_STARTED: N_('模拟已开始'), NOT_HOST: N_('只有房主可以操作'), NOT_READY: N_('仍有玩家未就绪'),
+  // 刷新后重新进房时账号身份还在路上（server/lobby.js join）：客户端会等 sp-account-token 到了自动重试，
+  // 这句只在重试也拿不到身份（未登录 / 网络慢）时兜底显示。
+  IDENTITY_PENDING: N_('账号身份尚未送达，请稍后重试'),
+  // 握手还没完成时发出的请求会排队（public/js/net.js request）：只在请求被取消 / 超时时才会露出来。
+  QUEUED: N_('正在连接服务器，请求已排队'),
+  IDLE_KICKED: N_('你因消极游戏被移出本局，本局不能自己加回来'),
   ROOM_CODE_TAKEN: N_('固定同盟密钥已被另一个房间占用，请先关闭那个房间'),
   WRONG_PHASE: N_('当前阶段无法进行该操作'), NO_FUNDS: N_('资金不足'), HAND_FULL: N_('整备区已满'), BOARD_FULL: N_('已达到部署上限'),
   BAD_TILE: N_('无法部署在该位置'), BAD_TARGET: N_('无效的目标'), SOLD_OUT: N_('已售出'), MAX_LEVEL: N_('调度中心已达最高等级'),
   NOT_YOUR_TURN: N_('尚未轮到你'), ALREADY: N_('已完成该操作'), TEMP_NOT_EMPTY: N_('临时整备区不为空'), ELIMINATED: N_('你已被淘汰'),
   SPECTATOR: N_('观战中无法进行该操作'), INTERNAL: N_('服务器内部错误'),
+  CREATE_DISABLED: N_('服务器暂时关闭了创建房间，请稍后再试'),
+  MAINTENANCE: N_('服务器即将维护，暂停开启新的模拟'),
+  MATCH_DISABLED: N_('服务器暂时关闭了匹配队友，请稍后再试'),
+  START_DISABLED: N_('服务器暂时关闭了开始游戏，请稍后再试'),
+  ECHO_DISABLED: N_('服务器暂时关闭了「深渊回响」，请稍后再试'),
   PLUGIN_UNKNOWN: N_('本服务器没有安装该插件'), PLUGIN_BLOCKED: N_('该插件不能在房间中启用'), PLUGIN_DEPENDENCY: N_('缺少该插件需要的其他插件'),
   PLUGIN_CONFLICT: N_('所选插件互相冲突'), PLUGIN_LIMIT: N_('所选插件的素材总量超出本服务器的上限'),
   PLUGIN_RULE_CONFLICT: N_('两个插件把同一个规则开关设成了不同的选项'),

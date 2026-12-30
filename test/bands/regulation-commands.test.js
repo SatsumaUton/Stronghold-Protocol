@@ -341,7 +341,20 @@ test('health sacrifice pays capped gold immediately and heals the lowest teammat
   const other = h.ps('p_1'); ps.lp = 22; other.lp = 5;
   const before = ps.funds; assert.ok(use().ok); assert.equal(ps.lp, 5); assert.equal(other.lp, 5);
   const cap = commandSkill(ps).buffs[0].bb.max_count; assert.equal(ps.funds - before, Math.min(17, cap));
-  ps.m.dispatch(ps, 'onPrepEnd', {}); assert.equal(other.lp, Math.min(ps.gd.startLp(other.bandId), 22));
+  ps.m.dispatch(ps, 'onPrepEnd', {}); assert.equal(other.lp, 22);
+});
+
+test('health sacrifice heals the full sacrificed LP even above the target strategy start LP', t => {
+  const { h, ps, use } = setup(t, 'band_protect', 7);
+  const other = h.ps('p_1'); other.bandId = 'band_gain'; // start LP 20, below 献身护卫's 27
+  assert.equal(ps.gd.startLp(other.bandId), 20);
+  ps.lp = 27; other.lp = 15;
+  const before = ps.funds;
+  assert.ok(use().ok);
+  assert.equal(ps.lp, 15); assert.equal(other.lp, 15);
+  assert.equal(ps.funds - before, 10, 'gold is capped at 10');
+  ps.m.dispatch(ps, 'onPrepEnd', {});
+  assert.equal(other.lp, 27, 'heals the full 12 sacrificed, not capped at the target start LP 20');
 });
 
 test('shop command tiers and bond preference, one-stock board refresh, and free taking obey pools', t => {

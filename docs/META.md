@@ -174,7 +174,9 @@ counts as passed once the phase is PREP or later, because these drafts open at o
 `auto_chess_effect_replace` is left out unless every other buff is `skill_gain_bond_char` and `Match.bondPlayable`
 is true for that bond (歌蕾蒂娅; a grey 阿戈尔 core stays out; picking still applies 变约) `[ASSUMED]`.
 `gain_band_skill_from_pool_in_prep` (追随者们' own per-round choice) is left out. Touch (`auto_chess_change_map`)
-stays. `[ASSUMED]` exact server weights are unavailable. `commandDraft` exposes the first
+stays. The pool also holds only strategies this match offers: a tournament room's banned list (`bannedBands`), the
+mode's inactive ones and 禁用鸭爵 are out through `GameData.bandAllowed`, the same check the strategy draft uses, so
+投机骰子 / 追随者们 cannot roll a banned strategy back in. `[ASSUMED]` exact server weights are unavailable. `commandDraft` exposes the first
 queued draft; `g.commandChoice {choiceId,idx}` takes a card. Ready waits for these choices, while bots and the prep
 deadline resolve them deterministically.
 
@@ -818,7 +820,7 @@ items — the copied items arrive unequipped in the hand, PRTS 画卷 备注 "�
 
 **人事部记录特殊刷新与商店卡片类型。** 人事部记录的特殊刷新包含干员和装备（维护者核对官方录屏，2026-11-11）。干员栏保留第一盟约优先，装备栏重新抽取当前等级内普通装备并遵守库存；空、已购买和冻结栏同样刷新。保留特殊刷新不支付主动刷新费用、不增加主动刷新计数的行为。装备抽样复用已有指令换装池；录屏仅确认刷新范围，没有新增概率权重证据。
 
-**伊桑出售奖励的候选盟约、等级与自身限制。** SERVER_MOST_BOND uses the triggering garrison event to distinguish its sale variant from the prep-start variant. Sale rewards exclude BOARD_ALL_CHESS counting-only bonds (绝技 has no member operators) before comparing member counts; official captures with 3 绝技 and 2 助力 show Ethan granting 罗比菈塔. Rewards are capped at the current shop level and cannot return the source operator in either form, including copies just returned by the sale. Prep-start grants retain the upstream bond selection, row conditions and shop-level cap. Tied maxima and stock handling are unchanged; an out-of-stock member bond does not fall back to a smaller bond.
+**伊桑出售奖励的候选盟约、等级与自身限制。** SERVER_MOST_BOND uses the triggering garrison event to distinguish its sale variant from the prep-start variant. Sale rewards exclude BOARD_ALL_CHESS counting-only bonds (绝技 has no member operators) before comparing member counts; official captures with 3 绝技 and 2 助力 show Ethan granting 罗比菈塔. Rewards are capped at the current shop level and cannot return the source operator in either form, including copies just returned by the sale. Prep-start grants retain the upstream bond selection, row conditions and shop-level cap. Tied maxima keep their shuffle; when the most-member bond has no eligible candidate at the current level (projection made it the top bond, or its stock is exhausted), the effect falls back through the remaining member bonds in descending member count without a second shuffle, so it cannot stay silent.
 
 **教鞭 offers a personal choice of three 战术特训 cards (0.2.2); “神秘顾客” stays a random bounty.** The official Arts open a
 personal 悬赏 choice ("选择一项（特殊）悬赏任务进行挑战", `choice_event hunter_band_1`, choiceType `PERSONAL_CHOOSE`). 教鞭
@@ -1168,6 +1170,21 @@ down — a split or a summon adds nothing (spawns.js tags a runtime spawn `unite
 leaker's own capsule / row (`ui/hud.js uniteRemaining`) and the leakers' team rows (`ui/teamPanel.js rowLp`
 `uniteLocal`, the battle runner's `state().uniteLeft`) — else this value. The settled loss stays min(10, survivors).
 
+**Rescue (救援).** After a 联防 settlement books a seat at 0 LP, a 15 s window opens
+(`REVIVAL_WINDOW_SECONDS`, `Match.revivalWindowOpen`; only at SETTLE, never in 各自行动 rounds). Any **living human
+teammate with > 10 LP** may pay `REVIVAL_COST` 10 to cancel one death (`Match.revivalDonorEligible`, `Match.revive`):
+the target returns at 1 LP with its board, equipment and every other state intact, and the payer loses 10. Ordinary
+rooms give each seat **one** rescue per match (`revivalTargetEligible` checks `revived`); 深渊回响 lifts that count
+(`revivalUnlimited`, 2026-11-06 — the real limit is the donor's own LP, so a seat can come back repeatedly).
+**The maintainer widened the payer rule on 2026-12-04 to 「任一存活队友可救」** (both modes, owner decision, not
+[ASSUMED] — it is this server's deliberate deviation from the reference roster): it was the
+reference version's stricter roster — a helper who actually stood on that 联防 field and leaked nothing this round
+(`_revivalHelpers`) — and that computation now feeds only the relay's bookkeeping (`_uniteRelay.eligible`), never the
+rescue permission. The window itself did not move: `revivalDonorEligible` deliberately ignores `windowOpen`, because
+`settle()` must ask it *before* the window opens to decide whether to open one at all. The client's
+`ui/revival.js revivalReason` only explains the button; the server re-checks every predicate.
+
+
 ---
 
 ## 5. Views (DESIGN §8.2 / §8.3) and deviations
@@ -1242,6 +1259,12 @@ the strip keeps the layers the battle reached through the COMBAT_END pause and t
 same counts (its input's `bonds` come from `bondsView()`, PlayerState.battleInput `reached`; since 0.1.3). `ps.bonds` /
 `ps.layers` (rules, `activatedLayers`) are untouched; SETTLE clears the pending gains as it adds them to `ps.layers`
 (once); the next round start clears them too.
+
+In battle the strip is live (DESIGN §20.15): a client-side battle's own simulation publishes `state().bondLayers`; a
+server-run battle (a tournament room, SP_COMBAT=server) has no client simulation, so its `b.snap` frames carry the same
+numbers as `bondLayers` / `bondTempLayers` (`server/match/fields.js liveBondLayers`, only the bonds that grew past the
+input's start). `public/js/screens/game.js` keeps that feed in `match.liveBonds` and lays it over the strip at the HUD
+tick, so both combat modes show a layer the moment the battle gains it instead of only at the result.
 
 `m.field` = `{ fieldId, kind, rect, stageId, units, live }`; during prep `g.watch 'n:<pid>'` returns that board
 with `prep: true` and sends it again when the board changes (GitHub #87).

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>赛事招募队友 · Stronghold Protocol</title>
+<meta name="referrer" content="same-origin">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1518'/%3E%3Cpath d='M20 28a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm24 0a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM8 48v-4c0-6 6-10 12-10s12 4 12 10v4H8zm24 0v-4c0-2 .6-4 1.8-5.6C35.6 36.9 38.6 36 42 36c6 0 14 3 14 10v4H32v-2z' fill='%234ed8af'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="recruit.css">
+</head>
+<body>
+<div class="wrap rb-wrap">
+
+  <header class="head">
+    <div class="head__main">
+      <h1>赛事招募队友<span class="micro">TEAM RECRUIT</span></h1>
+      <p id="subtitle">赛事报名期间在这里发布招募帖找队友：告诉其他玩家队伍现有人数、还缺几人、成员水平和常用盟约，快速凑齐队伍。</p>
+    </div>
+    <div class="head__side">
+      <span class="who" id="who">读取登录状态…</span>
+      <button type="button" class="btn btn--primary" id="compose" hidden>发布招募帖</button>
+    </div>
+  </header>
+
+  <div class="rb-state" id="closed" hidden>
+    <div class="rb-state__icon" aria-hidden="true">!</div>
+    <h2 id="closedTitle">赛事招募当前未开放</h2>
+    <p id="closedText">赛事招募只在赛事报名期间开放。开放后游戏大厅顶部会出现「赛事招募」入口，届时可以在这里发布招募帖。</p>
+    <p class="rb-state__sub" id="closedSub"></p>
+  </div>
+
+  <div id="board" hidden>
+    <div class="rb-event" id="eventBar"></div>
+    <div class="rb-mine" id="mineBar" hidden></div>
+
+    <div class="rb-filters">
+      <div class="tabs" id="tabs" role="tablist" aria-label="招募类型">
+        <button type="button" class="tab" role="tab" data-kind="" aria-selected="true">全部<span class="n" data-count="all">0</span></button>
+        <button type="button" class="tab" role="tab" data-kind="team" aria-selected="false">队伍招人<span class="n" data-count="team">0</span></button>
+        <button type="button" class="tab" role="tab" data-kind="solo" aria-selected="false">个人求组<span class="n" data-count="solo">0</span></button>
+      </div>
+      <select id="bondFilter" aria-label="按盟约筛选"><option value="">全部盟约</option></select>
+      <select id="statusFilter" aria-label="招募状态">
+        <option value="open">仅招募中</option>
+        <option value="all">含已招满</option>
+        <option value="full">已招满</option>
+      </select>
+      <input type="search" id="search" placeholder="搜索队名 / 队员 / 盟约 / 说明…" aria-label="搜索招募帖" maxlength="64">
+      <label class="rb-check" id="adminHiddenWrap" hidden><input type="checkbox" id="includeHidden"> 显示已隐藏</label>
+    </div>
+
+    <div class="rb-shell" id="shell">
+      <aside class="rb-side">
+        <div class="rb-list" id="list" aria-live="polite">
+          <div class="state"><b>加载中…</b></div>
+        </div>
+        <div class="rb-more" id="more" hidden>
+          <button type="button" class="btn btn--ghost" id="loadMore">加载更多</button>
+        </div>
+      </aside>
+      <section class="rb-detail" id="detail" aria-live="polite">
+        <div class="state"><b>选择左侧一条招募帖</b><span>这里会显示完整成员、常用盟约与联系方式。</span></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- 发布 / 编辑弹窗 -->
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal__backdrop" data-close></div>
+  <div class="modal__panel">
+    <div class="modal__head">
+      <h2 id="modalTitle">发布招募帖</h2>
+      <button type="button" class="modal__x" data-close aria-label="关闭">×</button>
+    </div>
+    <p class="modal__hint">招募信息会公开展示，请确认联系方式方便其他玩家找到你；发布后可在「我的招募帖」里修改、标记已招满或删除。</p>
+    <form id="form" novalidate>
+      <input type="hidden" id="postId">
+      <div class="field">
+        <span class="field__label">招募类型<span class="req">*</span></span>
+        <div class="seg" id="kindSeg" role="group" aria-label="招募类型">
+          <button type="button" class="seg__btn" data-kind="team" aria-pressed="true">队伍招人</button>
+          <button type="button" class="seg__btn" data-kind="solo" aria-pressed="false">个人求组</button>
+        </div>
+      </div>
+
+      <div class="field" id="teamNameField">
+        <label for="f-teamName">队伍名称<span class="req">*</span></label>
+        <input id="f-teamName" type="text" maxlength="30" required autocomplete="off" placeholder="例如：元旦冲分队">
+        <div class="counter" id="c-teamName">0 / 30</div>
+      </div>
+
+      <div class="field">
+        <div class="field__head">
+          <span class="field__label">现有成员<span class="req">*</span></span>
+          <span class="rb-missing" id="missingHint"></span>
+        </div>
+        <div id="members" class="m-list"></div>
+        <button type="button" class="btn btn--ghost btn--sm" id="addMember">＋ 添加队员</button>
+        <p class="field__tip">每名成员填写游戏内代号、自评水平和最多 3 个常用盟约；缺少人数会按赛事队伍人数自动计算。</p>
+      </div>
+
+      <div class="field-row">
+        <div class="field">
+          <label for="f-wantLevel">希望队友水平</label>
+          <select id="f-wantLevel"></select>
+        </div>
+        <div class="field field--grow">
+          <span class="field__label">希望队友盟约（可选，最多 3 个）</span>
+          <div class="bond-selects" id="wantBonds"></div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="f-note">补充说明（可选）</label>
+        <textarea id="f-note" maxlength="300" placeholder="例如：1 月 1 日 21:00 准时开赛，希望有麦 / 能听指挥 / 主打特定盟约 / 娱乐冲分都行…"></textarea>
+        <div class="counter" id="c-note">0 / 300</div>
+      </div>
+
+      <div class="field">
+        <label for="f-contact">联系方式<span class="req">*</span></label>
+        <input id="f-contact" type="text" maxlength="60" required autocomplete="off" placeholder="QQ 号 / 群内昵称 / 其他能找到你的方式">
+        <div class="counter" id="c-contact">0 / 60</div>
+      </div>
+
+      <div class="modal__foot">
+        <span class="modal__err" id="formErr"></span>
+        <button type="button" class="btn btn--ghost" data-close>取消</button>
+        <button type="submit" class="btn btn--primary" id="submit">发布招募帖</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+<script src="recruit.js"></script>
+</body>
+</html>

@@ -30,7 +30,20 @@ export class FxGL {
     this.textures = new Map();     // `${key}|${half}` → { tex, bytes }
     this.meshes = new Map();       // mesh key → { vao, vbo, ibo, sub: [{ first, count }], type }
     this.defaults = {};
-    this.stats = { draws: 0, programs: 0, textures: 0, texBytes: 0, quads: 0, meshes: 0, tris: 0 };
+    this.stats = { draws: 0, programs: 0, textures: 0, texBytes: 0, quads: 0, meshes: 0, tris: 0,
+      // ★ 2026-11-18：被静默跳过的绘制计数 —— 这些是「特效在跑、但画面上什么都没出现」的全部出口。
+      skipNoProg: 0,      // program 编译/链接失败
+      skipNoTex: 0,       // 材质引用的贴图还没加载好
+      skipNoMesh: 0,      // 网格缺失
+      missingTex: [],     // ★ 取不到的贴图 key（前 20 个）—— 「items 有、tris 为 0」的直接原因
+      // ★ 2026-11-18：按 key 累计「真的画了多少次 / 多少实例」。
+      //   时机无关 —— 打完一局任何时候读都有意义，不会因为取样那一帧没特效就全是 0。
+      drawnByKey: {},
+      // ★ 2026-11-18：每个 key 最后一次真正被绘制的坐标（判断「该在 A 脚下却在 B」这类问题）。
+      lastSpawn: {},
+      progFail: 0,        // program 失败总数
+      failLog: [],        // 失败原因（前 12 条）
+    };
     this.hasDepth = !!(gl.getContextAttributes && gl.getContextAttributes()?.depth);
     this._init();
   }
@@ -124,11 +137,29 @@ export class FxGL {
       rec = { prog, uniforms, vp: gl.getUniformLocation(prog, 'u_vp'), time: gl.getUniformLocation(prog, 'u_Time'), camPos: gl.getUniformLocation(prog, 'u_WorldSpaceCameraPos'), pass: -1, plans: new WeakMap() };
       this.stats.programs++;
     } catch (err) {
+      this.stats.progFail++;
+      if (this.stats.failLog.length < 12) this.stats.failLog.push({ family: mat.family, defs: mat.defs, msg: String(err?.message || err).slice(0, 400) });
       console.warn('[fx] program failed', mat.family, err?.message || err);
       rec = null;
     }
     this.programs.set(key, rec);
     return rec;
+  }
+
+  /** 2026-11-18：按 key 累计实际绘制量（时机无关的判据）。 */
+  _countDrawn(it) {
+    const k = it.effect?.def?.key;
+    if (!k) return;
+    const r = this.stats.drawnByKey[k] || (this.stats.drawnByKey[k] = { draws: 0, instances: 0 });
+    r.draws++;
+    r.instances += it.count || 0;
+    // 最后绘制坐标（取该节点的世界位置），用于判断锚点是否正确
+    const w = it.effect?.world?.[it.node];
+    if (w) {
+      const p = this.stats.lastSpawn[k] || (this.stats.lastSpawn[k] = { pos: [0, 0, 0], n: 0 });
+      p.pos = [Math.round(w[12] * 100) / 100, Math.round(w[13] * 100) / 100, Math.round(w[14] * 100) / 100];
+      p.n++;
+    }
   }
 
   /**
@@ -137,6 +168,8 @@ export class FxGL {
    */
   _plan(rec, mat) {
     let p = rec.plans.get(mat);
+    // boost 开关会改变解析出的值：切换时让所有 program 的 plan 缓存失效。
+    if (p && p.boost !== !!this._boost) p = null;
     if (p) return p;
     const gl = this.gl;
     p = { tex: [], f: [], v: [] };
@@ -146,9 +179,22 @@ export class FxGL {
       if (u.unit >= 0) {
         const t = mat.textures.find((x) => x.name === nm);
         p.tex.push({ loc: u.loc, unit: u.unit, key: t && t.key ? t.key : null, fallback: this.defaults[t?.def || 'white'] || this.defaults.white, glTex: null });
-      } else if (u.type === gl.FLOAT) p.f.push({ loc: u.loc, name: nm, value: mat.floats[nm] ?? UNIFORM_DEFAULTS[nm] ?? 0 });
-      else if (u.type === gl.FLOAT_VEC4) p.v.push({ loc: u.loc, name: nm, value: mat.vecs[nm] || (nm.endsWith('_ST') ? ST1 : nm.startsWith('_Rotation') ? ROT1 : V0) });
+      } else if (u.type === gl.FLOAT) {
+        // 2026-11-18 诊断：boost 模式下把「会把 alpha 压成 0」的几个标量拉回安全值。
+        let val = mat.floats[nm] ?? UNIFORM_DEFAULTS[nm] ?? 0;
+        if (this._boost) {
+          if (nm === '_Amount') val = 0;
+          else if (nm === '_Opacity') val = 1;
+          else if (nm === '_BorderWidth') val = 1;
+        }
+        p.f.push({ loc: u.loc, name: nm, value: val });
+      } else if (u.type === gl.FLOAT_VEC4) {
+        let val = mat.vecs[nm] || (nm.endsWith('_ST') ? ST1 : nm.startsWith('_Rotation') ? ROT1 : V0);
+        if (this._boost && (nm === '_MainColor' || nm === '_TintColor' || nm === '_Color')) val = BOOST_COLOR;
+        p.v.push({ loc: u.loc, name: nm, value: val });
+      }
     }
+    p.boost = !!this._boost;
     rec.plans.set(mat, p);
     return p;
   }
@@ -288,18 +334,39 @@ export class FxGL {
    */
   draw(items, frame) {
     const gl = this.gl;
-    // a mask up the Pixi tree may have scissor / stencil on: kept as they are (the effects layers are never masked)
+    // ★ 2026-11-18（玩家：官方技能特效全都看不到，只有我们的程序化泡泡能看见）：
+    //   泡泡走 Pixi/Spine，官方特效走这里这套 raw GL。之前这里只写了 gl.enable(BLEND) 就直接画，
+    //   而 Pixi 在画过带遮罩 / 圆角的元素之后会把 **SCISSOR_TEST** 留在开启状态、并把 scissor 矩形
+    //   设成那个元素 —— 我们的三角形于是被裁到那个小矩形里，等于「画了但看不见」。
+    //   同理 STENCIL_TEST 与 viewport 也可能被上一个 pass 留下。这套特效层永远不被遮罩，
+    //   所以在这里显式关掉 scissor / stencil，并把 viewport 摆成整个画布。
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.STENCIL_TEST);
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.enable(gl.BLEND);
     gl.frontFace(gl.CW);
+    // 2026-11-18 诊断：一次性前后像素对比探针（见 _probeAfter）。__SP_FX_DEBUG__().probe() 置位。
+    if (this._probeArmed > 0) {
+      this._probeArmed--;
+      try {
+        const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+        if (!this._probeBuf || this._probeBuf.length !== w * h * 4) this._probeBuf = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, this._probeBuf);
+        this._probeW = w; this._probeH = h; this._probeArmed2 = true;
+      } catch (e) { this.stats.probe = { error: 'before:' + String(e && e.message || e) }; }
+    }
     let lastProg = null, lastState = null;
     const time = frame.time;
     const tv = [time / 20, time, time * 2, time * 3];
     let lastMat = null, lastOv = null;
     for (const it of items) {
+      // 2026-11-18 诊断：按 key 过滤（__SP_FX_PROBE__('svash2')）—— 只画匹配的条目，
+      // 配合前后像素对比就能单独判断这一条特效有没有画上去。
+      if (this._probeFilter && !String(it.effect?.def?.key || '').startsWith(this._probeFilter)) continue;
       const mat = it.mat;
       const kind = it.kind;
       const rec = this.program(kind, mat);
-      if (!rec) continue;
+      if (!rec) { this.stats.skipNoProg++; continue; }
       const plan = this._plan(rec, mat);
       // textures first: a draw whose texture is still loading is skipped (no white flash)
       let ready = true;
@@ -307,9 +374,17 @@ export class FxGL {
         e.glTex = e.key ? this.texture(e.key, frame.half) : e.fallback;
         if (!e.glTex) { ready = false; break; }
       }
-      if (!ready) continue;
+      if (!ready) {
+        this.stats.skipNoTex++;
+        if (this.stats.missingTex.length < 20) {
+          for (const e of plan.tex) {
+            if (!e.glTex && e.key && !this.stats.missingTex.includes(e.key)) this.stats.missingTex.push(e.key);
+          }
+        }
+        continue;
+      }
       let mesh = null;
-      if (kind === 'mesh') { mesh = this.mesh(it.meshKey); if (!mesh || !mesh.sub[it.submesh]) continue; }
+      if (kind === 'mesh') { mesh = this.mesh(it.meshKey); if (!mesh || !mesh.sub[it.submesh]) { this.stats.skipNoMesh++; continue; } }
       if (rec !== lastProg) {
         gl.useProgram(rec.prog);
         lastProg = rec;
@@ -370,6 +445,7 @@ export class FxGL {
         gl.vertexAttribPointer(LOC.t2, 4, gl.FLOAT, false, B, base + 92);
         gl.drawElementsInstanced(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 0, it.count);
         this.stats.tris += it.count * 2;
+        this._countDrawn(it);
       } else if (kind === 'mesh') {
         gl.bindVertexArray(mesh.vao);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.meshBuf);
@@ -385,6 +461,7 @@ export class FxGL {
         gl.vertexAttribPointer(LOC.t2, 4, gl.FLOAT, false, B, base + 104);
         const s = mesh.sub[it.submesh];
         gl.drawElementsInstanced(gl.TRIANGLES, s.count, mesh.type, s.first * mesh.size, it.count);
+        this._countDrawn(it);
         this.stats.tris += (s.count / 3) * it.count;
       } else {
         gl.bindVertexArray(this.stripVao);
@@ -399,6 +476,29 @@ export class FxGL {
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.CULL_FACE);
     gl.frontFace(gl.CCW);
+    if (this._probeArmed2) {
+      this._probeArmed2 = false;
+      try {
+        const w = this._probeW, h = this._probeH;
+        const after = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, after);
+        const before = this._probeBuf;
+        let changed = 0, sampled = 0, maxD = 0, sumD = 0;
+        for (let i = 0; i < before.length; i += 4 * 3) {   // 每 3 个像素采一次
+          sampled++;
+          const d = Math.abs(before[i] - after[i]) + Math.abs(before[i + 1] - after[i + 1])
+            + Math.abs(before[i + 2] - after[i + 2]) + Math.abs(before[i + 3] - after[i + 3]);
+          if (d > 6) changed++;
+          if (d > maxD) maxD = d;
+          sumD += d;
+        }
+        this.stats.probe = {
+          sampled, changed, pct: Math.round((changed / sampled) * 1000) / 10,
+          maxDelta: maxD, avgDelta: Math.round(sumD / sampled),
+          size: [w, h], items: items.length, tris: this.stats.tris, filter: this._probeFilter || null, boost: !!this._boost,
+        };
+      } catch (e) { this.stats.probe = { error: 'after:' + String(e && e.message || e) }; }
+    }
   }
 
   /** Render state of a material pass (see the header for the alpha factors). */
@@ -467,6 +567,9 @@ function GL_BLEND(gl, b) {
     default: return gl.ONE;
   }
 }
+
+/** boost 诊断模式下的不透明色。 */
+const BOOST_COLOR = [1, 1, 1, 1];
 
 function DEPTH_FUNC(gl, z) {
   switch (z) {

@@ -13,6 +13,7 @@ import { pairPlayers, bossPairSalt, bossPoolHp, SharedBossPool, CreditPool, hidd
 import { cleanLeaderOps, syncFieldLeaderOps, leaderTopRows } from '../leaderRank.js';
 import { FieldRunner, HeadlessPacer, syntheticResult, BOSS_SILENCE_MS, CATCHUP_TICKS_PER_INTERVAL } from '../fields.js';
 import { FLOW_TICKER_PRIORITY, BOSS_CLOCK_MS, DELAYS, applyTempLayers, commitBattleLayerGains } from './common.js';
+import { ECHO_LAST_ROUND } from './echo.js';
 
 /** b.pool broadcasts at most this often (ms). */
 const POOL_MIN_GAP_MS = 250;
@@ -39,17 +40,25 @@ const BOSS_LP_PER_GS = 1;
 
 export class MatchBoss {
   startFinalAssault(hidden) {
+    this._applySpeedVote();
     const alive = this.alivePlayers();
     if (!alive.length) { this.finish({ victory: false, reason: 'eliminated' }); return; }
     this.phase = hidden ? PHASE.HIDDEN_CORE : PHASE.FINAL_ASSAULT;
     this.lastResults = new Map();
     if (!hidden) this._openTeamLp();
-    const bossId = hidden ? this.hiddenBossId : this.bossId;
+    if (!hidden) this.finalAliveCount = alive.length;
+    // 深潜的返场 boss 是**随机**那只（可能是隐秘核心），共享血池必须跟波次、面板用同一个 id
+    // （维护者 2026-11-05：之前血池固定用 R14 的 bossId，于是 16 层以后翻来覆去只有同一只）
+    const bossId = this.echoVariant === 'deepecho' && typeof this._echoBossIdFor === 'function'
+      ? this._echoBossIdFor(this.round)
+      : (hidden ? this.hiddenBossId : this.bossId);
     // BOSS_HIT tickers ("对敌方领袖造成的伤害超过20% / 50% / 80%"): the player's damage to THIS leader over its pool —
     // the pool's own per-player tally, one pool per boss round. stats.bossDamage (the result's 领袖伤害) adds up both
     // rounds, so it would credit the Final Assault's damage to the hidden leader ("隐藏boss还没打就出了50%播报").
     const hitSteps = new Map();
-    const pool = new SharedBossPool(bossPoolHp(this.gd, bossId, alive.length), {
+    // 敌人生命倍率必须取**这一回合**的值（`enemyHpMulAt`）：按回合设置时 `enemyHpMul` 只是 1
+    // （experimentalOptions 只发 `enemyHpPlan`），用单值会让领袖血池完全不吃倍率。
+    const pool = new SharedBossPool(bossPoolHp(this.gd, bossId, alive.length, { experimental: this.capacityExperiment, hpMul: this.enemyHpMulAt(this.round) * this._echoBossPoolMul(this.round) * (this.bossMuls ? this.bossMuls.hp : 1) }), {
       onHit: (pid, dmg) => {
         const ps = this.players.get(pid);
         if (!ps) return;
@@ -72,9 +81,16 @@ export class MatchBoss {
     const groups = pairPlayers(alive, createRng(deriveSeed(this.seed, bossPairSalt(this.gd, this.round))), this.bossPairs);
     this.bossPairs = groups.map(g => g.map(p => p.playerId));
     const reuse = this.bossWaves && this.bossWaves.length === groups.length && this.bossWaves.every((w, i) => w.players.join() === groups[i].map((p) => p.playerId).join());
+    // 重排波次时与 `_planBossWaves` 用同一套模板回合 / 深度缩放：返场节点（>15 层）少了 scale 会让护卫
+    // 变回官方原值，隐藏核心少了 cfgRound 会查错回合；面板 / 波次 / 血池仍由同一个 bossId 决定。
+    const cfgRound = this.echoVariant === 'deepecho' && typeof this._echoBossTemplateRound === 'function'
+      ? this._echoBossTemplateRound() : null;
+    const echoScale = this.echoVariant === 'deepecho' && typeof this._echoBossScale === 'function'
+      && this._echoDepth(this.round) > ECHO_LAST_ROUND ? this._echoBossScale(this.round) : null;
     this.fields = groups.map((g, i) => {
       const solo = this.isSolo || g.length === 1;
-      const wave = reuse ? this.bossWaves[i].wave : buildBossWave(this.gd, this.rngWaves, this.factions, this.round, { bossId, solo });
+      const wave = reuse ? this.bossWaves[i].wave
+        : buildBossWave(this.gd, this.rngWaves, this.factions, this.round, { bossId, solo, cfgRound, ...(echoScale ? { scale: echoScale } : {}) });
       // one spawn list per field, shared by the field's players' onBattleStart handlers (edit it in place)
       const spawns = wave.spawns.map((s) => ({ ...s, mods: s.mods ? { ...s.mods } : undefined }));
       // bounties with battles left (a multi-round card lasts MULTI_ROUND_BOUNTY_BATTLES) follow their player into the
@@ -105,8 +121,9 @@ export class MatchBoss {
         spawns: this._sanitizeSpawns(spawns),
         routes: wave.routes,
         sharedBoss: this.bossPool,
-        // the round's enemy effects for the leaders' mid-fight summons (server/sim/content/bosses.js summonMods)
-        flags: { layerGainsEnabled: bossLayerGainsEnabled(this.gd), ...this.gd.dp, enemyScale: this.gd.enemyScale(this.round) },
+        // the round's enemy effects for the leaders' mid-fight summons (server/sim/content/bosses.js summonMods);
+        // 深潜的返场 boss 用 boss 专用曲线（_echoBossScale：随深度递增），不是固定 R15 档
+        flags: { layerGainsEnabled: bossLayerGainsEnabled(this.gd), ...this.gd.dp, enemyScale: this.echoVariant === 'deepecho' ? this._echoBossScale(this.round) : this.gd.enemyScale(this.round), ...this._ruleFlags() },
         fieldId,
         enemyOverrides: wave.overrides,
         waveId: wave.templateId,
@@ -115,7 +132,16 @@ export class MatchBoss {
       if (this.clientCombat) return { fieldId, kind: hidden ? 'hidden' : 'boss', players: g.map((p) => p.playerId), opts: bopts, battle: null, live: true };
       const battle = this.newBattle(bopts);
       try {
-        battle.on('enemyLeak', (ctx) => this._bossLeak(ctx && ctx.enemy), { priority: -1000, owner: 'match' });
+        battle.on('enemyLeak', (ctx) => {
+          const e = ctx && ctx.enemy;
+          this._bossLeak(e);
+          // 2026-12-12：单人 boss / 隐藏核心的首领走到红门 = 这一局直接判负（没有另一半场去清共享血池）。
+          // 客户端场由 attachLpMeter 记满 LP；这里是服务端自己跑的那一份，同一个口径。
+          if (e && e.isBoss && inputs.length === 1) {
+            const full = Number(inputs[0] && inputs[0].lpForBoss);
+            if (Number.isFinite(full) && full > 0) this._teamLpLoss(full);
+          }
+        }, { priority: -1000, owner: 'match' });
         // leader "扣除目标生命" effects (boss_7 Doom, 斥退 …: server/sim/content/bosses.js lpLoss) hit the team pool
         battle.on('lpLoss', (ctx) => this._teamLpLoss(ctx && ctx.amount), { priority: -1000, owner: 'match' });
       } catch (e) { this.reportError('boss leak hook', e); }
@@ -123,9 +149,14 @@ export class MatchBoss {
     });
     this.overtimeApplied = 0;
     // HUD: the boss level's countdown (maxPlayTime, 120 real s — the battle goes on past it) and the moment the
-    // overtime drain starts (150 real s), both on the field clock
+    // overtime drain starts (150 real s), both on the field clock.
     const onClock = (realS) => this.sched.now() + Math.round(((realS * this.gd.combatTimeScale) / this.gameSpeed) * 1000);
-    const levelTime = this.gd.bossLevelTime(this.round);
+    // ★ 2026-12-07（玩家：16 层以后的 boss 关没有计时器）：深渊回响的 boss 返场/隐藏核心用的是
+    //   **显示回合**（20/25/30…），config 里只有原版 14/15 的 levelMaxPlayTime；以前直接查
+    //   `bossLevelTime(this.round)` 得到 null → deadline=0，整场没有倒数。这里回退到本局 boss 回合的
+    //   原版配置（120 秒），普通房行为不变。
+    const levelTime = this.gd.bossLevelTime(this.round)
+      ?? (this.echoVariant === 'deepecho' ? this.gd.bossLevelTime(this.gd.bossRound) : null);
     // Maintainer 2026-10-10: only teams with an AI teammate keep the extra grace after the visible countdown.
     // Freeze this choice for the fight; a disconnect / host transfer cannot change its LP clock midway.
     const team = this.order.filter((p) => !p.left);
@@ -325,7 +356,16 @@ export class MatchBoss {
     f.credit = credit;
     f.lpCum = 0;
     try {
-      battle.on('enemyLeak', (ctx) => { const e = ctx && ctx.enemy; if (e) this._creditLp(f, Number.isFinite(e.lpr) && e.lpr >= 0 ? e.lpr : 1); }, { priority: -1000, owner: 'match' });
+      battle.on('enemyLeak', (ctx) => {
+        const e = ctx && ctx.enemy;
+        if (!e) return;
+        this._creditLp(f, Number.isFinite(e.lpr) && e.lpr >= 0 ? e.lpr : 1);
+        // 2026-12-12：单人 boss 首领走到红门 = 全队 LP 归零（与客户端场 attachLpMeter 同一口径）
+        if (e.isBoss && Array.isArray(f.players) && f.players.length === 1) {
+          const full = Number(f.spec && f.spec.players && f.spec.players[0] && f.spec.players[0].lpForBoss);
+          if (Number.isFinite(full) && full > 0) this._creditLp(f, full);
+        }
+      }, { priority: -1000, owner: 'match' });
       battle.on('lpLoss', (ctx) => this._creditLp(f, ctx && ctx.amount), { priority: -1000, owner: 'match' });
     } catch (e) { this.reportError('boss leak hook', e); }
     if (!this.pacer) this.pacer = new HeadlessPacer(this);
@@ -600,25 +640,64 @@ export class MatchBoss {
         }
       }
     }
+    // 赛事：BOSS / 隐藏关战斗叠的层数写入 `ps.layers` 之后，先把本回合的有效盟约补进积分与流水，
+    // 否则终局和回合明细停在最后一个普通回合（玩家看到的「15 回合隐藏 BOSS 层数没统计」）。
+    this.recordTournamentBossRound();
+    // 深渊回响返场 boss 通关：发深渊结晶（boss 回合不走 settle.js，2026-12-27）
+    if (victory && this.echoVariant === 'deepecho' && typeof this._echoLateOnBossClear === 'function') {
+      try { this._echoLateOnBossClear(); } catch { /* 奖励失败不影响对局 */ }
+    }
     this._syncTeamLp();
     this.deadline = 0;
     this.overtimeAt = 0;
     this.markPublic();
     this.runner = null;
     if (!hidden) {
-      const eligible = victory && !!this.hiddenBossId && hiddenEligible(this.gd, { layerSum: this.hiddenLayerSum, teamLp: this.teamLp });
+      // ⚠ 「深渊回响」绝不能走这条原版分支（维护者 2026-11-05 玩家实测：25 层打完 boss 回到 16 层）：
+      // 深潜的盟约层数没有上限，25 / 35 / 45 的返场 boss 打完后 `hiddenEligible()` 同样可能为真，
+      // 于是 `startRound(this.gd.hiddenRound)` 把整局打回第 15 层，下一层就是 16 层。
+      // 深潜的隐藏核心只在**深度 15** 由 `_echoHiddenBossRound()` 单独判定（prep.js 直接 startFinalAssault(true)）。
+      const eligible = victory && this.echoVariant !== 'deepecho' && !!this.hiddenBossId && hiddenEligible(this.gd, { layerSum: this.hiddenLayerSum, teamLp: this.teamLp, aliveCount: this.finalAliveCount, experimental: this.capacityExperiment });
       this.later(this.scaled(DELAYS.SETTLE), () => {
         if (eligible) {
           this.hiddenReached = true;
           this.bossPool = null;
           this.tickerText('隐秘核心已解锁', FLOW_TICKER_PRIORITY);
           this.startRound(this.gd.hiddenRound);
+        } else if (this.echoVariant === 'deepecho' && victory) {
+          // 「深渊回响」: 没打隐藏核心的队伍也继续往下打 —— 显示回合照常 +1（R14 打完进 R15；
+          // 没有隐藏核心资格的队伍在 R15 按普通关走，`_echoHiddenBossRound` 会自己判掉）。
+          //
+          // ⚠ 不能再用 `_echoBeginDive(...)` 当「下一回合」：深潜现在**从第 1 回合就开始**
+          // （`Match.echoDiveStart = 1`），那个方法会原样返回 1，于是整局 `startRound(1)` ——
+          // 回合、深度、商店、出怪全部回到 R1（2026-11-04 实测：15 层打完变深度 1、出怪回 R1 编组）。
+          this.bossPool = null;
+          this.tickerText('深潜开始', FLOW_TICKER_PRIORITY);
+          this.startRound(this.round + 1);
         } else {
           this.finish({ victory, reason: victory ? 'victory' : 'defeat' });
         }
       });
     } else {
-      this.later(this.scaled(DELAYS.SETTLE), () => this.finish({ victory: true, hiddenCleared: victory, reason: 'victory' }));
+      this.later(this.scaled(DELAYS.SETTLE), () => {
+        // 「深渊回响」: 打过隐藏核心 → 深潜从 R16 起，并多给一次祝福抽取（隐藏多打了一关的补偿）
+        if (this.echoVariant === 'deepecho' && victory) {
+          this.bossPool = null;
+          this.tickerText('深潜开始', FLOW_TICKER_PRIORITY);
+          // 隐藏核心多打了一关 boss → 补一次祝福抽取。原来由 `_echoBeginDive` 顺手设置，
+          // 那个方法已随「深潜从 R1 起」删除，这里显式保留（不要删，否则隐藏通关的补偿会静默消失）。
+          //
+          // 2026-11-05 修正：只抬 `echoBlessingDraws` 没用 —— 15 层时 3 个名额早已拿满，
+          // `echoBlessingDue` 按 `_echoBlessingMax()` 封顶，多出来的抽取被吃掉，玩家看不到任何奖励。
+          // 改成**永久 +1 名额**（`echoBlessingBonus`），并附带这 1 次抽取；16 层开头就会开出三选一。
+          // ★ 2026-12-26：不再同时写 `echoBlessingDraws = max(..., 1)` —— 那会让隐藏核心在
+          //   「名额 +1 附带的抽一次」之外再被算成一次额外抽取（两处都进 due）。只加 bonus 即可。
+          this.echoBlessingBonus = (Number(this.echoBlessingBonus) || 0) + 1;
+          this.startRound(this.round + 1);
+          return;
+        }
+        this.finish({ victory: true, hiddenCleared: victory, reason: 'victory' });
+      });
     }
   }
 }

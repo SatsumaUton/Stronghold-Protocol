@@ -8,15 +8,73 @@
       if (!e || e.getAttribute('data-final')) return;
       var im;
       try { im = !!(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('importmap')); } catch (_x) { im = false; }
+      // 自动重试：首屏模块并发加载偶发失败（网络抖动/HTTP2 流中断）时，
+      // 先等连接恢复再刷新。最多 3 次，避免一次瞬时失败就永久停在错误页。
+      //
+      // 注意 tries 只在「一次真正成功的启动」时才清零（下方 boot-done 事件）。
+      // 以前它只增不减：玩家网络抖一次就用掉了重试次数，之后再刷新永远停在
+      // 错误页（错误页上的「重新加载」也没用，因为它不会清计数器），
+      // 只能关掉整个标签页重开 —— 玩家反馈的「一直刷新都不能好」就是这个。
+      try {
+        var tries = Number(sessionStorage.getItem('sp_boot_retry') || 0) || 0;
+        // 手动点「重新加载」时带 ?boot=1：这时无条件清掉计数并从头再来一次。
+        var manual = /[?&]boot=1(?:&|$)/.test(location.search);
+        if (manual) { tries = 0; try { sessionStorage.removeItem('sp_boot_retry'); } catch (_m) { /* 忽略 */ } }
+        if (why !== 'old' && tries < 3) {
+          sessionStorage.setItem('sp_boot_retry', String(tries + 1));
+          var u = new URL(location.href);
+          u.searchParams.set('retry', String(Date.now()));
+          setTimeout(function () { location.replace(u.toString()); }, 500 * (tries + 1));
+          return;
+        }
+      } catch (_r) { /* 忽略 */ }
       e.textContent = why === 'old' || !im
         ? '当前浏览器版本过旧，无法运行本游戏。请升级到 iOS / iPadOS 16.4+（Safari 16.4+）、Chrome / Edge 90+ 或 Firefox 108+ 后刷新。'
-        : '游戏脚本加载失败，请检查网络连接后刷新页面。';
+        : '游戏脚本加载失败，请检查网络连接后重试。（如果反复刷新都停在这里，请按 Ctrl+F5 强制刷新，或用浏览器菜单清除本站缓存）';
+      // 维护者 2026-11-16：把失败的脚本地址一并显示出来（便于玩家截图定位）
+      try {
+        var bad = window.__spBootBadUrl;
+        if (bad && why !== 'old') {
+          var line = document.createElement('div');
+          line.style.cssText = 'margin-top:8px;font-size:12px;opacity:.7;word-break:break-all';
+          line.textContent = '失败的资源：' + bad;
+          e.appendChild(line);
+        }
+      } catch (_d) { /* 忽略 */ }
+      try {
+        var retry = document.createElement('button');
+        retry.type = 'button';
+        retry.textContent = '重新加载';
+        retry.style.cssText = 'margin-top:12px;padding:8px 20px;border:1px solid #4ed8af;border-radius:4px;background:#0b1a16;color:#9fe8d2;font:14px/1.2 system-ui,sans-serif;cursor:pointer';
+        // 带 boot=1：清掉重试计数并绕过缓存重新加载（只 location.reload() 的话，
+        // 计数仍然是 3，下次照样停在错误页 —— 玩家会以为「刷新没用」）。
+        retry.addEventListener('click', function () {
+          try { sessionStorage.removeItem('sp_boot_retry'); } catch (_c) { /* 忽略 */ }
+          var u2 = new URL(location.href);
+          u2.searchParams.set('boot', '1');
+          u2.searchParams.set('retry', String(Date.now()));
+          location.replace(u2.toString());
+        });
+        e.appendChild(document.createElement('br'));
+        e.appendChild(retry);
+      } catch (_b) { /* 忽略 */ }
       e.setAttribute('data-final', '1');
     };
+    // 启动成功时把重试计数清零：一次成功就等于「网络已经好了」，
+    // 不该为之前的抖动继续背着次数。
+    function clearBootRetry() { try { sessionStorage.removeItem('sp_boot_retry'); } catch (_x) { /* 忽略 */ } }
+    if (window.__SP__) clearBootRetry();
+    document.addEventListener('sp-boot-ok', clearBootRetry);
     // a module graph that fails to link (bare specifier without import-map support) reports here, not on the <script>
     window.addEventListener('error', function (ev) {
       var b = document.getElementById('boot');
       if (!b || b.classList.contains('is-done')) return;
+      // 维护者 2026-11-16：把**加载失败的那个 URL**记下来，错误页会显示出来 ——
+      // 玩家只发一张「加载失败」的截图时，我们能直接看出是哪个模块 404 / 被拦。
+      try {
+        var src = (ev && ev.target && (ev.target.src || ev.target.href)) || '';
+        if (src) window.__spBootBadUrl = String(src);
+      } catch (_u) { /* 忽略 */ }
       if (/specifier|resolve|import|module/i.test(String(ev && ev.message))) window.__spBootFail('load');
     });
   

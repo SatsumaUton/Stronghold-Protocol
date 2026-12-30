@@ -18,7 +18,7 @@
 //   JS loops listen (onCoverChange; ui/allianceScene.js) and hold too.
 // The toasts, the connection banner, the trusted-plugin banner, the floating version vote and the tooltip layer stay above
 // any overlay.
-import { useLayoutEffect, useRef } from '../../vendor/hooks.module.js';
+import { useLayoutEffect, useRef } from '../../vendor/hooks.module.v2.js';
 
 /** Elements that are never covered: they stay above every overlay (the tooltip layer serves the overlays too). */
 export const COVER_KEEP = '.toast-host, .conn-banner, .trusted-banner, .vervote--float, .tooltip, [data-cover-keep]';

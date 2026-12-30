@@ -112,7 +112,8 @@ export function compileMaterial(m, opts = {}) {
     const s = Array.isArray(t?.st) ? t.st : [1, 1, 0, 0];
     vecs[name + '_ST'] = [num(s[0], 1), num(s[1], 1), num(s[2], 0), num(s[3], 0)];
     const key = typeof t?.tex === 'string' && !t.tex.startsWith('builtin:') ? t.tex : null;
-    textures.push({ name, key, def: typeof t?.default === 'string' ? t.default : (/Distur|Disturb|Add|Mask/.test(name) ? 'black' : 'white') });
+
+    textures.push({ name, key, def: typeof t?.default === 'string' ? t.default : ((/Distur|Disturb|Add|Mask/.test(name) ? 'black' : 'white')) });
   }
   const passes = Array.isArray(m?.passes) ? m.passes : [];
   const p = passes.length ? passes[0] : {};

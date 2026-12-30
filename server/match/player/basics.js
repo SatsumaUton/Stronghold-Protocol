@@ -28,7 +28,15 @@ export class PlayerBasics {
   /** The engine acts for this seat (AI teammate or "AI 托管"; a departed human is eliminated, so nothing is left to do). */
   get botControlled() { return this.isBot || this.left || this.autoplay; }
 
-  get deployCap() { return Math.max(1, this.gd.deployCap + this.deployCapBonus, this.deployCapMin); }
+  /**
+   * 部署位上限 = max(基础, 「至少 N」的底子) + 各项加成。
+   *
+   * 为什么加成要加在 max **外面**（2026-11-06 玩家反馈修）：人事部文档是「最大可部署人数变为 9」
+   *（`deployCapMin = 9`，一条**下限**），深渊祭坛「献祭·永久」是 `deployCapBonus += 1`（一条**加成**）。
+   * 旧写法 `max(基础+加成, 下限)` 会让 9 的底子把祭坛那 1 个吞掉 —— 8+1 与 9 取大还是 9，
+   * 玩家买了两样却还是 9 人。现在 max 只决定底子，加成永远叠在上面：max(8,9)+1 = 10。
+   */
+  get deployCap() { return Math.max(1, Math.max(this.gd.deployCap, this.deployCapMin) + this.deployCapBonus); }
   get deployCount() { let n = 0; for (const p of this.board.values()) if (p.kind === 'chess') n++; return n; }
   get equipHand() { return this.gd.config.version?.rules?.equipHand === true; }
   get tempEmpty() { return this.temp.every((x, i) => (this.equipHand && i < TEMP_SIZE) || x == null); }
@@ -293,7 +301,7 @@ export class PlayerBasics {
    * a 射击台, anything on a tile that became undeployable) are withdrawn like 撤退: an operator goes to the hand
    * (overflow temp — a passive move; the player re-places it during the prep), its summons leave the board with it; a
    * summon returns to its owner's stack. Nothing is lost: with the hand and the visible temp row both full the piece
-   * joins the expandable overflow queue (PRTS 卫戍协议/帮助 §手牌区).
+   * joins the expandable overflow queue (PRTS Stronghold-Protocol/帮助 §手牌区).
    * @returns {number} pieces moved
    */
   _evictIllegal() {

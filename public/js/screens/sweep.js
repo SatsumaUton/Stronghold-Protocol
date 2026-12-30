@@ -18,11 +18,11 @@
 // codex first, then the report; the focus returns to the lobby's button). The tab is remembered (sp.pref).
 // Styles: css/screens/sweep.css (sw-*).
 
-import { useMemo, useState } from '../../vendor/hooks.module.js';
+import { useMemo, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button, Icon, Modal, TierChip, roman } from '../ui/components.js';
 import { Img, RichText, GIcon } from '../ui/gameComponents.js';
 import { bondIconUrl, bandIconUrl, enemyIconUrl, factionIconUrl, chessAvatarUrl, itemIconUrl } from '../ui/assetUrls.js';
-import { attackInterval, fmtNum } from '../ui/gameLogic.js';
+import { attackInterval, fmtNum, isFriendlyEnemyRecord } from '../ui/gameLogic.js';
 import { abilityRows } from '../ui/abilityLines.js';
 import { data, useData } from '../data.js';
 import { contentSet, pageVersion, retryContentSet } from '../content.js';
@@ -81,7 +81,7 @@ export function codexEnemies(list) {
   const out = [];
   const num = (k) => { const m = /enemy_(\d+)/.exec(k || ''); return m ? Number(m[1]) : 1e9; };
   for (const e of [...(Array.isArray(list) ? list : [])].sort((a, b) => num(a?.key) - num(b?.key) || String(a?.key).localeCompare(String(b?.key)))) {
-    if (!e || typeof e.key !== 'string' || e.tokenOnly) continue;
+    if (!e || typeof e.key !== 'string' || e.tokenOnly || isFriendlyEnemyRecord(e)) continue;
     const id = e.handbookIndex ? `${e.handbookIndex}|${e.name}` : e.key;
     if (seen.has(id)) continue;
     seen.add(id);

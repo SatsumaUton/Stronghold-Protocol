@@ -50,6 +50,26 @@
 // so it can be unit tested without a browser. Helpers never throw on unknown ids — they return null and the
 // caller falls back (docs/ASSETS.md "Other fallbacks").
 
+// 资源站源：window.__SP_ASSET_ORIGIN 由服务端注入（换域名不必改代码），缺省用内置值。
+function __spRemoteAssetRe() {
+  // 优先级：服务端注入 > data/config.json 的 assetOrigin > 空（不匹配任何远程地址）
+  const origin = (typeof window !== 'undefined' && window.__SP_ASSET_ORIGIN)
+    || (typeof window !== 'undefined' && window.__SP__ && window.__SP__.data
+      && window.__SP__.data.get && (window.__SP__.data.get('config') || {}).assetOrigin)
+    || '';
+  const host = String(origin).replace(/^https?:\/\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // ★ 2026-11-16 兜底：清单是在 config 之前 adopt 的，那时 origin 还是空串，正则变成
+  //   `^https?:\/\/\/assets\/`，永远匹配不上 —— 于是清单里的绝对地址整场都留在资源站上
+  //   （spine / 立绘 / 界面贴图 / BGM 全走外链），而资源站上那份是旧的：实测
+  //   `local/themes/ac_n_initial/layout.json` 只有 20 字节、`operator_preset.png` 448 字节
+  //   （本地 767 KB / 642 B），season 背景 1.12 MB vs 1.27 MB。没有 origin 时按
+  //   「任意域名的 /assets/」收同源 —— 和 ui/skins.js、ui/gameComponents.js 同一条规则；
+  //   插件/自制素材不走 /assets/，不受影响。带 `~<hash>/` 的地址也一并收：nginx 的
+  //   `location ^~ /assets/` 本来就有 `rewrite ^/assets/~[0-9a-f]+/(.*)$ /assets/$1 last`。
+  if (!host) return /^https?:\/\/[^/]+\/assets\//i;
+  return new RegExp('^https?:\\/\\/' + host + '\\/assets\\/');
+}
+
 import { cosmetics, createCosmeticLayers, EMPTY_MANIFEST } from './cosmetics.js';
 
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -64,6 +84,14 @@ export function baseCharId(id) {
   if (!s) return null;
   return s.replace(/_(1|2)$/, '');
 }
+/**
+ * An asset-manifest key without its data-version prefix: `act1autochess:enemy_1275_dwlock` → `enemy_1275_dwlock`.
+ *
+ * 深潜会从别的版本的数据表里抽敌人（server/match/match/echoCrossVersion.js），key 带 `<version>:` 前缀；
+ * 而 `data/assets.json` 按裸 id 索引（素材与版本无关）。查素材前先剥掉前缀，否则这些敌人
+ * 没有图标也没有模型 —— 备战与战斗里都只剩占位菱形。
+ */
+export const plainAssetId = (id) => String(id).replace(/^[^:]+:/, '');
 
 /**
  * Operator avatar. Accepts a charId (`char_002_amiya`) or an asset id with the E2 suffix (`char_002_amiya_2`).
@@ -134,7 +162,10 @@ export function illustUrl(m, id, opts) {
 }
 
 export function enemyIconUrl(m, enemyId) {
-  const rec = get(get(m, 'enemies'), str(enemyId) || '');
+  const s = str(enemyId);
+  if (!s) return null;
+  // 跨版本敌人（深潜的 `act1autochess:enemy_…`）在清单里只有裸 key
+  const rec = get(get(m, 'enemies'), s) || get(get(m, 'enemies'), plainAssetId(s));
   return str(rec && rec.icon);
 }
 
@@ -243,17 +274,26 @@ export function spineEntry(m, id, opts) {
     // A summon's own appearance (docs/SKINS.md): `tokens[id].skins[<owner skin id>]`, the official tokenSkinMap, written
     // by a cosmetic plugin. A skin the manifest does not hold (or none asked for) draws the token's own model.
     const wanted = opts && str(opts.skin) ? String(opts.skin) : null;
+    const web = validSpine(tk.spine) ? tk.spine : null;
     if (wanted) {
       const skin = get(get(tk, 'skins'), wanted);
-      if (isObj(skin) && isObj(skin.spine)) {
-        const sp = (opts && opts.back && isObj(skin.spine.back)) ? skin.spine.back : skin.spine.front;
-        if (validSpine(sp)) return sp;
+      if (isObj(skin)) {
+        if (isObj(skin.spine)) {
+          const sp = (opts && opts.back && isObj(skin.spine.back)) ? skin.spine.back : skin.spine.front;
+          if (validSpine(sp)) return sp;
+        }
+        // ★ 2026-11-18（维护者：「切换干员皮肤，召唤物没变」）：召唤物皮肤也有**本地素材包**形态
+        //   （`tokens[id].skins[x].spineLocal`，由 tools/import-token-skins.mjs 写进 data/local-assets.json 的分组）——
+        //   这里以前只查 `skin.spine`（资源站地址），于是本地形态的召唤物皮肤永远用不上：
+        //   白铁的「多功能平台」、凯瑟琳的召唤物都换不了皮。补上这一条，回退仍是召唤物自己的模型。
+        const local = opts && opts.local ? localSpineEntry(skin.spineLocal, opts.local, web) : null;
+        if (local) return local;
       }
     }
-    const web = validSpine(tk.spine) ? tk.spine : null;
     return (opts && opts.local && localSpineEntry(tk.spineLocal, opts.local, web)) || web;
   }
-  const en = get(get(m, 'enemies'), s);
+  // 跨版本敌人（深潜的 `act1autochess:enemy_…`）：素材清单按裸 id 索引
+  const en = get(get(m, 'enemies'), s) || get(get(m, 'enemies'), plainAssetId(s));
   if (en) {
     let web = null;
     if (validSpine(en.spine)) web = en.spine;
@@ -311,7 +351,7 @@ export function hasBackSpine(m, id, skinId) {
 }
 
 export function validSpine(sp) {
-  return isObj(sp) && typeof sp.skel === 'string' && /^\/[^\s]*\.(?:skel|json)$/.test(sp.skel) && typeof sp.atlas === 'string' && isObj(sp.anims);
+  return isObj(sp) && typeof sp.skel === 'string' && /^(?:\/|https?:\/\/)[^\s]*\.(?:skel|json)$/.test(sp.skel) && typeof sp.atlas === 'string' && isObj(sp.anims);
 }
 
 /** Best 2D picture for a unit asset id (operator avatar, token avatar, enemy icon, item icon); `opts` reaches avatarUrl. */
@@ -791,6 +831,32 @@ export function unloadSpineData(entry, _value, keep) {
 
 /** Spine LRU memory budget: estimated bytes (`spineDataWeight`) of idle skeletons kept while a scene is shown. */
 export const SPINE_IDLE_BYTES = 48 * 1024 * 1024;
+/**
+ * Spine downloads in flight. A 20-seat room loads roughly three files per operator; the original six
+ * serialized those into many round trips. Desktop/high-core machines can safely run 10–12 at once,
+ * while phones keep the original six (memory and mobile network).
+ */
+export function defaultSpineConcurrency(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent || '');
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) {
+    const conn = nav?.connection || nav?.mozConnection || nav?.webkitConnection;
+    if (conn?.saveData) return 2;
+    if (/(^|-)2g|(^|-)3g/i.test(String(conn?.effectiveType || ''))) return 3;
+    const mem = Number(nav?.deviceMemory) || 0;
+    return mem > 0 && mem <= 4 ? 3 : 4;
+  }
+  const cores = Number(nav?.hardwareConcurrency) || 4;
+  const mem = Number(nav?.deviceMemory) || 0;
+  if (mem > 0 && mem <= 4) return 8;
+  return Math.min(12, Math.max(8, Math.round(cores * 0.75)));
+}
+
+/** Phones keep a smaller idle Spine cache; reload-on-demand is cheaper than holding models until OOM. */
+export function defaultSpineIdleBytes(nav = globalThis.navigator) {
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(String(nav?.userAgent || ''))
+    ? 32 * 1024 * 1024
+    : SPINE_IDLE_BYTES;
+}
 /** How long a released skeleton is safe from the weight budget (a prep ⇄ battle switch re-acquires within it). */
 export const SPINE_IDLE_GRACE_MS = 15000;
 /**
@@ -836,15 +902,59 @@ const transientFetch = (err) => {
  *           wait?: (ms: number) => Promise<void>, timers?: { set, clear },
  *           cosmetics?: ReturnType<typeof createCosmeticLayers> | null }} [opts]
  */
+// 资源地址的三种形态：
+//   源站    https://assets.luobomiao.love/assets/x   ← 最慢（单文件可达 3.4 s）
+//   本机    /assets/x                                ← 最快（nginx 直接读磁盘）
+//   代理    /assets-cdn/x                            ← 回源后本地缓存
+//
+// 本服的 nginx 对 /assets/ 做了「本机优先 + 缺失回源」：
+//   磁盘上有 → 直接读（实测冷缓存 15 个文件 194 ms）
+//   磁盘上没有 → 自动回源资源站并缓存（客户端不会看到 404）
+// 所以客户端统一用 /assets/ 即可，不必再判断本机有没有。以前一律改写成
+// /assets-cdn/，等于把就近的磁盘副本让给外网代理，这是「加载了完整资源包
+// 还是很慢」的主因（冷缓存 895 ms vs 194 ms）。
+const LOCAL_ASSET_PREFIX = '/assets/';
+
+/**
+ * 源站 URL → 本机路径。只有源站地址会被改写，其它地址原样返回。
+ *
+ * ★ 2026-10-30：正则改成**每次现算**。原来这里是模块级常量
+ *   `const REMOTE_ASSET_RE = __spRemoteAssetRe();`，在模块求值那一刻就固定了；
+ *   而本模块常在水合/manifest 就绪之前被求值，那时 `window.__SP__.data` 还没有
+ *   `config.assetOrigin` → host 为空 → 正则变成 `^https?:\/\/\/assets\/`，
+ *   永远匹配不上，所有素材都留在资源站地址上（单文件可达 3.4 s）。
+ *   ui/gameComponents.js 里是同样的写法，已一并改成延迟求值。
+ */
+function localizeOne(url) {
+  if (typeof url !== 'string') return url;
+  const re = __spRemoteAssetRe();
+  return re.test(url) ? LOCAL_ASSET_PREFIX + url.replace(re, '') : url;
+}
+
+/** Route manifest art through this server's own /assets/ (disk first, origin as the nginx-side fallback). */
+function localizeAssetUrls(value, seen = new Set()) {
+  if (typeof value === 'string') return localizeOne(value);
+  if (!value || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = localizeAssetUrls(value[i], seen);
+    return out;
+  }
+  const out = {};
+  for (const k of Object.keys(value)) out[k] = localizeAssetUrls(value[k], seen);
+  return out;
+}
+
 export function createAssets(options) {
   const opts = options && typeof options === 'object' ? options : {};
   const layers = opts.cosmetics && typeof opts.cosmetics.apply === 'function' ? opts.cosmetics : null;
   const url = opts.url || '/data/assets.json';
   const localUrl = opts.localUrl || '/data/local-assets.json';
-  let localPromise = isObj(opts.localManifest) ? Promise.resolve(opts.localManifest) : null;
-  let localManifest = isObj(opts.localManifest) ? opts.localManifest : null;
+  let localPromise = isObj(opts.localManifest) ? Promise.resolve(localizeAssetUrls(opts.localManifest)) : null;
+  let localManifest = isObj(opts.localManifest) ? localizeAssetUrls(opts.localManifest) : null;
   const doFetch = opts.fetch || ((...a) => globalThis.fetch(...a));
-  let manifest = isObj(opts.manifest) ? opts.manifest : null;
+  let manifest = isObj(opts.manifest) ? localizeAssetUrls(opts.manifest) : null;
   let readyPromise = manifest ? Promise.resolve(manifest) : null;
   const loadImage = opts.loadImage || loadImageElement;
   const images = new Map(); // url → { promise, value }
@@ -867,8 +977,11 @@ export function createAssets(options) {
   /** Adopt a manifest (fetched or seeded): resolves `ready()`, stops the background tries, tells the listeners. */
   function adopt(m) {
     if (manifest || !isObj(m)) return false;
-    manifest = m;
-    readyPromise = Promise.resolve(m);
+    manifest = localizeAssetUrls(m);
+    // ★ 2026-11-16：这里原来 resolve 的是**没改写过的** `m`。`ready()` 在 manifest 就绪后走的是
+    //   `Promise.resolve(manifest)`（已改写），但在这之前已经 await 的调用方拿到的是原始地址 ——
+    //   同一份清单两种形态，谁先到谁得外链（battle/商店/盟约图标就是这样漏到资源站上的）。
+    readyPromise = Promise.resolve(manifest);
     backoffN = 0;
     if (backoffTimer != null) { timers.clear(backoffTimer); backoffTimer = null; }
     notify('manifest');
@@ -882,7 +995,7 @@ export function createAssets(options) {
     let json;
     try { json = await res.json(); } catch (err) { throw Object.assign(err instanceof Error ? err : new Error(String(err)), { badJson: true }); }
     if (!isObj(json)) throw Object.assign(new Error('not a manifest'), { badJson: true });
-    return json;
+    return localizeAssetUrls(json);
   }
 
   function scheduleBackoff() {
@@ -916,15 +1029,46 @@ export function createAssets(options) {
   }
 
   const spineEntries = new Map(); // skel URL → manifest entry (for the atlas / page URLs on unload)
+  /**
+   * A copy of spine entry `entry` whose skel / atlas / texture URLs carry a `?r=N` cache-buster, or null when the URL
+   * cannot be busted (no entry, or one of them is not an absolute http(s) URL this store can rewrite).
+   *
+   * Why: the CDN answers 404 with `cache-control: public, max-age=2592000, immutable`, so ONE failed request poisons the
+   * browser cache for 30 days and no later attempt revalidates it (a player reported an operator that never left its
+   * fallback diamond; the network panel showed its .skel as 404 from disk cache while the file was served 200). Rewriting
+   * the URLs on a retry makes it a different cache key, so the real file is fetched. A plain `PIXI.Assets.load` cannot do
+   * this: [`PIXI` caches by URL]{@link forgetPendingSpine}.
+   * @param {any} entry @param {number} n the attempt number
+   */
+  const spineBust = (entry, n) => {
+    if (!isObj(entry) || typeof entry.skel !== 'string' || !entry.skel) return null;
+    const add = (u) => (typeof u === 'string' && /^https?:\/\//.test(u) ? `${u}${u.includes('?') ? '&' : '?'}r=${n}` : null);
+    const skel = add(entry.skel);
+    const atlas = entry.atlas == null ? entry.atlas : add(entry.atlas);
+    const texs = Array.isArray(entry.textures) ? entry.textures.map(add) : entry.textures;
+    // every URL must be rewritable, else a mixed entry would load one file twice under two cache keys
+    if (!skel || atlas === null || (Array.isArray(texs) && texs.some((u) => u == null))) return null;
+    return { ...entry, skel, ...(atlas !== undefined ? { atlas } : null), ...(texs !== undefined ? { textures: texs } : null) };
+  };
+  let spineBustSeq = 0;
+
   const spine = new RefLru({
     load: (key, entry, o) => {
       spineEntries.set(key, entry);
+      // 重试（o.fresh：restart 或失败后重试）时给 URL 加一个 cache-buster。
+      //
+      // 起因：CDN 对 404 也发 `cache-control: public, max-age=2592000, immutable`，
+      // 于是某个模型只要曾经 404 过一次，浏览器就会把「不存在」缓存 30 天且**永不重新验证**
+      // （玩家反馈「就一个干员一直只有头像没有模型」，网络面板里该 .skel 显示 404 + disk cache，
+      // 而服务器上文件其实是 200）。加 ?r=N 让 URL 变掉，绕开那份毒缓存。
+      // 只在重试时加：首次加载仍用干净 URL，能正常走 CDN 缓存。
       if (!(o && o.fresh)) return (opts.loadSpine || loadSpineData)(entry);
       // a fresh load (a restart, or after a failure): not joined to a request that may never settle — but the pages
       // another cached skeleton uses stay (forgetPendingSpine `keep`)
       const keep = new Set();
       for (const [k, other] of spineEntries) if (k !== key && spine.map.has(k)) for (const u of spinePages(other)) keep.add(u);
-      return (opts.loadSpine || loadSpineData)(entry, { fresh: true, keep });
+      const busted = spineBust(entry, ++spineBustSeq);
+      return (opts.loadSpine || loadSpineData)(busted || entry, { fresh: true, keep });
     },
     unload: (key, value, rec) => {
       // a late value of an entry that was dropped while loading, with the key already loading/cached again: the
@@ -939,14 +1083,14 @@ export function createAssets(options) {
       return (opts.unloadSpine || unloadSpineData)(e, value, keep);
     },
     max: opts.spineMax ?? 60,
-    timeout: opts.spineTimeout ?? 20000,
-    concurrency: opts.spineConcurrency ?? 6,
+    timeout: opts.spineTimeout ?? 15000,
+    concurrency: opts.spineConcurrency ?? defaultSpineConcurrency(),
     // memory budget (a parsed skeleton holds ~0.1–12 MB): idle skeletons beyond SPINE_IDLE_BYTES go, and all of
     // them once no scene has referenced or held any for SPINE_QUIET_DELAY_MS (lobby / room / result; a field view in
     // battle mode holds the cache — see the header), each after a grace that covers a prep ⇄ battle switch; evictions
     // run SPINE_EVICT_DELAY_MS after the release that allows them (a scene switch takes its models back first)
     weigh: opts.spineWeigh || ((key, value) => spineDataWeight(value)),
-    maxIdleWeight: opts.spineIdleBytes ?? SPINE_IDLE_BYTES,
+    maxIdleWeight: opts.spineIdleBytes ?? defaultSpineIdleBytes(),
     quietWeight: opts.spineQuietBytes ?? 0,
     idleGrace: opts.spineIdleGrace ?? SPINE_IDLE_GRACE_MS,
     quietDelay: opts.spineQuietDelay ?? SPINE_QUIET_DELAY_MS,
@@ -986,7 +1130,7 @@ export function createAssets(options) {
           const res = await doFetch(localUrl, { cache: 'no-cache' });
           if (!res || !res.ok) return localManifest;
           const json = await res.json();
-          if (!localManifest && isObj(json) && isObj(json.groups)) { localManifest = json; notify('local'); }
+          if (!localManifest && isObj(json) && isObj(json.groups)) { localManifest = localizeAssetUrls(json); notify('local'); }
         } catch { /* optional art: absent */ }
         return localManifest;
       })();
@@ -1008,8 +1152,8 @@ export function createAssets(options) {
     /** The same for the optional local-client manifest (data.js 'local'; `{ groups }`), unless one is known. */
     seedLocal(lm) {
       if (localManifest || !isObj(lm) || !isObj(lm.groups)) return false;
-      localManifest = lm;
-      localPromise = Promise.resolve(lm);
+      localManifest = localizeAssetUrls(lm);
+      localPromise = Promise.resolve(localManifest);
       notify('local');
       return true;
     },
@@ -1058,12 +1202,19 @@ export function createAssets(options) {
      */
     async preload(urls, onProgress) {
       const list = [...new Set((Array.isArray(urls) ? urls : []).map(str).filter(Boolean))];
-      let done = 0, ok = 0;
-      await Promise.all(list.map((u) => image(u).then((img) => {
-        done++;
-        if (img) ok++;
-        try { onProgress?.(done, list.length, u); } catch { /* ignore */ }
-      })));
+      const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(String(globalThis.navigator?.userAgent || ''));
+      const limit = mobile ? 3 : 8;
+      let next = 0, done = 0, ok = 0;
+      const worker = async () => {
+        while (next < list.length) {
+          const u = list[next++];
+          const img = await image(u);
+          done++;
+          if (img) ok++;
+          try { onProgress?.(done, list.length, u); } catch { /* ignore */ }
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
       return { ok, failed: list.length - ok, total: list.length };
     },
     /**

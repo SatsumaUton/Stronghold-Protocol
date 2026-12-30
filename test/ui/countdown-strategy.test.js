@@ -8,7 +8,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makePack } from '../../public/js/ui/prefab/view.js';
@@ -68,18 +68,20 @@ test('[ASSUMED] the last seconds\' light does not count: the foot is the normal 
   assert.equal(countdownFoot(pack()), Number((205 * UNIT).toFixed(4)));
 });
 
-/** The strategy column's top (rem) as game.css computes it from --gm-cd-foot (0 when unset) and the why line. */
-function columnTop(css, foot, why = false) {
+/** The strategy column's top (rem) as game.css computes it from --gm-cd-foot / --gm-right-foot (0 when unset). */
+function columnTop(css, foot, why = false, rightFoot = 0) {
   const rule = (sel) => {
     const m = css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`));
     assert.ok(m, `${sel} rule`);
     return m[1];
   };
   const base = rule('.gm__effects');
-  assert.match(base, /top: max\(2\.4rem, calc\(var\(--gm-cd-foot, 0rem\) \+ \.3rem\)\);/, 'the column clears --gm-cd-foot by .3rem, never above 2.4rem');
-  const top = Math.max(2.4, foot + 0.3);
+  assert.match(base, /top: max\(2\.4rem, calc\(var\(--gm-cd-foot, 0rem\) \+ \.3rem\), calc\(var\(--gm-right-foot, 0rem\) \+ \.1rem\)\);/,
+    'the column clears --gm-cd-foot by .3rem and the right column flow by .1rem, never above 2.4rem');
+  const top = Math.max(2.4, foot + 0.3, rightFoot + 0.1);
   if (!why) return top;
-  assert.match(rule('.gm.has-readywhy .gm__effects'), /top: calc\(max\(2\.4rem, calc\(var\(--gm-cd-foot, 0rem\) \+ \.3rem\)\) \+ max\(\.3rem, calc\(16px \* var\(--sp-ui, 1\)\)\)\);/,
+  assert.match(rule('.gm.has-readywhy .gm__effects'),
+    /top: calc\(max\(2\.4rem, calc\(var\(--gm-cd-foot, 0rem\) \+ \.3rem\), calc\(var\(--gm-right-foot, 0rem\) \+ \.1rem\)\) \+ max\(\.3rem, calc\(16px \* var\(--sp-ui, 1\)\)\)\);/,
     'the why line pushes the column further down from the same top');
   return top + 0.3;
 }
@@ -96,6 +98,33 @@ test('geometry: the strategy column starts under the countdown cluster (the top 
   // the hand-made clock (no pack): the column keeps its old place
   assert.equal(columnTop(css, countdownFoot(null)), 2.4);
   assert.equal(Number(columnTop(css, 0, true).toFixed(4)), 2.7);
+});
+
+test('2 倍速 / 暂停投票等右栏按钮也会把策略列推下去（默认 / 乌萨斯 / 可露希尔官方主题）', () => {
+  const css = read('public/css/screens/game.css');
+  const game = read('public/js/screens/game.js');
+  assert.match(game, /querySelector\('\.gtop__right'\)/, '要量 .gtop__right 的实际列高');
+  assert.match(game, /setProperty\('--gm-right-foot'/, '把右栏底边写进 --gm-right-foot');
+  assert.match(game, /new ResizeObserver\(update\)/, 'SpeedVote 出现 / 消失、换主题、字号变化要重算');
+
+  // synthetic pack: the right column = top padding .2 + countdown + gap .1 + SpeedVote .38
+  for (const [label, p] of [['tall TV', pack()], ['lower ready face', pack({ faceY: -60 })]]) {
+    const foot = countdownFoot(p);
+    const rightFoot = 0.2 + foot + 0.1 + 0.38;
+    const top = columnTop(css, foot, false, rightFoot);
+    assert.ok(top >= rightFoot + 0.1 - 1e-9, `${label}: column ${top}rem, right column ${rightFoot}rem`);
+  }
+
+  // Installed official packs: the tall countdowns of every theme are covered the same way.
+  for (const id of ['ac_n_initial', 'ac_n_iron', 'ac_s_closur']) {
+    const file = path.join(ROOT, `public/assets/local/themes/${id}/prefabs.json`);
+    if (!existsSync(file)) continue;
+    const packDoc = JSON.parse(readFileSync(file, 'utf8'));
+    const foot = countdownFoot(makePack({}, `themes/${id}`, packDoc));
+    const rightFoot = 0.2 + foot + 0.1 + 0.38;
+    const top = columnTop(css, foot, false, rightFoot);
+    assert.ok(top >= rightFoot + 0.1 - 1e-9, `${id}: column ${top}rem clears SpeedVote bottom ${rightFoot}rem`);
+  }
 });
 
 test('the DP counter under the column moves down as far as the column, so the same rows stay clear of it', () => {

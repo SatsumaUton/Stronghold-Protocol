@@ -32,7 +32,8 @@
 //   welcomeInfo() → object (optional)      extra fields of every `welcome` (never one of its own keys): the lobby's
 //                                          `diyKitted` (0.2.0 自选编队 — which operators a DIY slot may field) and
 //                                          `content` ({ vanilla: <cs> }, the server's content hash — DESIGN §32)
-//   onMessage(session, msg) → { ok: true } | { error: ERR code, detail?: string } | undefined — or a Promise of one
+//   onMessage(session, msg) → { ok: true, reply?: fields } | { error: ERR code, detail?: string } | undefined — or a Promise of one
+//                                          `reply`: extra fields of the ok frame (room.list)
 //                                          (a room whose match runs in a match host worker, DESIGN §32.6: the reply
 //                                          goes out when it settles; a rejection is INTERNAL)
 //   routeGame(session, msg) → same (optional): client-side combat reports `b.progress` / `b.result` (DESIGN §14) go
@@ -45,25 +46,72 @@ import { randomBytes } from 'node:crypto';
 import { isIP } from 'node:net';
 import { C2S, validateC2S } from '../shared/protocol.js';
 import { ERR, ERR_TEXT, NAME_MAX_LEN, PROTOCOL_VERSION } from '../shared/constants.js';
+import { verifyAdminToken, readAdminToken, readUserToken } from './adminAuth.js';
+import { renderMessage, wireMessage } from '../shared/i18n.js';
 
 /** Tunables (all overridable through the Network / SessionRegistry constructors). */
 export const NET_DEFAULTS = Object.freeze({
   ratePerSec: 40,               // token bucket refill rate
   rateBurst: 40,                // token bucket capacity
   abuseDropsPerSec: 400,        // rate-limited messages within one second before the socket is closed (1008)
-  heartbeatMs: 30_000,          // ping interval; a socket that missed one full interval is terminated
+  heartbeatMs: 30_000,          // ping interval; a socket is terminated after `heartbeatMisses` intervals without a pong
+  /**
+   * 漏掉几个心跳间隔才断开（默认 2 → 约 60–90 秒）。
+   *
+   * ★ 2026-12-01（玩家反馈「网络波动会导致游戏对局被强制结束」）：
+   *   以前这里是 **1** —— 一个心跳间隔（30 s）内没收到 pong 就 `terminate`。
+   *   移动网络一次很平常的抖动（进隧道 / 电梯 / 4G↔5G 切换 / 室内死角）就超过 30 秒，
+   *   于是玩家被判定成「死连接」直接踢下线：socket 被 terminate（不是正常关闭握手），
+   *   客户端那条在跑的本地战斗当场作废、服务端要重新接管战场；如果这一下发生在
+   *   关键窗口（COMBAT 进行中 / 结算前），玩家看到的就是「对局被打断甚至结束」。
+   *   放宽到 2 次（≈60–90 s）后，短暂抖动期间连接**保持**（TCP 自己会重传），
+   *   玩家回到网络里时 socket 还在，`onDisconnect` 根本不会触发。
+   *   真正的死连接（手机断电 / 进程被杀）最多多留一个间隔就会被清掉，代价可以忽略。
+   */
+  heartbeatMisses: 2,
   helloTimeoutMs: 30_000,       // sockets that never say hello are closed (4002)
-  reconnectWindowMs: 10 * 60_000, // disconnected sessions stay resumable this long
+  // 断线会话可恢复的时长。**必须与房间清理的 TTL（lobby.roomTtlMs，默认 15 分钟）对齐**：
+  // 会话一旦过期，lobby.onExpire → removeMember 会把座位从房间里删掉、对局按「中途退出」处理，
+  // 这时房间还在（15 分钟才销毁），但玩家已经回不去了 —— 出现「房间还在、人已被踢出对局」
+  // 的空窗期，且「恢复对局」按钮也会因为 seatOf() 找不到座位而失效。
+  // 用 15 分钟让两条线同时存活、同时失效，不留中间地带。
+  reconnectWindowMs: 15 * 60_000,
   snapDropBytes: 1 << 20,       // skip b.snap while bufferedAmount exceeds this
   hardBufferBytes: 16 << 20,    // terminate a socket whose send queue exceeds this
   maxConnections: 2000,         // concurrent sockets (enforced by index.js at upgrade time)
-  maxConnectionsPerAddr: 64,    // concurrent sockets per client network key (0 = unlimited); see clientAddress
+  /**
+   * 一个网络键最多几个并发 socket（0 = 不限）。
+   *
+   * ★ 2026-12-01（玩家反馈「网络波动会导致游戏对局被强制结束」）：
+   *   原来是 **64**，而 IPv4 的网络键就是**那个公网 IP 本身**（`limitKeyOf` 只把 IPv6 收敛到 /64）。
+   *   手机运营商几乎都在 CGNAT 后面 —— 成百上千个用户在公网侧是**同一个 IP**。
+   *   于是一到晚上高峰，某个运营商出口 IP 的 64 个名额被占满，**后面的人连握手都进不来**：
+   *   `admission()` 在协议升级阶段直接返回 `per-address`（HTTP 429），
+   *   而这时还没有 `hello`，也就**没法因为是「老玩家回来」而放行**。
+   *   玩家看到的就是「网络一抖，重连不上，对局没了」。
+   *
+   *   放到 256：CGNAT 出口不再轻易撞顶，正常单 IP 的滥用仍然有上限
+   *   （节点全局 `maxConnections` 2000 才是真正的总量闸门）。
+   */
+  maxConnectionsPerAddr: 256,   // concurrent sockets per client network key (0 = unlimited); see clientAddress
   maxSessions: 20_000,          // registry cap; oldest idle sessions are evicted first
   maxOnline: 0,                 // authenticated players admitted at once (0 = unlimited); a resume is never refused
   heavyPerSec: 2,               // refill of the bucket for resend-heavy intents (HEAVY_TYPES)
   heavyBurst: 6,
+  // ★ 2026-11-26（玩家诊断里出现 `NetError: 操作过于频繁 (RATE)`，PREP 阶段连续 3 次）：
+  //   `g.watch` 是**看别人战场**的动作，回复虽然大，但玩家会连着点（切视角 / 双击队友 / 追看某人），
+  //   和「改配装、改皮肤」这类写操作挤在同一个 2 次/秒的桶里，正常操作也会被挡。
+  //   现在看盘单独一个桶：4 次/秒、burst 8 —— 切视角够用，仍然防住脚本刷。
+  viewPerSec: 4,
+  viewBurst: 8,
   trustProxy: 'auto',           // forwarding headers: 'auto' = from loopback/private peers only, true = always, false = never
 });
+
+/**
+ * 只读的「大回复」意图（另有一个桶，见 NET_DEFAULTS.viewPerSec）：目前只有 g.watch ——
+ * 它的回复是一整帧 m.field（可观战的战场状态），但玩家切视角会连点，不该和写操作抢同一个额度。
+ */
+export const VIEW_TYPES = new Set(['g.watch']);
 
 /**
  * Intents that also draw from the per-connection heavy bucket: g.watch (its reply is a large state resend, m.field),
@@ -146,6 +194,13 @@ export class Session {
      * window). A solo run keeps its session resumable for the official `singleReconnectTime` (24 h) — see lobby.js.
      */
     this.resumeWindowMs = null;
+    /**
+     * @type {boolean} lobby-owned: `resumeWindowMs` is holding this session for its running co-op match while another
+     * player of that match is online (Lobby.refreshMatchWindows). Once nobody of the match is online the window falls
+     * back to the plain reconnect window, counted from that moment — so a match nobody is left in still ends
+     * 'abandoned' instead of keeping a zombie room alive.
+     */
+    this.matchHeld = false;
   }
 }
 
@@ -196,6 +251,61 @@ export class SessionRegistry {
 
   /** @param {string} playerId @returns {Session | null} */
   byId(playerId) { return this.byPlayerId.get(playerId) || null; }
+
+  /**
+   * 同一账号当前绑定的所有会话。
+   *
+   * 跨设备对局恢复（lobby.js resumeAccount）靠它找到该账号在别的设备上的座位；
+   * 升级 0.3.3 时这个方法随重构丢失，导致 account.resume 抛出
+   * `TypeError: this.registry.byAccount is not a function`，
+   * 玩家侧表现为「服务器内部错误」反复弹出（同一条消息被合并计数成 ×N）。
+   * @param {string} accountId @returns {Session[]}
+   */
+  byAccount(accountId) {
+    if (typeof accountId !== 'string' || !accountId) return [];
+    return [...this.byPlayerId.values()].filter((s) => s.accountId === accountId);
+  }
+
+  /**
+   * 轮换一个会话的重连令牌（跨设备接管后，旧设备的令牌立即失效）。
+   * 与 byAccount 一样是 0.3.3 升级时丢失的方法：resumeAccount 调用它会抛
+   * `this.registry.rotateToken is not a function`，同样表现为「服务器内部错误」。
+   * @param {Session} s @returns {string | null}
+   */
+  rotateToken(s) {
+    if (!s) return null;
+    if (this.byTokenMap.get(s.token) === s) this.byTokenMap.delete(s.token);
+    let token;
+    do token = newToken(); while (this.byTokenMap.has(token));
+    s.token = token;
+    this.byTokenMap.set(token, s);
+    return token;
+  }
+
+  /**
+   * 为一个**座位还在、会话却没了**的玩家重新开一个会话（跨设备恢复用，2026-11-08）。
+   *
+   * 为什么需要：`lobby.resumeAccount` 以前只在**本节点的会话表**里找「同账号的另一个会话」。
+   * 旧设备关掉超过重连窗口、会话被 evict、或者节点重启后只剩房间存档时，会话不在了，
+   * 座位（房间里的 `accountId` 认人）却还在 —— 于是玩家跨设备点「恢复对局」只拿到
+   * 「当前节点没有可恢复的账号对局」，明明对局还活着。
+   *
+   * 这里按**座位上的 playerId** 重建一个会话（新 token），房间/对局那边完全不用动：
+   * 客户端拿到 token 重连后就是原来那个人回到原来的座位。
+   * @param {string} playerId 座位上记的玩家 id @param {string} [name]
+   * @returns {Session | null} 该 playerId 已经有会话、或注册表满了就返回 null
+   */
+  adopt(playerId, name = '') {
+    if (typeof playerId !== 'string' || !playerId) return null;
+    if (this.byPlayerId.has(playerId)) return null;
+    if (this.byPlayerId.size >= this.maxSessions && !this.evictOne()) return null;
+    let token;
+    do token = newToken(); while (this.byTokenMap.has(token));
+    const s = new Session({ playerId, token, name: String(name || ''), now: this.now() });
+    this.byPlayerId.set(playerId, s);
+    this.byTokenMap.set(token, s);
+    return s;
+  }
 
   /** @param {Session} s */
   remove(s) {
@@ -355,15 +465,24 @@ export const isErrCode = (code) => typeof code === 'string' && Object.hasOwn(ERR
 
 /**
  * Build an `error` frame.
+ *
+ * `detail` is normally a short **developer** string (a code like `revival-lp-insufficient`, capped at 120 chars).
+ * It may also be a `msg()` — a msgid with params meant for the player (server/lobby.js refuses things like
+ * 「深渊回响」只支持第二期下半 that way). Before 2026-11-08 such a detail was stringified into `"[object Object]"`,
+ * so the sentence never reached anyone; now it goes out twice: `detail` = the Chinese rendering (older clients,
+ * logs, tests), `detailMsg` = the structured message the page translates (shared/i18n.js translateWire).
  * @param {string} code ERR code
  * @param {unknown} [rid]
- * @param {string} [detail] developer-facing reason
+ * @param {string | { msgid: string, params?: unknown } | null} [detail] developer reason, or a msg() for the player
  */
 export function errorMsg(code, rid, detail) {
   const known = isErrCode(code);
   const m = { t: 'error', code: known ? code : ERR.INTERNAL, msg: known ? ERR_TEXT[code] || ERR_TEXT.INTERNAL : ERR_TEXT.INTERNAL };
   if (validRid(rid)) m.rid = rid;
-  if (detail) m.detail = String(detail).slice(0, 120);
+  if (detail && typeof detail === 'object' && typeof (/** @type {any} */ (detail).msgid) === 'string') {
+    m.detail = renderMessage(detail).slice(0, 120);
+    m.detailMsg = wireMessage(detail);
+  } else if (detail) m.detail = String(detail).slice(0, 120);
   return m;
 }
 
@@ -513,10 +632,14 @@ class Connection {
     this.key = addr.key;
     this.openedAt = now;
     this.alive = true;
+    /** 连续漏掉的 pong 次数（到达 `heartbeatMisses` 才 terminate，见 NET_DEFAULTS.heartbeatMisses）。 */
+    this.misses = 0;
     /** @type {Session | null} */
     this.session = null;
     this.bucket = new TokenBucket(opts.ratePerSec, opts.rateBurst, now);
     this.heavy = new TokenBucket(opts.heavyPerSec, opts.heavyBurst, now);
+    // 看盘（VIEW_TYPES）用的独立桶，与写操作分开计数（2026-11-26）
+    this.view = new TokenBucket(opts.viewPerSec ?? opts.heavyPerSec, opts.viewBurst ?? opts.heavyBurst, now);
     this.dropWindowAt = now;
     this.drops = 0;
     /** true once the server initiated the close; frames still in flight are ignored */
@@ -650,7 +773,27 @@ export class Network {
     }
     if (msg.t === 'hello') { this.onHelloMsg(conn, msg, now); return; }
     if (!conn.session) { this.reply(conn, errorMsg(ERR.BAD_MSG, rid, 'hello required')); return; }
-    if (HEAVY_TYPES.has(msg.t) && !conn.heavy.take(now)) { this.reply(conn, errorMsg(ERR.RATE, rid, `${msg.t} too often`)); return; }
+    // 重请求节流（HEAVY_TYPES：room.card / room.loadout / room.skins …）。
+    // 管理员/服主豁免：维护期自测要连续改名片、调配、皮肤等，挨个保存会被
+    // 「操作过于频繁」拦下（玩家反馈的正是这类）。普通玩家仍受保护。
+    // ★ 2026-11-26：看盘（VIEW_TYPES，目前只有 g.watch）走**独立的桶**——切视角会被玩家连点，
+    //   和写操作抢额度会让正常操作报「操作过于频繁」（玩家诊断里 PREP 阶段连续 3 次）。
+    if (VIEW_TYPES.has(msg.t) && conn.session.admin !== true && !conn.view.take(now)) {
+      this.reply(conn, errorMsg(ERR.RATE, rid, `${msg.t} too often`)); return;
+    }
+    if (HEAVY_TYPES.has(msg.t) && !VIEW_TYPES.has(msg.t) && conn.session.admin !== true && !conn.heavy.take(now)) {
+      this.reply(conn, errorMsg(ERR.RATE, rid, `${msg.t} too often`)); return;
+    }
+
+    // A client that missed a delta asks for a full frame (shared/stateDelta.js StateReceiver). Dropping the baseline is
+    // the point: the next frame of every state channel is then a full one, which is what restores the client. The state
+    // itself is resent by the same resync a repeated hello runs (the lobby throttles it with resyncMinGapMs).
+    if (msg.t === 'state.resync') {
+      resetStateDelta(conn.ws);
+      const resent = this.handler.onMessage(conn.session, { t: 'state.resync' });
+      this.answer(conn, msg, rid, resent ?? { ok: true });
+      return;
+    }
 
     // A client that missed a delta asks for a full frame (shared/stateDelta.js StateReceiver). Dropping the baseline is
     // the point: the next frame of every state channel is then a full one, which is what restores the client. The state
@@ -697,7 +840,7 @@ export class Network {
       // surface as an error toast in the browser)
       if (msg.t === 'b.progress' && !validRid(rid)) return;
       this.reply(conn, errorMsg(isErrCode(res.error) ? res.error : ERR.INTERNAL, rid, res.detail));
-    } else if (validRid(rid)) this.reply(conn, res && typeof res === 'object' && res.reply && typeof res.reply === 'object' ? { ...res.reply, t: 'ok', rid } : { t: 'ok', rid });
+    } else if (validRid(rid)) this.reply(conn, { ...res?.reply, t: 'ok', rid });
   }
 
   /** @param {Connection} conn @param {any} msg @param {number} now */
@@ -718,8 +861,18 @@ export class Network {
       if (session) {
         if (session.connected && session.ws && session.ws !== conn.ws
           && (msg.noReplace || (Number.isFinite(msg.claimAt) && session.claimAt != null && msg.claimAt > session.claimAt))) {
+          // 这条拒绝以前不留任何痕迹，排查「刷新后回不到房间」时无从下手。记一行：
+          // token 前 8 位、哪一侧赢得 claim、旧 socket 是否还连着。
+          this.log.warn('[net] SESSION_IN_USE player=' + session.playerId + ' token=' + String(session.token).slice(0, 8)
+            + ' noReplace=' + !!msg.noReplace + ' claimAt=' + msg.claimAt + ' sessionClaimAt=' + session.claimAt
+            + ' oldConnected=' + session.connected);
           this.reply(conn, errorMsg(ERR.SESSION_IN_USE, rid));
           return;
+        }
+        // 同一个 token 的新连接接管旧连接：这是**正常刷新**的路径，不是错误。
+        if (session.ws && session.ws !== conn.ws) {
+          this.log.warn('[net] resume took over player=' + session.playerId + ' token=' + String(session.token).slice(0, 8)
+            + ' oldConnected=' + session.connected);
         }
         resumed = true;
         if (session.ws && session.ws !== conn.ws) this.detachReplaced(session.ws);
@@ -742,9 +895,62 @@ export class Network {
       session.ws = conn.ws;
       session.connected = true;
       session.claimAt = Number.isFinite(msg.claimAt) ? msg.claimAt : null;
+      session.guest = msg.guest === true;
+      session.tag = (typeof msg.tag === 'string' && /^[0-9]{4}$/.test(msg.tag)) ? msg.tag : null;
       session.disconnectedAt = null;
     }
-    session.name = name;
+    // 每次 hello（含重连/重复）都同步账号身份与 tag，避免重连后丢失
+    const account = readUserToken(msg.accountToken);
+    if (account) {
+      session.accountId = String(account.uid);
+      session.accountTag = account.tag;
+      session.tag = account.tag || session.tag;
+      // 称号（维护者 2026-11-07）：后台设置，随令牌下发**显示信息**（后台可自定义，节点不查库）
+      const ti = account.title;
+      session.title = ti && typeof ti === 'object' && typeof ti.name === 'string' && ti.name
+        ? { id: typeof ti.id === 'string' ? ti.id : '', name: ti.name, tone: typeof ti.tone === 'string' ? ti.tone : 'echo', desc: typeof ti.desc === 'string' ? ti.desc : '' }
+        : null;
+    }
+    session.guest = msg.guest === true;
+    // 管理员/服主身份：adminToken 是后台下发的能力令牌；accountToken 里同样带有由同一把
+    // 密钥签名的 role。移动端冷启动、令牌过期或页面不经过后台登录时只有 accountToken，
+    // 若只认 adminToken，管理员会被维护开关误拦。两者任一表明 owner/admin 即可。
+    //
+    // ★ 本服 2026-10-31 改为「两道门」，缺一不可：
+    //   session.adminId  = 身份门：账号角色是 owner/admin（不看令牌）。
+    //   session.adminTool = 验码门：手里有**未过期**的 adminToken（只能由后台发码兑换得到）。
+    //   真正的放行条件是两者同时为真（见下面的 session.admin），
+    //   所以「只是 owner 但没去后台换码」的人进不了游戏内管理员工具。
+    //   注意 adminToken 与我们自己签的 accountToken 是同一把密钥、同样的 payload 结构，
+    //   verifyAdminToken 还会核对 role，因此不能拿 accountToken 冒充 —— 它没有 exp 由发码接口控制。
+    session.adminId = account != null && (account.role === 'owner' || account.role === 'admin');
+    // ★ 2026-10-31 第三道门：**权限门**。
+    //   维护者要求：管理员如果没被授予 tools.game 权限，连「输入授权码的界面」和
+    //   「管理员工具界面」都不能打开 —— 打开界面本身就是越权展示。
+    //   权限在 matchmaker 侧查库判定，随 userToken 的 gameTool 字段下发到这里；
+    //   owner 恒为 true。旧令牌没有这个字段 → false（保守，重新登录即可恢复）。
+    session.gameTool = account != null && account.gameTool === true;
+    // ★ 2026-10-31：验码门还要核对「这枚令牌是不是本人换来的」。
+    //   以前只调 verifyAdminToken(msg.adminToken) —— 它只证明「这枚令牌是真的、没过期、没被吊销」，
+    //   不证明**是谁**换的。实测：普通玩家把别人的 owner 令牌塞进 hello，
+    //   会得到 adminCode=true（虽然 adminTools 仍是 false，功能点下去也会被拒，
+    //   但界面已经显示出「已授权」的错状态）。令牌里带 uid，这里比一下即可。
+    const adminTokInfo = readAdminToken(msg.adminToken);
+    const sameUser = adminTokInfo != null && account != null
+      && Number(adminTokInfo.uid) > 0 && Number(adminTokInfo.uid) === Number(account.uid);
+    session.adminTool = sameUser && verifyAdminToken(msg.adminToken);
+    // ★ 2026-10-31：没有 tools.game 权限的 admin，即使手里攥着有效令牌也不算验码通过。
+    //   否则前端会显示「验码已生效」，但功能点下去全被拒 —— 状态自相矛盾。
+    //   权限被收回时，验码门跟着一起关（令牌留着无害，重新授权后自动恢复）。
+    if (session.gameTool !== true) session.adminTool = false;
+    session.admin = session.adminId === true && session.gameTool === true && session.adminTool === true;
+    // 诊断用：记录本次 hello 带来的身份材料，便于排查「管理员不被识别」
+    session.accountRole = account ? account.role : null;
+    session.hadAdminToken = typeof msg.adminToken === 'string' && msg.adminToken.length > 0;
+    session.hadAccountToken = typeof msg.accountToken === 'string' && msg.accountToken.length > 0;
+    // 账号改名后，新 token 带着当前昵称；恢复对局/刷新页面时以账号昵称为准，不被 hello 的旧 name 覆盖。
+    const accountName = account && typeof account.nickname === 'string' ? account.nickname.trim().slice(0, 32) : '';
+    session.name = accountName || name;
     session.lastSeen = now;
     session.addr = conn.ip;
     session.limitKey = conn.key;
@@ -754,8 +960,52 @@ export class Network {
 
     let extra = null;
     try { extra = this.handler.welcomeInfo?.() ?? null; } catch (e) { this.log.error('[net] welcomeInfo crashed', e); }
-    const welcome = { ...(extra && typeof extra === 'object' ? extra : null), t: 'welcome', playerId: session.playerId, token: session.token, name: session.name, serverNow: now, version: PROTOCOL_VERSION, resumed };
+    const welcome = { ...(extra && typeof extra === 'object' ? extra : null), t: 'welcome', playerId: session.playerId, token: session.token, name: session.name, tag: session.tag || null, title: session.title || null, serverNow: now, version: PROTOCOL_VERSION, resumed };
+    // 本服：告诉前端「这个连接是管理员」（adminToken 已验签，见上面 session.admin）。
+    // 前端据此渲染游戏内管理员工具（点延迟胶囊）。真正的放行在服务端
+    // （routeGameNow + Match.applyTestCommand 都查 session.admin / ps.admin），改前端没用。
+    // 非管理员不带这个键，所以普通玩家的 welcome 与上游逐字相同。
+    // adminTools：这个连接是否能用游戏内管理员工具（身份门 + 权限门 + 验码门都过）。
+    // adminId：只是身份门（owner/admin 账号），用于前端区分「你不是管理员」和「你还没换码」。
+    // adminTool：只是验码门。
+    // ★ gameTool（2026-10-31 新增）：权限门 —— 这个账号有没有 tools.game 权限。
+    //   前端必须同时看 adminId && gameTool 才允许**渲染任何**管理员工具界面
+    //   （包括取码框）。普通 admin 没被授予权限时，连界面都不该出现。
+    if (session.admin === true) welcome.adminTools = true;
+    if (session.adminId === true) welcome.adminId = true;
+    // 账号角色（owner/admin）：只随管理员身份下发，普通玩家的 welcome 键集不变。
+    // 前端「赛事房只有最高管理员能打开工具」需要它；不依赖 window.__SP_ACCOUNT_ROLE 的异步探测。
+    if (session.adminId === true) welcome.accountRole = session.accountRole === 'owner' ? 'owner' : 'admin';
+    // 赛事：这个账号是不是被后台绑定的队长（只有队长能建赛事房）。非队长不带这个键。
+    try { if (this.handler.tournamentCaptainOf?.(session) === true) welcome.tournamentCaptain = true; } catch { /* ignore */ }
+      if (session.adminTool === true) welcome.adminCode = true;
+    if (session.gameTool === true) welcome.gameTool = true;
     if (session.aiTakeoverFrom) { welcome.takeoverFrom = session.aiTakeoverFrom; session.aiTakeoverFrom = null; }
+    // ★ 2026-12-02（玩家：换到已登录的设备打开物资调配处，看到的是这台设备的本地配置）：
+    //   玩家的 干员调配 / 潜能·练度 / 干员持有 / 自选编队 / 名片干员 / 皮肤 都存在 session 上，
+    //   换设备 = 新 session（这些字段全空）→ 客户端只能拿本机 localStorage 显示，看起来「没同步」。
+    //   座位上的同一批字段（SEAT_SETTING_FIELDS + skins）是持久化的（server/persist/persister.js），
+    //   接管座位的流程（lobby.js §「更换设备后保存的甄选干员…」）也把它们的值灌进新 session，
+    //   但 welcome 从来不带回来。这里把它们下发：客户端据此覆盖本地存储，
+    //   从而实现「云端为准、本地兜底」的跨设备一致。
+    //   只在**有值**时携带，所以从未改过设置的玩家的 welcome 与上游逐字相同。
+    if (session.loadout && typeof session.loadout === 'object') welcome.loadout = session.loadout;
+    if (session.ops && typeof session.ops === 'object') welcome.ops = session.ops;
+    if (Array.isArray(session.notOwned) && session.notOwned.length) welcome.notOwned = session.notOwned;
+    if (session.diy && typeof session.diy === 'object') {
+      // session.diy 是**按版本分键**的（{ <slug>: { slotId: pick } }），客户端的 diy 是扁平的，
+      // 所以这里取出当前房间那一版（没有就退回默认版），而不是整张映射。
+      try {
+        const slug = this.handler?.diySlugOf?.(session) || null;
+        const pick = slug && this.handler?.pickDiyFor?.(session.diy, slug);
+        if (pick && typeof pick === 'object') welcome.diy = pick;
+      } catch (e) { this.log.warn('[net] diy for welcome failed', e); }
+    }
+    if (typeof session.card === 'string' && session.card) welcome.card = session.card;
+    if (session.skins && typeof session.skins === 'object' && Object.keys(session.skins).length) welcome.skins = session.skins;
+    if (typeof session.loadoutCs === 'string') welcome.loadoutCs = session.loadoutCs;
+    if (typeof session.notOwnedCs === 'string') welcome.notOwnedCs = session.notOwnedCs;
+    if (typeof session.diyCs === 'string') welcome.diyCs = session.diyCs;
     if (validRid(rid)) welcome.rid = rid;
     this.reply(conn, welcome);
     try {
@@ -837,7 +1087,14 @@ export class Network {
         conn.close(CLOSE.HELLO_TIMEOUT, 'hello timeout');
         return;
       }
-      if (!conn.alive) { conn.ws.terminate(); return; }
+      if (!conn.alive) {
+        // 容错：连续漏 `heartbeatMisses` 次才判定死连接（默认 2 次 ≈ 60–90 s），
+        // 让移动网络的一次抖动不至于把玩家直接踢下线（见 NET_DEFAULTS.heartbeatMisses）。
+        conn.misses = (conn.misses | 0) + 1;
+        if (conn.misses >= (this.opts.heartbeatMisses ?? NET_DEFAULTS.heartbeatMisses)) { conn.ws.terminate(); return; }
+      } else {
+        conn.misses = 0;
+      }
       conn.alive = false;
       conn.ws.ping();
     } catch (e) {

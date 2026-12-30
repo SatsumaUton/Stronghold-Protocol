@@ -823,6 +823,10 @@ pose carried over (`render/spine.js syncFormPose`). The forms:
   warning before the last confined attack) on the blinking orange set, `liberty` (【解放】) on the red set — 普通囚犯 /
   老练囚犯 `Idle3` → `Idle2` → `Idle`, 强壮囚犯 `Idle` → `Idle2` → `Idle3`, 拳师囚犯 / 重犯 / 传奇重犯 `*_grey` → `*_orange` →
   `*_red` (Move / Attack / Die alike; no change clip).
+- 伊利昂的木驮兽's passenger skins (forms `half` / `full`, no clip change — the `skin` key of a FORMS entry selects a
+  Spine skin via `SpineActor.setSkin`): the skeleton's `default` skin (bike + GuysA), `Half` (adds passengers B, D at
+  `bus.half_cnt` 2) and `Full` (adds B–F at `bus.max_cnt` 5), switched by the sim with the passenger count; the
+  impostor box measures every form skin. “越长尘” has only the `default` skin and no form.
 - the 傀儡师 operators' <替身> (form `doll` of the sim's 'substitute' / 'swap' / 'dollEnd' fx, DESIGN §22.11; the `*_B`
   clips draw the 替身's own slots and hide the 本体's): 归溟幽灵鲨 `Start_B` (it fades in), `Idle_B`, `Die_B` over its last
   second (it breaks apart and fades), `Die_B_2` when it is knocked out (it collapses), and the 本体 back on `Start_2` (a
@@ -879,7 +883,8 @@ Other renderer rules from research 07 §5.4–5.5:
     User feedback after 0.1.0 (D3: "所有特殊源石虫的模型全表现为普通源石虫"): the ELEMENT faction spawns up to ten of them a
     round. A 2026-10-03 audit of every enemy of `data/enemies.json` (249) against the client's battle prefabs (the
     skeleton each prefab's Spine renderer draws) found no other enemy drawn with another enemy's model; 伊利昂的木驮兽
-    (`enemy_10159_mntrjn`) starts on its `Full` skin (five passengers) in the game and is drawn with the `default` one.
+    (`enemy_10159_mntrjn`) starts on its `Full` skin (five passengers) in the game and was drawn with the `default` one;
+    the view now selects `default` / `Half` / `Full` with its passenger count (FORMS `skin`, below).
 - **Token models from the local client** (0.2.0): no dump carries the battle Spine of most 自选 summons (fetch-assets:
   "missing skel"), nor of 凯瑟琳's 爬行号·防护单元 and 凛御银灰's 风雪之眼, so they were drawn as the avatar diamond. The
   local client has them in its battle token packs (`pkgrps/btl_pfb_tokens_*.ab`, the Windows build carries all of them;

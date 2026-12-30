@@ -103,7 +103,7 @@ test('screens/game.js: the HUD waits only while 协议启动！ shows, comes in 
   assert.doesNotMatch(g, /roundPopShown|setHudIn\('enter'\), 4000/, 'no wait for the round plate, no 4 s cap');
   // (style: an official pack's countdown foot for the strategy column and the DP counter, test/ui/countdown-strategy.test.js)
   assert.match(g, /<div class=\$\{cx\('gm__hud', hudIn && `is-\$\{hudIn\}`\)\} ref=\$\{hudElRef\} style=\$\{cdFootStyle\}>/);
-  assert.match(g, /held=\$\{hudIn === 'wait'\} \/>/);
+  assert.match(g, /held=\$\{hudIn === 'wait'\} onSpeedVote=/);
 });
 
 test('ui/hud.js useCapsuleFx: a phase change while the HUD is held waits and plays when it comes in', () => {
@@ -111,5 +111,5 @@ test('ui/hud.js useCapsuleFx: a phase change while the HUD is held waits and pla
   assert.match(hud, /function useCapsuleFx\(phase, round, held = false\) \{/);
   assert.match(hud, /if \(s\.key !== key && !\(held && s\.key !== null\)\) \{/);
   assert.match(hud, /const fx = useCapsuleFx\(phase, pub\?\.round, held\);/);
-  assert.match(hud, /onRemoveSpectator = null, room = null, held = false \}\) \{/);
+  assert.match(hud, /room = null, held = false, onSpeedVote = null,/);
 });

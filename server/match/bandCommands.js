@@ -274,6 +274,10 @@ function poolRow(ps, band) {
   }
   if (!cur || (cur.type !== 'ACTIVE' && cur.type !== 'PASSIVE')) return null;
   if (!draftable(ps, cur)) return null;
+  // 候选行的归属策略也必须是本局开放的：走到别的链上（next 的 skillRows 兜底 / 共用行）时，
+  // 不能把赛事房禁用或本模式不开放的策略从这条路带回来。
+  const owner = commandOwnerBand(ps, cur);
+  if (!owner || !ps.gd.bandAllowed(owner.bandId)) return null;
   return cur;
 }
 
@@ -287,7 +291,13 @@ export function openSkillChangeDraft(player, choiceId, ctx = null) {
   if (!['skill_change_1', 'skill_change_2'].includes(choiceId)) return false;
   syncCommand(player);
   if (!player.command) return false;
-  const pool = Object.values(player.gd.raw.bands || {}).map(b => poolRow(player, b)).filter(Boolean);
+  // 候选池只收本局开放的策略：赛事房禁用（Match 的 tournamentBannedBands）、本模式不开放的
+  // （bands.json inactiveModeIds / modeTypeList）、禁用鸭爵 —— 与选策略 / AI 兜底 / 超时默认
+  // 共用 GameData.bandAllowed 这一份判定。否则「投机骰子」和「追随者们」能刷出被禁的策略指令。
+  const pool = Object.values(player.gd.raw.bands || {})
+    .filter(b => b && typeof b.bandId === 'string' && player.gd.bandAllowed(b.bandId))
+    .map(b => poolRow(player, b))
+    .filter(Boolean);
   const cards = (ctx?.rng || player.m.rngMeta).shuffle(pool).slice(0, choiceId === 'skill_change_1' ? 3 : 2).map(s => s.effectId);
   if (!cards.length) return false;
   (player.commandDrafts ||= []).push({ id: `command.${player.m.nextUid()}`, choiceId, cards });

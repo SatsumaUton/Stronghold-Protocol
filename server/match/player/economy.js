@@ -47,7 +47,7 @@ export class PlayerEconomy {
     if (!this.gd.bond(bondId) || (this.gd.regulationLayers && this.gd.bond(bondId).noStack) || !Number.isFinite(n) || n <= 0) return 0;
     if (requireActive && !(this.bonds[bondId] && this.bonds[bondId].active)) return 0;
     const before = this.layers[bondId] || 0;
-    const add = layerGainRoom(before, Math.floor(n));
+    const add = layerGainRoom(before, Math.floor(n), this.m.layerCapOff);
     if (add <= 0) return 0;
     this.layers[bondId] = before + add;
     this.recompute();
@@ -60,18 +60,58 @@ export class PlayerEconomy {
   }
 
   /** Effective price of a shop slot after onPrice modifiers (never negative). */
+  /** 刷新价的实际倍率：深潜 16 层后的「深渊通胀」+ 诅咒「通胀 / 暴利」；普通房恒为 1。 */
+  _refreshPriceMul() {
+    const m = this.m;
+    if (!m || m.echoVariant !== 'deepecho' || typeof m._echoShopPriceMul !== 'function') return 1;
+    const mul = Number(m._echoShopPriceMul());
+    return Number.isFinite(mul) && mul > 0 ? mul : 1;
+  }
   priceOf(slot) {
     if (!slot) return 0;
     const ev = { slot, kind: slot.kind, id: slot.id, price: slot.basePrice };
     this.m.dispatch(this, 'onPrice', ev, { quiet: true });
     const p = Number(ev.price);
-    return Number.isFinite(p) ? Math.max(0, Math.round(p)) : slot.basePrice;
+    const base = Number.isFinite(p) ? Math.max(0, Math.round(p)) : slot.basePrice;
+    // 「深渊回响」诅咒「通胀 / 暴利」：商店干员与装备加价。
+    // 视图里的 price 就是这里算出来的（player/views.js），所以客户端**实际显示的**就是加价后的价。
+    const mul = this.m && this.m.echoVariant === 'deepecho' && typeof this.m._echoShopPriceMul === 'function'
+      ? this.m._echoShopPriceMul()
+      : 1;
+    return mul === 1 ? base : Math.max(0, Math.round(base * mul));
+  }
+
+  /**
+   * 这个干员在本局是不是「被禁用」：在 `bannedChess` 里，或者**所有盟约都被禁**。
+   *
+   * 池子本身已经排除了禁用干员，这里是**最后一道闸**（2026-11-05 玩家反馈「禁用的干员还能刷出来」）：
+   * 有些旁路不经过池子（自选补位、出售回填商店、装备触发的特殊刷新），
+   * 万一它们塞进一个禁用干员，这里会把它替换掉并记一条 warn。
+   */
+  _shopBanned(id) {
+    const m = this.m;
+    if (!m) return false;
+    // 判定只有一处（Match._shopChessBanned），商店这边只是复用
+    if (typeof m._shopChessBanned === 'function') return m._shopChessBanned(id);
+    if (Array.isArray(m.bannedChess) && m.bannedChess.includes(id)) return true;
+    const c = this.gd.chess(id);
+    const bonds = c && Array.isArray(c.bonds) ? c.bonds : [];
+    if (!bonds.length) return false;
+    const off = new Set([...(m.disabledBonds || []), ...(m.staticInactiveBonds || [])]);
+    return bonds.every((b) => off.has(b));
   }
 
   _rollChessSlot() {
     // the slotted 自选 pieces join the draw once the 调度中心 reaches their slot's level (player/diy.js diyRollEntries)
-    const id = this.m.pool.roll(this.m.rngShop, { maxTier: this.shop.level, extra: this.diyRollEntries() });
-    return id ? { kind: 'chess', id, basePrice: this.gd.chessPrice(id), frozen: false, sold: false } : null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const id = this.pool.roll(this.m.rngShop, { maxTier: this.shop.level, extra: this.diyRollEntries() });
+      if (!id) return null;
+      if (!this._shopBanned(id)) {
+        return { kind: 'chess', id, basePrice: this.gd.chessPrice(id), frozen: false, sold: false };
+      }
+      this.m.log?.warn?.(`[shop] banned chess rolled and replaced: ${id} (player=${this.playerId}, round=${this.m.round})`);
+    }
+    return null;
   }
 
   _rollItemSlot() {
@@ -84,7 +124,7 @@ export class PlayerEconomy {
       bias = new Set();
       for (const [id, st] of Object.entries(bonds)) if (st && st.active) bias.add(id);
     }
-    const id = this.m.pool.rollItem(this.m.rngShop, this.shop.level, this.m.itemPool, bias);
+    const id = this.pool.rollItem(this.m.rngShop, this.shop.level, this.itemPool, bias);
     return id ? { kind: 'item', id, basePrice: this.gd.itemPrice(id), frozen: false, sold: false } : null;
   }
 
@@ -241,8 +281,14 @@ export class PlayerEconomy {
    * 操作"; BWIKI 盟约 "当整备区达到上限后将无法进行涉及到整备区的操作（购买、撤回等）"; GitHub #82: the reporter's first-hand
    * check in the official game, "哪怕是已经有了两个相同干员情况"). Until 0.1.3 such a purchase was let through.
    */
-  buy(slotIdx) {
-    const g = this._gate(); if (g) return g;
+  /**
+   * 「深渊回响」买 / 卖**不补货**（维护者 2026-11-05 更正）：买走的格子保持空位，和原版一致；
+   * 想换一批就按「刷新」（深潜自己的免费刷新额度 / 递增后的刷新价）。
+   *
+   * 2026-11-05 00:20 那个 commit（f557cf40）曾让买卖后自动补货并顺带扣 1 次免费额度，
+   * 实测手感是「买完立刻又冒出一个干员」，而且「卖」在没有任何已售格子时也会白扣一次额度 —— 已移除。
+   */
+  buy(slotIdx) {    const g = this._gate(); if (g) return g;
     if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx >= this.shop.slots.length) return fail(ERR.BAD_TARGET);
     const slot = this.shop.slots[slotIdx];
     if (!slot) return fail(ERR.BAD_TARGET);
@@ -281,8 +327,16 @@ export class PlayerEconomy {
 
   refresh() {
     const g = this._gate(); if (g) return g;
+    // 兜底：深潜里任何来源多发的免费刷新，在**用之前**再按当前上限钳一次
+    // （维护者 2026-11-05：奇迹·诅咒的上限必须真的挡得住）。
+    const mm = this.m;
+    if (mm && mm.echoVariant === 'deepecho' && typeof mm._echoFreeRefreshCap === 'function') {
+      this.shop.freeRefreshes = Math.min(Math.max(0, Number(this.shop.freeRefreshes) || 0), mm._echoFreeRefreshCap());
+    }
     const free = this.shop.freeRefreshes > 0;
-    const price = free ? 0 : this.gd.refreshPrice;
+    // 深潜 16 层以后：刷新价随深度上涨（资金出口，不改界面，维护者 2026-11-05）
+    // 与 views.js 用**同一个**倍率函数：界面显示的价格必须等于这里实际扣的钱
+    const price = free ? 0 : Math.max(0, Math.round(this.gd.refreshPrice * this._refreshPriceMul()));
     if (!free && this.funds < price) return fail(ERR.NO_FUNDS);
     if (free) this.shop.freeRefreshes--;
     else this.spend(price);

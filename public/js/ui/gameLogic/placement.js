@@ -198,7 +198,7 @@ export function indexPieces(priv) {
  *   getToken?:(id:string)=>any, getItem?:(id:string)=>any, getEffect?:(id:string)=>any,
  *   morphMode?:'official'|'plus', config?:any }} o
  */
-export function placementContext({ priv, stage, editable, field = 'normal', getChess = () => null, getToken = () => null, getItem = () => null, getEffect = () => null, backups = null, morphMode = 'official', config = null }) {
+export function placementContext({ priv, stage, editable, field = 'normal', getChess = () => null, getToken = () => null, getItem = () => null, getEffect = () => null, backups = null, morphMode = 'official', echoBans = null, config = null }) {
   const pieces = indexPieces(priv);
   const boardAt = new Map();
   for (const e of pieces.values()) if (e.area === 'board') boardAt.set(tileKey(e.row, e.col), e);
@@ -221,7 +221,7 @@ export function placementContext({ priv, stage, editable, field = 'normal', getC
       if (u && u.defId === 'enemy_9038_achest' && Number.isInteger(u.y) && Number.isInteger(u.x)) chestTiles.add(tileKey(u.y, u.x));
     }
   }
-  return { priv, pieces, boardAt, handAt, deploy, cap, count, field, editable: !!editable, getChess, getToken, getItem, backups, chestTiles, equipPerChess: config?.economy?.equipPerChess, equipHand: config?.version?.rules?.equipHand === true, morphMode: morphMode === 'plus' ? 'plus' : 'official' };
+  return { priv, pieces, boardAt, handAt, deploy, cap, count, field, editable: !!editable, getChess, getToken, getItem, backups, chestTiles, equipPerChess: config?.economy?.equipPerChess, equipHand: config?.version?.rules?.equipHand === true, echoBans: echoBans && typeof echoBans === 'object' ? echoBans : null, morphMode: morphMode === 'plus' ? 'plus' : 'official' };
 }
 
 /**
@@ -334,6 +334,22 @@ export function canPlace(ctx, uid, target) {
   if (!isObj(target)) return no('BAD_TILE', t('无法部署在该位置'));
   const piece = src.piece;
   const isMagic = piece.kind === 'item' && ctx.getItem(piece.id)?.itemType === 'MAGIC';
+
+  // 「深渊回响」部署禁令（2026-11-05）：被封锁的地块不能落子；被排异的盟约不能**新上场**
+  // （已经在场上的干员只是移动 / 转向，不受盟约限制）。
+  const bans = ctx.echoBans;
+  if (bans && isObj(target) && target.area === 'board' && Number.isInteger(target.row) && Number.isInteger(target.col)) {
+    const key = `${target.row},${target.col}`;
+    if (Array.isArray(bans.tiles) && bans.tiles.includes(key)) return no('BAD_TILE', t('深渊封锁：这个地块无法部署'));
+    const bannedBonds = Array.isArray(bans.bonds) ? bans.bonds : (bans.bond ? [bans.bond] : []);
+    if (bannedBonds.length && piece.kind === 'chess') {
+      const bonds = ctx.getChess?.(piece.id)?.bonds;
+      // 新上场和已经在场的都拦：被排异的干员会被服务端收回修正区，这里同步表现
+      if (Array.isArray(bonds) && bonds.some((b) => bannedBonds.includes(b))) {
+        return no('BAD_TARGET', src.area === 'board' ? t('深渊排异：该盟约的干员无法行动') : t('深渊排异：该盟约的干员无法部署'));
+      }
+    }
+  }
 
   if (target.area === 'temp' && ctx.equipHand) {
     if (piece.kind !== 'item') return no('BAD_TILE', t('装备区只能放入装备'));

@@ -478,8 +478,11 @@ describe('local stats: bounded storage', () => {
       })),
       bigUnknown: 'y'.repeat(1e6),
     });
-    assert.ok(JSON.stringify(rec).length < 40_000, `${JSON.stringify(rec).length} chars`);
-    assert.equal(rec.players.length, 6);
+    // 边界要留得下 20 名玩家各自被裁剪后的行（恶意导入仍被 20 行 + 每行上限挡住）。
+    // 真实 20 人记录约 24 KB；这里是所有上限都打满的极端值。
+    assert.ok(JSON.stringify(rec).length < 120_000, `${JSON.stringify(rec).length} chars`);
+    // 本服有 5–20 人实验房，所以上限是 20 而不是官方模式的 4/6（见 stats.js MAX_PLAYERS）
+    assert.equal(rec.players.length, 20);
     assert.equal(rec.players[0].lineup.length, 12);
     assert.equal(rec.players[0].lineup[0].items.length, 4);
     assert.equal(rec.players[0].name.length, 24);
@@ -851,6 +854,30 @@ describe('local stats: recordToResult (history row → settlement re-view)', () 
     assert.equal('lastRound' in recordToResult(rec), false);
     assert.equal(recordToResult(null), null);
     assert.equal(recordToResult({ players: [] }), null);
+  });
+});
+
+describe('local stats: tournament room marker', () => {
+  test('settled record keeps variant=tournament through normalize, compaction and replay', () => {
+    const rec = buildRecord(baseResult({ variant: 'tournament', modeId: 'mode_multi_hard' }), { myId: 'p1', roomMode: 'coop', now: 1000 });
+    assert.equal(rec.variant, 'tournament');
+    assert.equal(compactRecord(rec).variant, 'tournament', 'compacted older records keep the marker');
+    assert.equal(normalizeRecord({ ...rec, variant: 'other' }).variant, undefined, 'unknown variant is dropped');
+    const res = recordToResult(rec);
+    assert.equal(res.variant, 'tournament');
+    assert.equal(normalizeResult(res, null).variant, 'tournament');
+  });
+
+  test('ctx.variant fallback marks old result payloads and quit records; normal matches stay unmarked', () => {
+    const fromRoom = buildRecord(baseResult({ modeId: 'mode_multi_hard' }), { myId: 'p1', roomMode: 'coop', variant: 'tournament', now: 1 });
+    assert.equal(fromRoom.variant, 'tournament');
+    const live = createLiveMatch();
+    const state = { me: { playerId: 'p1' }, room: { code: 'TOUR', mode: 'coop', variant: 'tournament' },
+      match: { ...emptyMatch(), public: { phase: PHASE.PREP, round: 3, modeId: 'mode_multi_hard', players: [{ playerId: 'p1', seat: 0, alive: true }] } } };
+    observeMatch(live, state, 10);
+    assert.equal(buildQuitRecord(state, { live, now: 20 }).variant, 'tournament');
+    assert.equal('variant' in buildRecord(baseResult({ variant: 'other' }), { myId: 'p1', now: 1 }), false);
+    assert.equal('variant' in buildRecord(baseResult(), { myId: 'p1', now: 1 }), false);
   });
 });
 

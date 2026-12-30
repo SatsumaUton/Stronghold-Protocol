@@ -145,3 +145,60 @@ for (const field of ['effects', 'nextEnemies']) {
     assert.equal(m.errorCount, 0);
   });
 }
+
+// 玩家反馈（2026-12-22）：「观战只能观战房主」。观战席默认跟「第一个还活着的人」（座位顺序，
+// 通常就是房主），但**点任何队友头像都能切过去**，而且这个选择会跟着回合一直保持（Match.watchPref）。
+// 这条用例钉住三件事：默认是 p_0（房主）、切到 p_2 立刻生效、战斗 / 下一回合仍然是 p_2，不会被弹回房主。
+test('观战席：默认跟房主，但点别人就切过去，并且跨战斗 / 回合保持（不会被打回房主）', () => {
+  const S = 's_spec';
+  const h = makeMatch({ mode: 'coop', humans: 3, seed: 1101, fake: true, spectators: [S] }).start();
+  h.toPrep(1);
+  const m = h.m;
+  // 没有手动选择：跟第一个还活着的人（房主）。
+  assert.equal(m.watchers.get(S), 'n:p_0');
+  assert.equal(h.lastTo(S, 'm.field')?.fieldId, 'n:p_0');
+  // 点第二个队员：立刻切换，并记成偏好。
+  assert.deepEqual(m.handle(S, { t: 'g.watch', fieldId: 'n:p_2' }), { ok: true });
+  assert.equal(m.watchers.get(S), 'n:p_2');
+  assert.equal(h.lastTo(S, 'm.field')?.fieldId, 'n:p_2');
+  assert.equal(m.watchPref.get(S), 'p_2');
+  // 进入战斗：跟偏好，不是房主。
+  h.runToPhase(PHASE.COMBAT, 1);
+  assert.equal(m.watchers.get(S), 'n:p_2');
+  // 战斗里换到第三个队员。
+  assert.deepEqual(m.handle(S, { t: 'g.watch', fieldId: 'n:p_1' }), { ok: true });
+  assert.equal(m.watchers.get(S), 'n:p_1');
+  assert.equal(m.watchPref.get(S), 'p_1');
+  // 下一回合的备战：仍然是 p_1（自动分配只改 watchers，不改偏好）。
+  h.runToPhase(PHASE.SETTLE, 1);
+  h.toPrep(2);
+  assert.equal(m.watchers.get(S), 'n:p_1');
+  assert.equal(h.lastTo(S, 'm.field')?.fieldId, 'n:p_1');
+  // 房主被淘汰也不会「只能看房主」：偏好仍在。
+  h.ps('p_0').eliminate(2);
+  h.toPrep(3);
+  assert.equal(m.watchers.get(S), 'n:p_1');
+  m.dispose();
+});
+
+// 观战延迟时，客户端看到的阶段比服务器晚（回合结束后观看 = 落后一回合），它按自己看到的阶段发来的
+// `n:<pid>` 可能和服务器当前阶段对不上（例如它还在备战，服务器已经在打）。以前这种请求一律
+// `no such field` 被拒 —— 观战者点队友头像像没反应。现在 `n:<pid>` 先解释成「那个人现在所在的战场」。
+test('观战者用 n:<pid> 点队友：服务器已有战场时切到他的战场，而不是回 no such field', () => {
+  const S = 's_spec';
+  const h = makeMatch({ mode: 'coop', humans: 3, seed: 1102, fake: true, spectators: [S] }).start();
+  h.toPrep(1);
+  const m = h.m;
+  // 伪造一个「联防 / boss 半区」战场：fieldId 不是 n:<pid>，队员在里面
+  m.fields = [{
+    fieldId: 'u', kind: 'unite', players: ['p_1', 'p_2'], live: true,
+    battle: { fieldMeta: () => ({ t: 'm.field', units: [] }), snapshot: () => ({ t: 0, units: [] }) },
+  }];
+  assert.deepEqual(m.handle(S, { t: 'g.watch', fieldId: 'n:p_2' }), { ok: true });
+  assert.equal(m.watchers.get(S), 'u', '切到那个战场，而不是被拒');
+  assert.equal(m.watchPref.get(S), 'p_2', '记住点的是谁');
+  assert.equal(h.lastTo(S, 'm.field')?.fieldId, 'u');
+  // 点一个当前不在任何战场上的队友：仍然拒绝（不能为了备战棋盘丢掉战场流）
+  assert.equal(m.handle(S, { t: 'g.watch', fieldId: 'n:p_0' }).error, 'BAD_TARGET');
+  m.dispose();
+});

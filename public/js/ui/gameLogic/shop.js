@@ -156,12 +156,13 @@ export function offerHeader(offer) {
  * @param {{ priv:any, editable:boolean, slot?:any, config?:any }} ctx
  * @returns {string|null} Chinese reason
  */
-export function shopBlockReason(kind, { priv, editable, slot, config = null } = {}) {
+export function shopBlockReason(kind, { priv, editable, slot, config = null, echoPanelOpen = false } = {}) {
   if (!priv) return t('尚未就绪');
   if (priv.alive === false) return t('你已被淘汰');
   if (kind === 'ready') {
     if (priv.commandDraft) return t('请先完成指令选择');
     if (priv.personalChoice) return t('请先完成教鞭选择');
+    if (priv.echoPanelOpen || echoPanelOpen) return t('请先完成当前选择');
     return priv.canReady === false ? (config?.version?.rules?.equipHand === true
       ? t('暂存 {count} 个单位：{rule}', { count: priv.stashCount || 0, rule: t('有空位时自动移入；休整期结束时仍在暂存的单位将被销毁') })
       : t('临时整备区不为空，请先处理溢出的资源')) : null;

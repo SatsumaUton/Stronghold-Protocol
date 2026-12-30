@@ -24,9 +24,10 @@
 //   reducedMotion()         prefers-reduced-motion (the CSS side lives in css/theme.css + css/devices.css).
 // CSS counterpart: public/css/devices.css (safe-area insets, touch-action, overscroll, tap-target expansion).
 
-import { useEffect, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useState } from '../../vendor/hooks.module.v2.js';
 import { pwaInstall } from '../pwa.js';
-import { html, Icon, Button, alertDialog } from './components.js';
+import { apkUrl, shouldOfferApp } from './androidApp.js';
+import { alertDialog, html, Icon, Button } from './components.js';
 import { t } from '../../../shared/i18n.js';
 
 /** A touch held this long without moving opens the detail (contextmenu) on DOM controls. */
@@ -345,10 +346,20 @@ export function FullscreenButton({ class: cls = '' }) {
 /**
  * Only a browser-issued install offer shows a button; installed and unsupported environments stay quiet.
  * `square`: the glyph alone (the lobby's top bar, beside ⚙ / 📖), the name stays title / aria-label.
+ *
+ * 安卓（本服 2026-11-16）：安卓浏览器上「添加到桌面」换成「下载安卓版」——直接下我们自己的 APK
+ * （ui/androidApp.js）。APK 里 UA 带 `StrongholdProtocolApp/` 标记，所以在壳里不会显示这个按钮。
  */
 export function PwaInstallButton({ class: cls = '', size = 'sm', square = false }) {
   const [available, setAvailable] = useState(pwaInstall.available);
   useEffect(() => pwaInstall.subscribe(setAvailable), []);
+  const [android] = useState(() => shouldOfferApp());
+  if (android) {
+    const label = t('下载安卓版');
+    return html`<a class=${`btn btn--secondary btn--${size}${square ? ' btn--square' : ''} ${cls}`.trim()}
+      href=${apkUrl()} download rel="noopener" title=${label} aria-label=${label}
+      data-testid="apk-install">${square ? null : label}</a>`;
+  }
   if (!available) return null;
   return html`<${Button} variant="secondary" size=${size} icon="homePlus" square=${square} class=${cls}
     title=${t('添加到桌面')} aria-label=${t('添加到桌面')}
@@ -390,13 +401,22 @@ export function installDeviceSupport(win = globalThis) {
   }
 
   // visible height (the URL bar of mobile browsers comes and goes): --sp-vh = 1 % of the real visible height
+  //
+  // 维护者 2026-11-17（安卓真机：点输入框弹出软键盘后，登录页左下角的「下载安卓版」按钮位移）：
+  // 软键盘不会改变布局视口，只压小 visualViewport —— 靠「两者差得多」来判定键盘弹起，
+  // 打上 html.sp-kb（css/screens/authGate.css 在这一档把左下角按钮组收起来，避免跳动与误触）。
+  const KB_MIN = 120;
   const setVh = () => {
     const h = win.visualViewport?.height || win.innerHeight || 0;
     if (h > 0) root.style.setProperty('--sp-vh', `${h / 100}px`);
+    const layout = win.innerHeight || 0;
+    const shrunk = !!win.visualViewport && layout > 0 && layout - h > KB_MIN;
+    root.classList.toggle('sp-kb', shrunk);
   };
   setVh();
   on(win, 'resize', setVh, { passive: true });
   on(win.visualViewport, 'resize', setVh, { passive: true });
+  on(win.visualViewport, 'scroll', setVh, { passive: true });
 
   // rotation: the new viewport size settles a few frames late on iOS → one more resize after it settles
   let rotTimer = 0;
@@ -454,8 +474,15 @@ export function installDeviceSupport(win = globalThis) {
   const pwaBtn = doc?.getElementById?.('rotate-hint-pwa');
   if (pwaBtn) {
     updateRotateHintPwaI18n(doc);
-    offs.push(pwaInstall.subscribe((available) => { pwaBtn.hidden = !available; }));
-    on(pwaBtn, 'click', () => { pwaInstall.request(); });
+    if (shouldOfferApp(win)) {
+      // 安卓：同一个按钮改成「下载安卓版」（APK 直链，不再是浏览器的安装提示）
+      pwaBtn.hidden = false;
+      pwaBtn.textContent = t('下载安卓版');
+      on(pwaBtn, 'click', () => { win.location.href = apkUrl(); });
+    } else {
+      offs.push(pwaInstall.subscribe((available) => { pwaBtn.hidden = !available; }));
+      on(pwaBtn, 'click', () => { pwaInstall.request(); });
+    }
   }
 
   installed = () => { for (const off of offs.splice(0)) { try { off(); } catch { /* ignore */ } } clearTimeout(rotTimer); installed = null; };

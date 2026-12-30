@@ -3,7 +3,7 @@
 // `diy` (docs/DATA.md §18), composed with shared/standIn.js composeUnitRecord into a record shaped like a data/chess.json
 // record, so normalizeChess, resolveLoadout / loadoutRecord and the detail card read it unchanged.
 //
-// The rules (research 0.2.0 §2; PRTS 卫戍协议, 卫戍协议：盟约 下半/PRTS盟约记录; the owner's decisions of 2026-10-05):
+// The rules (research 0.2.0 §2; PRTS Stronghold-Protocol, Stronghold-Protocol：盟约 下半/PRTS盟约记录; the owner's decisions of 2026-10-05):
 // - two slots per tier, 5 and 6: chess_char_5_diy1/2_a, chess_char_6_diy1/2_a, each with its `_b` elite twin (tier,
 //   price, merge of the slot: buy 4, sell 1);
 // - the picks of a tier: the owned 6★ outside the chess pool (`diy.ownedPool`: no preset operator, no collab) and the
@@ -285,4 +285,96 @@ export function validateDiyPicks(picks, { data, kitted = null } = { data: null }
     out[slotId] = c.pick;
   }
   return { ok: true, picks: out };
+}
+
+/** 自选编队按版本分键的旧存档兼容：老格式是「一张 picks 平表」，按默认版本对待。 */
+const LEGACY_DIY_SLUG = 'act2autochess';
+
+/**
+ * 分区里的「墓碑」键（维护者 2026-11-18）：某个版本的 bucket 里，`__cleared` 列出玩家**在本版显式清空**的槽位。
+ * 没有它就无法区分「没设过」和「设成了空」，于是清空会回退成默认版本那份 ——
+ * 玩家「清掉了自选，一刷新又回来了」，最后只能把第二期下半那一格也删掉才正常。
+ * 它不是一个槽位 id（槽位都是 `*_diy<N>_a`），`pickDiyFor` 返回前会把它剥掉。
+ */
+export const DIY_CLEARED = '__cleared';
+
+/**
+ * 取某个版本的自选编队 picks。
+ * `map` 有两种形态：新格式 `{ [slug]: picks }`，或旧格式的平表 picks（只有版本槽位，没有版本键）。
+ * @param {any} map @param {string} slug @returns {object|null}
+ */
+/**
+ * 取某个版本的自选编队 picks。
+ * `map` 有两种形态：新格式 `{ [slug]: picks }`，或旧格式的平表 picks（只有版本槽位，没有版本键）。
+ *
+ * **跨版本继承**（维护者 2026-11-16）：某个版本没配的槽位，回退默认版本（第二期下半）**同一槽位**的配置。
+ * 这样 `5_diy1` / `5_diy2` / `6_diy1` / `6_diy2` 这 4 个各版本都有的槽，配一次各版本都认；
+ * 而规程独有的 3~6 号槽只存在于规程那一格里，不会被默认版本影响。
+ *
+ * 注意：在**新版本里显式清空**某个共有槽位，会回退成默认版本的值（没有墓碑字段可区分
+ * 「没设过」和「设成了空」）。要彻底清空，把默认版本那一格也清掉。
+ *
+ * @param {any} map @param {string} slug @returns {object|null}
+ */
+export function pickDiyFor(map, slug) {
+  if (!map || typeof map !== 'object') return null;
+  const bucketOf = (s2) => {
+    if (!Object.prototype.hasOwnProperty.call(map, s2)) return null;
+    const v = map[s2];
+    return v && typeof v === 'object' ? v : null;
+  };
+  // 墓碑：本版显式清空过的槽位（见 DIY_CLEARED）。任何返回给下游的 picks 都不含它。
+  const strip = (m) => {
+    if (!m || typeof m !== 'object') return m;
+    const out = {};
+    for (const [k, v] of Object.entries(m)) if (k !== DIY_CLEARED) out[k] = v;
+    return out;
+  };
+  // ★ 旧格式（整张表就是 picks，键是 `5_diy1` 这种槽位）→ 它就是**默认版本**那一份。
+  //   必须放在「默认版本直接返回 own」之前：以前顺序反了，老存档读默认版本时 bucketOf('act2autochess')
+  //   找不到键就返回 null —— 玩家看到「选择自编」列表是空的、自选干员整局不出现
+  //   （玩家反馈 2026-11-16；老格式的 session.diy 会一直留到玩家下次保存）。
+  const isFlat = Object.keys(map).some((k) => /_diy\d+_?[ab]?$/.test(k));
+  if (isFlat) return strip(map);
+  const own = bucketOf(slug);
+  const base = bucketOf(LEGACY_DIY_SLUG);
+  const cleared = own && Array.isArray(own[DIY_CLEARED]) ? new Set(own[DIY_CLEARED]) : null;
+  /** 默认版本那份，去掉本版显式清空过的槽位。 */
+  const inherit = () => {
+    const b = strip(base);
+    if (!b || !cleared) return b;
+    for (const id of cleared) delete b[id];
+    return b;
+  };
+  if (!base) {
+    // 没有默认版本那一格：本版配过就用本版；只**有一个**版本配过时用它
+    // （配一次各版本都认；多出来的本版独有槽会被开局 checkDiyPicks 逐槽丢掉，不会整份被拒）。
+    // 否则这个玩家会「明明配过却是空列表」（玩家反馈 2026-11-16）。
+    const ownPicks = strip(own);
+    if (ownPicks && Object.keys(ownPicks).length) return ownPicks;
+    if (cleared) return ownPicks;                         // 本版配过并清空过 → 就按本版（空）
+    const keys = Object.keys(map).filter((k) => map[k] && typeof map[k] === 'object');
+    return keys.length === 1 ? strip(map[keys[0]]) : ownPicks;
+  }
+  // 默认版本自己就是回退源
+  if (slug === LEGACY_DIY_SLUG) return strip(base);
+  // ★ 本版「配过」（哪怕配成空）就不再回退 —— 这是「清空要生效」的关键。
+  if (!own) return strip(base);                           // 这一版还没配过 → 直接用默认版本那份
+  return { ...inherit(), ...strip(own) };                 // 逐槽合并：本版本设过的优先，清空的继承槽被剔掉
+}
+
+
+/**
+ * 把某个版本的自选编队写进分键表，返回**新对象**（不改原对象，服务端会对它 freeze）。
+ * @param {any} map @param {string} slug @param {object} picks @returns {object}
+ */
+export function storeDiyFor(map, slug, picks) {
+  const out = {};
+  if (map && typeof map === 'object') {
+    const isFlat = Object.keys(map).some((k) => /_diy\d+_?[ab]?$/.test(k));
+    if (isFlat) out[LEGACY_DIY_SLUG] = map;
+    else for (const [k, v] of Object.entries(map)) out[k] = v;
+  }
+  out[slug] = picks && typeof picks === 'object' ? picks : {};
+  return out;
 }

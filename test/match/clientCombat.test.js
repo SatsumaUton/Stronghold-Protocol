@@ -123,6 +123,30 @@ test('COMBAT: humans get their own spec (authoritative), bots are simulated by t
   m.dispose();
 });
 
+test('a client field that reports all resolved but never sends b.result is asked once, then taken over', () => {
+  // 2026-12-12 KUXB: node restart lost the b.result; m.public showed 598/598 resolved, done:false for minutes.
+  const h = makeMatch({ mode: 'coop', humans: 1, seed: 9110, fake: true, clientCombat: true, clients: false, script: () => ({ duration: 6 }) }).start();
+  const m = h.m;
+  h.toPrep(1);
+  m.handle('p_0', { t: 'g.ready', ready: true });
+  h.run(() => m.phase === PHASE.COMBAT);
+  const f = fields(h).find((x) => x.fieldId === 'n:p_0');
+  assert.equal(f.mode, 'client');
+  const before = h.sent.filter(([pid, x]) => pid === 'p_0' && x.t === 'b.start').length;
+  // the field's own authority reports the whole scheduled total, but the result never arrives
+  assert.deepEqual(m.handle('p_0', { t: 'b.progress', battleId: f.battleId, gt: 6, killed: 9, total: 9, leaks: 0, resolved: 9 }), { ok: true });
+  h.sched.advance(2600);
+  const resent = h.sent.filter(([pid, x]) => pid === 'p_0' && x.t === 'b.start').length;
+  assert.ok(resent > before, 'a second b.start asks the runner to redeliver its kept result');
+  assert.equal(f.done, false, 'still waiting for the actual result');
+  h.sched.advance(6500);
+  assert.ok(m.verifyStats.takeovers >= 1, 'no result after the resend → the server takes the field over');
+  assert.equal(f.mode, 'server');
+  h.sched.advance(1000);
+  assert.equal(f.done, true, 'the field finally completes instead of hanging');
+  m.dispose();
+});
+
 test('validation: implausible client results are rejected and replaced by the server\'s simulation', () => {
   const cases = [
     ['coins beyond the bounties', (r) => { for (const p of Object.values(r.perPlayer)) p.coins = 999; return r; }],
@@ -161,6 +185,15 @@ test('validation: implausible client results are rejected and replaced by the se
   assert.equal(bad((r) => { r.perPlayer.p.unitsEnd[0].hpPct = 2; }).reason, 'unit state');
   const noLayers = buildBattleSpec({ ...spec, kind: 'unite', flags: { layerGainsEnabled: false } });
   assert.equal(validateClientResult(noLayers, ok, {}).reason, 'layers disabled');
+  // 2026-12-12 KUXB: deep echo lifts the layer cap; its temporary ledger (hard max 1e4) must not be judged by the
+  // normal room's 8-per-kill + 200 bound (which rejected a legitimate high-layer board as 'temp layers').
+  const tempOk = JSON.parse(JSON.stringify(ok));
+  tempOk.perPlayer.p.layerGains = {};
+  tempOk.perPlayer.p.tempLayerGains = { yanShip: 9000 };
+  const echoSpec = { ...spec, flags: { layerGainsEnabled: true, layerCapOff: true } };
+  const gdMock = { bond: (id) => (id === 'yanShip' ? {} : null), chess: () => null, garrison: () => null, token: () => null, item: () => null };
+  assert.equal(validateClientResult(spec, tempOk, { gd: gdMock }).reason, 'temp layers', 'normal rooms keep the tight bound');
+  assert.equal(validateClientResult(echoSpec, tempOk, { gd: gdMock }).ok, true, 'echo accepts up to the temporary ledger cap');
   // a structurally broken payload never reaches the match (protocol validator)
   assert.notEqual(validateC2S({ t: 'b.result', battleId: 'x', result: { ...ok, perPlayer: {} } }), null);
   assert.notEqual(validateC2S({ t: 'b.result', battleId: 'x', result: { ...ok, reason: 'won' } }), null);
@@ -196,7 +229,7 @@ test('takeover: an authority that disconnects mid-combat loses its field; the se
 });
 
 test('takeover: a connected client that never reports is taken over at time limit + 15 s grace; departed players are settled at once', () => {
-  const h = makeMatch({ mode: 'coop', humans: 3, seed: 9106, captureFrames: false, clientCombat: true, instant: false, perPlayer: { p_2: { stall: true } } });
+  const h = makeMatch({ mode: 'coop', humans: 3, seed: 9106, captureFrames: false, clientCombat: true, instant: false, perPlayer: { p_2: { mute: true } } });
   h.autoHumans();
   const m = h.m;
   m.start();
@@ -222,17 +255,21 @@ test('takeover: a connected client that never reports is taken over at time limi
   m.dispose();
 });
 
-test('observing: no watching while the own battle runs; after it ends a teammate\'s spec + clock; eliminated players watch anything', () => {
+test('observing: a teammate\'s battle while the own one runs or after it ends (spec + clock); eliminated players watch anything', () => {
   const h = makeMatch({ mode: 'coop', humans: 3, seed: 9107, fake: true, clientCombat: true, instant: false, pace: 'paced',
     script: (b) => ({ duration: b.players.includes('p_0') ? 2 : 30 }) }).start();
   const m = h.m;
   h.toPrep(1);
   for (const pid of ['p_0', 'p_1', 'p_2']) m.handle(pid, { t: 'g.ready', ready: true });
   h.run(() => m.phase === PHASE.COMBAT);
-  // p_1 still fights: it may not look elsewhere
+  // 2026-11-07: p_1 still fights and may look at p_2 — its own battle keeps running in the browser (the runner advances
+  // every authoritative battle), so the server hands out the display replica like it does after the own battle ends
   assert.deepEqual(m.handle('p_1', { t: 'g.watch', fieldId: 'n:p_2' }), { ok: true });
-  assert.equal(h.lastTo('p_1','b.start').authoritative,false);
-  assert.equal(fields(h).find(f=>f.fieldId==='n:p_1').authority,'p_1');
+  const mid = h.lastTo('p_1', 'b.start');
+  assert.deepEqual([mid.fieldId, mid.watch, mid.authoritative], ['n:p_2', true, false]);
+  assert.equal(m.watchers.get('p_1'), 'n:p_2');
+  assert.deepEqual(m.handle('p_1', { t: 'g.watch', fieldId: 'n:p_1' }), { ok: true }, '返回战场');
+  assert.deepEqual([h.lastTo('p_1', 'b.start').fieldId, h.lastTo('p_1', 'b.start').watch], ['n:p_1', false]);
   h.run(() => fields(h).find((f) => f.fieldId === 'n:p_0').done);
   const target = fields(h).find((f) => f.fieldId === 'n:p_2');
   assert.equal(target.live, true);

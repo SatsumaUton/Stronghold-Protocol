@@ -6,6 +6,7 @@
 
 import { PHASE, ERR } from '../../../shared/constants.js';
 import { buildNormalWave, buildBossWave } from '../waves.js';
+import { echoWaveGrowth, ECHO_DEEP_FROM, echoDeepWaveShape, ECHO_LAST_ROUND } from './echo.js';
 import { pairPlayers, bossPairSalt } from '../finalAssault.js';
 import { createRng, deriveSeed } from '../../sim/rng.js';
 import { OK, fail, DELAYS, BAND_TURN_SECONDS } from './common.js';
@@ -134,16 +135,21 @@ export class MatchPhases {
     let order = this.order.map((p) => p.playerId);
     if (!this.isSolo) this.rngDraft.shuffle(order);
     order = this.humansFirst(order);
-    const skips = this.isSolo ? 0 : this.gd.bandDraft.skipsPerPlayer;
+    // 并发草稿（5–20 人大厅）：所有人同时选一次，没有「跳过」这个动作
+    const concurrent = this.concurrentDraft();
+    const skips = this.isSolo || concurrent ? 0 : this.gd.bandDraft.skipsPerPlayer;
     const untimed = this.soloUntimed;
     this.draft = {
       order, idx: 0, picks: {}, skipsLeft: Object.fromEntries(order.map((pid) => [pid, skips])), untimed, turnDeadline: 0,
       /** playerId → the strategy highlighted in the draft screen (g.bandFocus) */
       focus: new Map(),
+      ...(concurrent ? { concurrent: true } : {}),
     };
     this.setDeadline(0);
     this.startDraftTurn();
     this.markPublic();
+    // 断点续玩：选人开始是一个安全点（恢复回来从这个回合的第一手接着选）
+    this._checkpoint('band-draft');
   }
 
   /**
@@ -164,7 +170,7 @@ export class MatchPhases {
 
   draftTurn() {
     const d = this.draft;
-    if (!d) return null;
+    if (!d || d.concurrent) return null;   // 并发草稿没有「当前这一位」
     return d.order[d.idx] ?? null;
   }
 
@@ -173,6 +179,7 @@ export class MatchPhases {
 
   startDraftTurn() {
     const d = this.draft;
+    if (d.concurrent) { this._concurrentBandStep(); return; }
     this.cancel(this._turnTimer);
     this._turnTimer = null;
     if (this.test) this.setDeadline(0);
@@ -205,20 +212,83 @@ export class MatchPhases {
     this.markPublic();
   }
 
+  /**
+   * 5–20 人大厅的并发草稿：**所有座位同时各选一次**，整个阶段共用一个倒计时。
+   *
+   * 这是本服 0.3.3 之前的实现，升级上游时被整段丢掉（`Match.concurrentDraft()` 和
+   * `views.js` 的 `d.concurrent` 都还在，只有这里的执行逻辑没了），
+   * 于是大房间退回成「一个一个按顺序选」——玩家反馈的正是这个。
+   */
+  _concurrentBandStep() {
+    const d = this.draft;
+    if (d.done) return;
+    // 所有人都选完了：结束本阶段
+    if (d.order.every((pid) => d.picks[pid])) {
+      d.done = true;
+      this.cancel(this._turnTimer);
+      this._turnTimer = null;
+      d.turnDeadline = 0;
+      this.setDeadline(0);
+      this.later(0, () => this.finishBandDraft(false));
+      this.markPublic();
+      return;
+    }
+    // 第一次进入：起一个覆盖整个阶段的倒计时
+    if (!d.armed) {
+      d.armed = true;
+      const token = ++this._turnToken;
+      if (!d.untimed) {
+        const ms = this.bandTurnMs();
+        d.turnDeadline = this.sched.now() + ms;
+        this.deadline = d.turnDeadline;
+        // 超时：所有还没选的人各自按 timeoutBand 兜底（高亮的策略优先，否则默认且尽量不重复）
+        const expire = () => {
+          if (this.phase !== PHASE.BAND_DRAFT || token !== this._turnToken || this.draft !== d) return;
+          for (const pid of d.order) if (!d.picks[pid] && this.players.get(pid)) this._applyBand(this.players.get(pid), this.timeoutBand(pid));
+        };
+        if (this.test) { this.setDeadline(ms / 1000 / (this.timerScale || 1), expire); d.turnDeadline = this.deadline; }
+        else this._turnTimer = this.later(ms, expire);
+      } else {
+        d.turnDeadline = 0;
+        this.setDeadline(0);
+      }
+    }
+    // 让还在等的 AI / 托管座位立刻出手（真人不受影响，各选各的）
+    const deciding = d.order.filter((pid) => !d.picks[pid]).map((pid) => this.players.get(pid));
+    const humansDeciding = deciding.some((p) => p && !p.isBot);
+    for (const ps of deciding) {
+      if (ps && ps.botControlled && (!this.aiPicksLast || !ps.isBot || !humansDeciding)) this.scheduleBandBot(ps);
+    }
+    this.markPublic();
+  }
+
   /** An AI seat's (or an AI 托管 seat's) turn: it picks at once (user playtest #4 item 4 — nobody waits on the AI). */
-  scheduleBandBot() {
+  scheduleBandBot(target = null) {
     const token = this._turnToken;
+    const d = this.draft;
+    // 并发草稿：每个座位只排一次（避免重复排队）
+    if (d?.concurrent) {
+      if (!target || d.botQueued?.has(target.playerId)) return;
+      (d.botQueued ||= new Set()).add(target.playerId);
+    }
     this.later(0, () => {
-      if (this.phase !== PHASE.BAND_DRAFT || token !== this._turnToken) return;
-      const ps = this.players.get(this.draftTurn());
+      if (d?.concurrent) d.botQueued.delete(target.playerId);
+      if (this.phase !== PHASE.BAND_DRAFT || token !== this._turnToken || this.draft !== d) return;
+      const ps = d.concurrent ? target : this.players.get(this.draftTurn());
       if (!ps || !ps.botControlled) return;
+      if (d.picks[ps.playerId]) return;
+      // 房主给这个 AI 座位指定了策略（room.setBotBand）：它直接拿那个，
+      // 而且该策略一直为它保留着（见 bandTaken / reservedBands），所以此刻仍然可选。
+      const own = this.designatedBand(ps);
+      if (own) { this._applyBand(ps, own, { dedupe: true }); return; }
       // a co-op seat gone before its pick has no game of its own to play: whatever strategy plays the AI seats, it drafts
       // by the team's rule (botPickBand's departedWeight: Touch while nobody else holds it, never 歌利亚; §37.65)
       const bot = !this.isSolo && ps.alive === false ? LEGACY_BOT : this.botFor(ps);
       const fallback = () => {
-        // a strategy a teammate already took is not selectable (队友已选): the bot re-draws, else the first free one
-        let id = bot.pickBand(this, ps);
-        for (let k = 0; k < 8 && this.bandTaken(id, ps.playerId); k++) id = bot.pickBand(this, ps);
+        // a strategy a teammate already took is not selectable (队友已选): the bot re-draws, else the first free one.
+        // 「允许重复选择策略」开着时 bandTaken 恒为 false，AI 就按自己的意愿挑（可能与人重复）—— 与本服原始设计一致。
+          let id = bot.pickBand(this, ps);
+          for (let k = 0; k < 8 && this.bandTaken(id, ps.playerId); k++) id = bot.pickBand(this, ps);
         if (this.bandTaken(id, ps.playerId)) id = this.gd.bandIds().find((b) => !this.bandTaken(b, ps.playerId)) || id;
         this._applyBand(ps, id, { dedupe: true });
       };
@@ -236,17 +306,46 @@ export class MatchPhases {
    * see timeoutBand / defaultBand.
    */
   bandTaken(bandId, playerId) {
+    if (this.allowRepeat) return false;
     const picks = this.draft?.picks || {};
     for (const [pid, id] of Object.entries(picks)) if (pid !== playerId && id === bandId) return true;
+    // 房主给别的 AI 座位指定的策略（room.setBotBand）也算「已被占」，
+    // 直到那个座位真的选走它为止 —— 否则玩家能抢先选掉，指定就落空了。
+    for (const [pid, id] of this.botBands || []) if (pid !== playerId && id === bandId && !picks[pid]) return true;
     return false;
   }
 
   /**
-   * The strategy an automatic assignment gives `playerId` (a timed-out turn without a usable highlight, timeoutBand; a
-   * seat still to pick when finishBandDraft ends the draft): the official default 「华法琳」 (bandDraft.timeoutBandId)
-   * while no teammate holds it, else the first strategy of the mode (sortId order, gd.bandIds) that nobody else picked —
-   * never a duplicate (队友已选; the client shows the same choice: public/js/screens/bandDraft.js timeoutBand). Solo drafts
-   * have no teammates, so it is always the default.
+   * The designated strategies still held (room.setBotBand): bandId → the AI seat's playerId, for every AI seat that has
+   * not picked yet; {} when repeats are allowed (「允许重复选择策略」). m.public draft.reserved.
+   * 客户端用它把「已经指定给某个 AI」的策略标出来，不让玩家误以为可以选。
+   * @returns {Record<string, string>}
+   */
+  reservedBands() {
+    const out = {};
+    if (this.allowRepeat) return out;
+    const picks = this.draft?.picks || {};
+    for (const [pid, id] of this.botBands || []) if (!picks[pid]) out[id] = pid;
+    return out;
+  }
+
+  /**
+   * The strategy the host designated for this AI seat (room.setBotBand) while it can take it — allowed by the mode and
+   * held by nobody else —, else null (the seat picks as without the option).
+   * @param {any} ps
+   * @returns {string | null}
+   */
+  designatedBand(ps) {
+    const id = ps && this.botBands?.get(ps.playerId);
+    return id && this.gd.bandAllowed(id) && !this.bandTaken(id, ps.playerId) ? id : null;
+  }
+
+  /**
+   * The strategy an automatic assignment gives `playerId` (a departing seat; a timed-out turn without a usable
+   * highlight, timeoutBand): the official default 「华法琳」 (bandDraft.timeoutBandId) while no teammate holds it, else the
+   * first strategy of the mode (sortId order, gd.bandIds) that nobody else picked — never a duplicate (队友已选; the
+   * client shows the same choice: public/js/screens/bandDraft.js timeoutBand). Solo drafts have no teammates, so it is
+   * always the default.
    * @param {string} playerId
    */
   defaultBand(playerId) {
@@ -263,6 +362,8 @@ export class MatchPhases {
    */
   timeoutBand(playerId) {
     const f = this.draft && this.draft.focus instanceof Map ? this.draft.focus.get(playerId) : null;
+    // 玩家高亮的这个就是他想要的：allowRepeat 下允许它和队友重复（不算「自动」），
+    // 没高亮才退到 defaultBand，那里才会去重。
     if (typeof f === 'string' && this.gd.bandAllowed(f) && !this.bandTaken(f, playerId)) return f;
     return this.defaultBand(playerId);
   }
@@ -285,7 +386,8 @@ export class MatchPhases {
   pickBand(ps, bandId) {
     if (this.phase !== PHASE.BAND_DRAFT || !this.draft) return fail(ERR.WRONG_PHASE);
     if (this.draft.picks[ps.playerId]) return fail(ERR.ALREADY);
-    if (this.draftTurn() !== ps.playerId) return fail(ERR.NOT_YOUR_TURN);
+    // 并发草稿里人人都是「当前位」，没有轮次限制
+    if (!this.draft.concurrent && this.draftTurn() !== ps.playerId) return fail(ERR.NOT_YOUR_TURN);
     if (typeof bandId !== 'string' || !this.gd.bandAllowed(bandId)) return fail(ERR.BAD_TARGET);
     if (this.bandTaken(bandId, ps.playerId)) return fail(ERR.BAD_TARGET, '队友已选'); // i18n-ignore: developer detail (players see ERR_TEXT)
     this._applyBand(ps, bandId);
@@ -296,6 +398,8 @@ export class MatchPhases {
     const d = this.draft;
     if (!d || !ps || d.picks[ps.playerId]) return;
     let id = this.gd.bandAllowed(bandId) ? bandId : this.defaultBand(ps.playerId);
+    // dedupe 只出现在自动分配路径上（超时 / 掉线托管）：避开队友已选的，给玩家一个有区分度的兜底。
+    // allowRepeat 打开时 bandTaken 恒为 false，所以这里自然不生效。
     if (dedupe && this.bandTaken(id, ps.playerId)) id = this.gd.bandIds().find((b) => !this.bandTaken(b, ps.playerId)) || id;
     d.picks[ps.playerId] = id;
     ps.bandId = id;
@@ -312,6 +416,8 @@ export class MatchPhases {
     const d = this.draft;
     if (this.isSolo) return fail(ERR.WRONG_PHASE, 'no skip in solo');
     if (d.picks[ps.playerId]) return fail(ERR.ALREADY);
+    // 并发草稿没有「跳过」：没有人排在后面等你让位
+    if (d.concurrent) return fail(ERR.WRONG_PHASE, 'no skip in a concurrent draft');
     if (this.draftTurn() !== ps.playerId) return fail(ERR.NOT_YOUR_TURN);
     if (!(d.skipsLeft[ps.playerId] > 0)) return fail(ERR.ALREADY, 'no skip left');
     if (d.order.length - d.idx <= 1) return fail(ERR.BAD_TARGET, 'nobody to pass to');
@@ -497,17 +603,125 @@ export class MatchPhases {
     this.wave = null;
     this.bossWaves = null;
     this.bossPairsRound = null;
+    // 「深渊回响」的返场 boss（25 / 35 / 45…）打完之后必须把 boss 战的**团队血池**复位
+    // （维护者 2026-11-05 实测：67 层队友死亡救不了，界面提示「本局模拟已经结束，无法救援」）。
+    // teamLp 一旦残留成数字，`revivalWindowOpen()`、settle 的 canRescue、`_revivalDeathReason()`
+    // 都会一直按「boss 战」处理 —— 原版只打一次 boss 所以从来没暴露，深潜的 boss 回合会反复出现。
+    // 例外：R14 → R15 的隐藏核心沿用上一场的 teamLp（startFinalAssault(true) 不重新开池）。
+    if (this.teamLp != null && r !== this.gd.hiddenRound) this.teamLp = null;
     const alive = this.alivePlayers();
     // the round's enemies (shared composition, generated now so the prep preview is exact). Planned BEFORE the players'
     // round start: its recompute() checks the board on the field the player deploys on this round (deployFieldOf reads
     // the boss pairing), so R14 → R15 never re-checks a boss-field board against the normal field (user playtest #5
     // item 7). rngWaves is used only here, so the order leaves every random stream unchanged.
-    const isBoss = r === this.gd.bossRound || r === this.gd.hiddenRound;
+    // 「深渊回响」: a dive round is never a boss round — the line below would otherwise hit R15 for a team that never
+    // reached the hidden core (boss map and boss wave with no boss on the field, DESIGN-ABYSS.md「深潜的回合语义」) —
+    // and its wave template comes from the cycling data round while its enemy scaling stays on the display round.
+    const dive = this._echoDiveRound(r);
+    // 深潜的固定节点（R20 / R25 / R30 / R35…）放**强化 boss 返场**；其余深潜回合一律普通战场
+    const echoBoss = dive && (this._echoBossReturn(r) || this._echoHiddenBossRound(r));
+    const isBoss = echoBoss || (!dive && (r === this.gd.bossRound || r === this.gd.hiddenRound));
+    // 排异到期要在**每一层**都检查（boss 层不走 _echoRefreshCurses，2026-11-05 实测漏掉）
+    if (dive) {
+      const dd = this._echoDepth(r);
+      if (typeof this._echoExpireBondBans === 'function') this._echoExpireBondBans(dd);
+      if (typeof this._echoExpireDeployBans === 'function') this._echoExpireDeployBans(dd);
+    }
     if (isBoss) {
+      // 特殊回合的入场播报（2026-11-05）：boss 返场 / 隐藏核心也要在**准备阶段**告诉玩家
+      if (dive) this._echoAnnounceRoundKind(r);
       this._planBossWaves();
+    } else if (dive) {
+      // 深潜：波次模板查循环的数据回合，缩放仍按显示回合（见 buildNormalWave 的 dataRound）；
+      // 怪种组合从模板库抽（每回合 10 套变体随机一套），精英每 3 个深潜回合一次。
+      // 诅咒「滞重」（timeMul 0.9）：本回合时限乘系数；「蜂拥」（budgetMul）加厚出怪预算。
+      // 先刷新本回合的诅咒（固定回合 + 随机回合诅咒），后面的波次/时限都吃它。
+      this._echoRefreshCurses(r);
+      const curseFx = this._echoCurseFx();
+      const echoTimeMul = curseFx.timeMul;
+      const deepWave = this._echoDepth(r) >= ECHO_DEEP_FROM;
+      // 2026-12-11（服主：怪变多后时间要够出完 + 打得完）：按**原版最后一关**的节奏
+      // 230 秒 / 69 只 = 3.333 秒/只 给时间；旧的 230/112（≈2.05 秒/只）在深层不够。
+      // 「蜂拥」等诅咒会把只数乘大，时限跟着实际只数走，不能只按基础 shape 算。
+      const echoUnitMul = Number(curseFx.budgetMul) > 0 ? Number(curseFx.budgetMul) : 1;
+      const echoUnits = Math.round(echoDeepWaveShape(this._echoDepth(r)).units * echoUnitMul);
+      const echoBaseLimit = deepWave
+        ? Math.round((230 / 69) * echoUnits)
+        : this.gd.combatTimeLimit(this._echoDataRound(r));
+      this.wave = this._echoChallengeBoost(buildNormalWave(this.gd, this.rngWaves, this.factions, r, {
+        dataRound: this._echoDataRound(r),
+        // 1–15 层：以原版同回合的形状为底，再乘 echoWaveGrowth（小系数加码）。旋钮在 echo.js 的 ECHO_EARLY_GROWTH。
+        // 16 层以后这两项不再决定只数（由 echoWaves 的 echoDeepWaveShape 按深度设计），只保留给
+        // echoGrowth > 1 的判据与预算参数。
+        // 1-15 层：走原版生成机制（buildNormalWave + 预生成的 pick），不进 echoRandomWave
+        ...(this._echoDepth(r) <= 15
+          ? { pick: this._echoPickVariant(this._echoDataRound(r)) }
+          : { echoGrowth: echoWaveGrowth(this._echoDepth(r)), echoShapeScale: echoWaveGrowth(this._echoDepth(r)) }),
+        // 「蜂拥」：深层只数按深度设计（echoDeepWaveShape），用单独的乘数加厚
+        echoUnitMul: curseFx.budgetMul,
+        echoDepth: this._echoDepth(r),
+        echoPoolRound: Math.max(1, (this.gd.bossRound || 14) - 1),
+        // 池子分档（维护者 2026-11-04）：1–15 层用「原版该回合的模板变体」；
+        // 16 层以后走全敌人表（含跨版本并入的怪），只数仍由 echoDeepWaveShape 按深度设计。
+        // 全表池子（含跨版本）：低层由血量闸控制强度
+        // ★ 2026-12-07（维护者）：模板按**对应回合**取（横向汇总同一回合的跨版本变体），
+        //   不跨回合混抽。1–13 层（以及 16 层以后循环到的数据回合 1–13）都用该回合自己的模板；
+        //   全局种子（全敌人表随机组合）不再覆盖回合模板 —— 否则第 N 层抽到的其实是 1–13 回合的随机混合，
+        //   看起来像「没有回合对齐」。
+        // ★ 2026-12-10（玩家：后面出怪重复）：回合模板的怪种是固定的（同回合变体只改数量），
+        //   只留它会让 16 层以后整段只有 2–6 种怪。所以**深层**把全表种子模板也作为候选并入
+        //   （`echoSkipSeeds: !deepWave`），回合模板仍是候选之一，且 1–15 层不受影响
+        //   （它们根本不进 echoRandomWave）。
+        echoPoolAll: deepWave,
+        echoPoolRoundOnly: false,
+        echoTemplates: true,
+        echoTemplatesAny: false,
+        echoSkipSeeds: !deepWave,
+        // 16 层以后两个出怪点都要用（维护者 2026-11-05）
+        echoAllRoutes: deepWave,
+        // 16 层以后每层的规模按深度设计（echoWaves.echoDeepWaveShape），时限也固定成最后一关的时长，
+        // 免得轮回到数据回合 1 时只有 90 秒却要放 110 只（维护者 2026-11-04 §6）。
+        // 1–15 层不传：它们仍用原版同回合的时限。
+        // 16 层以后：时限按**原版最后一关的比例**随出怪量增长（原版 R13 = 230 秒 / 69 只），
+        // 而不是固定 230 秒 —— 怪变多了，时间也要跟着多（维护者 2026-11-05；2026-12-11 改为 230/69，
+        // 保证 1239 只的 231 层拿到约 4130 秒；同场最多 240 只（清掉再出），剩下的在队列里等。
+        ...(deepWave || echoTimeMul !== 1
+          ? { echoTimeLimitSec: Math.max(30, Math.round(echoBaseLimit * echoTimeMul)) }
+          : {}),
+        // 按钱出怪：用存活玩家的平均资金作为这一波的强度基准（维护者 2026-11-04）
+        echoFunds: alive.length
+          ? alive.reduce((sum, ps) => sum + (Number(ps.funds) || 0), 0) / alive.length
+          : 0,
+        echoElite: this._echoEliteCount(r),
+        // 挑战关（深度 5 / 10）：不出 boss，换成更强的精英
+        echoChallenge: this._echoChallengeRound(r),
+      }), r);
     } else {
       this.wave = buildNormalWave(this.gd, this.rngWaves, this.factions, r);
     }
+    // 深潜：频次怪降血（普通波与 boss 返场都吃，维护者 2026-11-05）
+    if (dive && typeof this._echoSanitizeSpawns === 'function') this._echoSanitizeSpawns(this.wave);
+    // 飞行怪不能沿「起点→终点」直线穿场（维护者 2026-11-05）
+    if (dive && typeof this._echoFixFlyRoutes === 'function') this._echoFixFlyRoutes(this.wave);
+    if (dive && typeof this._echoTuneHitCount === 'function') this._echoTuneHitCount(this.wave);
+    // the dive's erosion words of this round (null on every other round, and on every other room)
+    this._echoRollWords(r);
+    // 「深渊回响」的祝福三选一：深潜里每 5 个回合开一次（echoBlessing.js；普通房间直接返回 null）
+    // 先自愈一次「持有数超过上限」的存档状态（维护者 2026-11-09）：重连读档 / 诅咒或名额从别处变化之后，
+    // 超出上限的祝福不会自己消失，也不能由服务端替玩家丢 —— 开一次「舍弃一个」面板交还给玩家。
+    if (typeof this._echoHealBlessingCap === 'function') this._echoHealBlessingCap();
+    this._echoMaybeOfferBlessing(r);
+    // 深潜的悬赏：每 5 个深潜回合一次，目标从**刚生成的波次**里现抽（echoBounty.js）
+    this._echoMaybeGrantBounty(r);
+    // 深潜的免费刷新上限（只在深潜里裁；普通房间不动）
+    this._echoClampFreeRefreshes();
+    // 深潜补给（16 层起）：每层给每名玩家一次个人三选一
+    if (typeof this._echoOpenSupply === 'function') this._echoOpenSupply();
+    // 「盟约投影」（16 层起每 10 层一次的三选一，2026-11-07 起每人各自选）：与补给/祝福串行，面板一次只弹一个
+    if (typeof this._echoOpenProjection === 'function') this._echoOpenProjection();
+    // 深层后期操作（2026-12-27）：深渊抉择 / 悬赏合同 / 深渊工坊 / 祝福融合 / 符文清理
+    if (typeof this._echoLateOnRoundStart === 'function') this._echoLateOnRoundStart(r);
+    this._echoMaybeLootRefresh(r);
     for (const ps of alive) ps.startRound(r);
     for (const ps of alive) this.dispatch(ps, 'onRoundStart', { round: r });
     // an eliminated player's pending 信标 gift still goes to its teammate (effects flagged afterElimination; GitHub #86)
@@ -518,6 +732,12 @@ export class MatchPhases {
     for (const ps of alive) ps.recompute();
     this.setDeadline(DELAYS.ROUND_START / 1000, () => this.afterRoundStart(), { silent: this.soloUntimed });
     this.markPublic();
+    // 断点续玩：上一回合的结算（完美连胜 / 完美对战 / 伤害与金币等 stats）在这之前已经写进每个玩家，
+    // 这里是第一个安全点（ROUND_START，canSnapshot 认这个阶段），立刻存一份：
+    //   * 崩溃 / 重启发生在结算之后、下一个 10 秒定时存档之前时，读档回到「下一回合开始」，
+    //     而不是回到这回合开战前、再重打一遍 —— 玩家刚拿到的「连续完美对战」标记不会在读档后少一截；
+    //   * 战斗途中崩溃仍是「备战结束」的那份（更早、且带 replay），不受影响。
+    this._checkpoint('round-start');
     // eliminated humans and spectator seats scout the board of the player they follow through the round's prep, not
     // their own empty board (community report of 2026-10-06, item 56; MatchWatch._followScout)
     for (const ps of this._viewers()) this._followScout(ps);
@@ -526,8 +746,18 @@ export class MatchPhases {
   /** The round's pairs and their templates, generated before the prep preview / board validation. */
   _planBossWaves() {
     const r = this.round;
-    const hidden = r === this.gd.hiddenRound && r !== this.gd.bossRound;
-    const bossId = hidden ? this.hiddenBossId : this.bossId;
+    // 深潜的 boss 返场（深度 5 / 10 / 15 / 25…）：这些回合没有自己的 roundCfg（数据表只到 15），
+    // 模板借 `_echoBossTemplateRound()`（旧入口=深潜起点−1；从第 1 回合就深潜时=官方最后一关），
+    // ⚠ 缩放**不再按深度递增**：维护者 2026-11-05 要求 boss 血量用官方最后一关的原始值，
+    // 深潜 25/35/45 的返场 boss 与 R15 的 boss 同一套血量（否则深层 boss 变成打不动的墙）。
+    const cfgRound = this._echoDiveRound(r) ? this._echoBossTemplateRound() : null;
+    const eff = cfgRound ?? r;
+    const hidden = eff === this.gd.hiddenRound && eff !== this.gd.bossRound;
+    // 深潜：隐藏核心层用 hiddenBossId，返场层用随机 boss（含隐秘核心那只），其余用 R14 的 boss；
+    // 普通房间沿用原来的判定。波次 / 共享血池 / 准备面板三处必须是同一个 id，所以统一走 _echoBossIdFor。
+    const bossId = this.echoVariant === 'deepecho'
+      ? this._echoBossIdFor(r)
+      : (hidden ? this.hiddenBossId : this.bossId);
     // Pairing uses an independent seeded draw, consuming no shop, wave, draft or battle randomness. The Hidden Core
     // draws its pairs and sides anew (GitHub #845: the official R15 of BV1VCXyBjEN1 p1 pairs 1-2 / 3-4 after an R14 of
     // 1-4 / 2-3; DESIGN §35.27, superseding §30.12's kept partners) from a stream of its own, so the Final Assault's
@@ -540,8 +770,14 @@ export class MatchPhases {
     this.bossPairsRound = r;
     this.bossWaves = groups.map((g) => ({
       players: g.map((p) => p.playerId),
-      wave: buildBossWave(this.gd, this.rngWaves, this.factions, r, { bossId, solo: this.isSolo || g.length === 1 }),
+      // 深潜的返场 boss：用 boss 专用曲线（_echoBossScale，随深度递增；与共享血池同源）
+      wave: buildBossWave(this.gd, this.rngWaves, this.factions, r, { ...(this.echoVariant === 'deepecho' && this._echoDepth(r) > ECHO_LAST_ROUND ? { scale: this._echoBossScale(r) } : {}), bossId, solo: this.isSolo || g.length === 1, cfgRound }),
     }));
+    // 深潜的首领 / 隐藏核心波次也要过飞行路线兜底：原版隐藏核心模板里 enemy_9014/9015 的路线没有航点，
+    // 以前只对普通 this.wave 调 _echoFixFlyRoutes，bossWaves 里的飞行单位会沿起点→终点直线穿场。
+    if (this.echoVariant === 'deepecho' && typeof this._echoFixFlyRoutes === 'function') {
+      for (const g of this.bossWaves) if (g && g.wave) this._echoFixFlyRoutes(g.wave);
+    }
   }
 
   afterRoundStart() {
@@ -553,6 +789,12 @@ export class MatchPhases {
     // The official round start and its draw/draft finish first; only entering prep waits.
     this.sp = null;
     const step = () => this.enterPrep();
+    // ★ 2026-11-29（维护者：16 层引导要「多人模式下所有人都点确认才继续，且不会卡住玩家」）：
+    //   深潜 16 层的引导本身也是一个**阻塞窗口**：所有人点完才进 prep（= 才开始计时）。
+    //   它排在普通 offer 之前，所以看到的顺序是「引导 → 其它窗口 → 备战」。
+    //   15 秒超时自动收（_offerDeadline → _offerDefault），掉线/挂机的座位由 offersChanged 兜底 ——
+    //   任何一个环节都不会留下「有人没点、全队永远卡住」的状态。
+    if (this._echoOpenDeepGuide() === 'open') { this._offerResume = step; return; }
     if (this.openOfferWindow('prep', this.round) !== 'open') { step(); return; }
     this._offerResume = step;
   }

@@ -332,6 +332,27 @@ for (const [bossId, hidden] of [['boss_1', false], ['boss_5', false], ['boss_8',
   });
 }
 
+test('深渊回响 限伤封顶：超限一击按 limit 结算（hitLimitClamp），官方模式仍然整次取消', () => {
+  const pool = new SharedBossPool(gd.boss('boss_1').bloodPoint.HARD);
+  const { b } = realBossField('boss_1', false, pool);
+  const L = b.enemies.find((e) => e.alive && e.isBoss);
+  assert.ok(L, 'the leader spawned');
+  // 官方（无 clamp）：整次取消
+  const before0 = pool.hp;
+  assert.equal(b.dealDamage(null, L, { amount: LIMIT * 2, type: 'true', ignoreSleep: true }), 0);
+  assert.equal(pool.hp, before0);
+  // 深渊回响：超过 limit 的一击不取消，按 limit 结算
+  b.flags.hitLimitMul = 3;
+  b.flags.hitLimitClamp = true;
+  const before1 = pool.hp;
+  assert.equal(b.dealDamage(null, L, { amount: LIMIT * 10, type: 'true', ignoreSleep: true }), LIMIT * 3);
+  assert.equal(pool.hp, before1 - LIMIT * 3);
+  // 低于 limit 的一击原样通过
+  const before2 = pool.hp;
+  assert.equal(b.dealDamage(null, L, { amount: LIMIT * 2, type: 'true', ignoreSleep: true }), LIMIT * 2);
+  assert.equal(pool.hp, before2 - LIMIT * 2);
+});
+
 test('限伤 vs the real leader defences [ASSUMED order]: 阿利斯泰尔\'s 5000 vest barrier stays under a cancelled hit; both native barrier and count shield are preserved by the pre-injury cap', () => {
   // boss_6: the kit's own 莫非王土 animates a shield equipment lying on the field → the `boss:vest` HP shield (5000)
   const pool6 = new SharedBossPool(gd.boss('boss_6').bloodPoint.HARD);

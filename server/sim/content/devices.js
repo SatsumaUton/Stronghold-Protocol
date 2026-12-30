@@ -62,6 +62,39 @@ const BUFF = { 1: 'terrain:mire', 2: 'terrain:smog', 3: 'terrain:deepsea', 4: 't
 const AIRFLOW = 'terrain:airflow';
 const CRATE_KEY = 'trap_1105_accrate';
 const TURRET_KEY = 'trap_1104_aclasert';
+/**
+ * “双眼皮” turret template for maps that have no `trap_1104_aclasert` stage devices (2026-12-28：全部版本的地图并进深潜后，
+ * 规程的 10 张图原本没有这个设备条目，第一期的「机械援助」策略在这些图上以前一只炮台都出不来）。值与
+ * data/stages.json 的 `trap_1104_aclasert` 记录一致；四个别名按普通 / 联防 / 首领半场覆盖（和官方地图的四个隐藏槽位
+ * 同一套坐标，spawnTurret 仍按当前 battlefield 的 rect 过滤射程并找最近的可放格）。仅当地图本身没有任何炮台设备时使用。
+ */
+const TURRET_STATS = Object.freeze({ maxHp: 3000, atk: 900, def: 200, res: 0, bat: 4, aspd: 100, blockCnt: 0 });
+const TURRET_SKILL = Object.freeze({
+  skillId: 'sktok_aclasert', name: '“双眼皮”', level: 1,
+  desc: '根据当前层数最高的盟约获得强化：每层盟约层数使自身攻击速度+1，攻击额外附带造成0.1%脆弱，持续2秒（至多300层）',
+  bb: { attack_speed_per_stack: 1, damage_scale_per_stack: 0.001, max_attack_speed: 300, max_damage_scale: 1.3 },
+  bbStr: {},
+});
+const tileRect = (r0, r1, c0, c1) => {
+  const out = [];
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) out.push([r, c]);
+  return out;
+};
+const TURRET_FALLBACKS = Object.freeze([
+  { alias: 'trap_1104_aclasert#1', pos: [8, 9], dir: 'UP', rangeTiles: tileRect(8, 12, 8, 10) },
+  { alias: 'trap_1104_aclasert#2', pos: [8, 17], dir: 'UP', rangeTiles: tileRect(8, 12, 16, 18) },
+  { alias: 'trap_1104_aclasert#3', pos: [6, 8], dir: 'DOWN', rangeTiles: tileRect(2, 6, 7, 9) },
+  { alias: 'trap_1104_aclasert#4', pos: [6, 12], dir: 'DOWN', rangeTiles: tileRect(2,6,11,13) },
+]);
+function syntheticTurretDevices() {
+  return TURRET_FALLBACKS.map((t) => {
+    const raw = {
+      key: TURRET_KEY, name: '“双眼皮”', alias: t.alias, pos: t.pos.slice(), dir: t.dir, hidden: true, active: false,
+      role: 'turret', stats: TURRET_STATS, rangeTiles: t.rangeTiles, skill: TURRET_SKILL, desc: null,
+    };
+    return { key: TURRET_KEY, name: raw.name, row: t.pos[0], col: t.pos[1], dir: t.dir, hidden: true, active: false, role: 'turret', stats: TURRET_STATS, raw };
+  });
+}
 /** tile_speedup success-branch professions (buff template). DEVICE is not in the list. */
 const SPEEDUP_PROFESSIONS = new Set(['PIONEER', 'WARRIOR', 'TANK', 'SNIPER', 'CASTER', 'MEDIC', 'SUPPORT', 'SPECIAL', 'TOKEN']);
 /** Research 05 §2.3 values, used only when a stage has no `special` block / device blackboard. */
@@ -579,7 +612,11 @@ export function install(battle) {
   }
   STATE.set(battle, st);
   installSaltCannons(battle, d => isActive(battle, st, d));
-  const devices = battle.stage?.devices || [];
+  const stageDevices = Array.isArray(battle.stage?.devices) ? battle.stage.devices : [];
+  // 没有炮台条目的地图（规程全版本地图池）补一套虚拟炮台槽位，让「机械援助」在任何地图都能生效
+  const devices = stageDevices.some((d) => d && (d.key === TURRET_KEY || d.role === 'turret'))
+    ? stageDevices
+    : [...stageDevices, ...syntheticTurretDevices()];
   buildTerrain(battle, st); // grid, stage `special` and overrides are known at construction
   ensureTick(battle, st);
 

@@ -1,5 +1,5 @@
 // Local import panel in resource management. Unmounting cancels imports; stored bytes remain.
-import { useEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Button, ProgressBar, confirmDialog } from './components.js';
 import { assetImport } from '../assetPack.js';
 import { askPersistStorage, clearImportedAssets, countImportedFiles, importSupport, storageEstimate } from '../assetCache.js';
@@ -14,6 +14,7 @@ function importStatus(state) {
   if (state.phase === 'cancelled') return t('导入已取消');
   if (state.phase === 'error' && state.error === 'bad-zip') return t('素材包不是有效的 zip。');
   if (state.phase === 'error' && state.error === 'manifest') return t('无法读取素材清单，导入已停止。');
+  if (state.phase === 'error' && state.error === 'quota') return t('浏览器存储空间不足，导入已停下（已导入的素材仍然可用）。');
   if (state.phase === 'error') return t('导入失败。');
   return '';
 }
@@ -107,6 +108,8 @@ export function AssetImportPanel() {
     const input = event.currentTarget;
     const files = [...(input.files || [])].map((file) => ({
       path: file.webkitRelativePath || file.name,
+      // size 让 assetPack 能在写入前预检浏览器存储配额（移动端越配额会被系统直接杀掉页面）
+      size: file.size,
       read: async () => new Uint8Array(await file.arrayBuffer()),
     }));
     input.value = '';
@@ -203,6 +206,7 @@ export function AssetImportPanel() {
         accepted: imported.accepted, rejected: imported.rejected, skipped: imported.skipped, failed: imported.failed,
       })}</p>` : null}
       ${imported.unsupported > 0 ? html`<p class="t-lo">${t('其中 {n} 个因压缩方式不支持被跳过', { n: imported.unsupported })}</p>` : null}
+      ${!importBusy && imported.accepted > 0 ? html`<p class="t-lo">${t('导入完成后请刷新页面，素材缓存才会对游戏生效。')}</p>` : null}
       ${storeInfo && storeInfo.usage != null ? html`<p class="t-lo">${t('已缓存 {count} 个文件，浏览器存储约 {size} MB。', {
         count: storeInfo.count, size: (storeInfo.usage / 1048576).toFixed(1),
       })}</p>` : null}

@@ -126,17 +126,11 @@ export class PlayerPlacement {
   }
 
   /**
-   * Summons whose final tile is illegal go back onto their stack — outside the owner's placement range, or on a tile
-   * the summon cannot stand on (the deploy check: position class, water, a blocked tile, a chest mark). A summon still
-   * on a legal tile stays, preserving its facing and identity (2026-11-12 original-game recording,
-   * docs/research/summon-pr-20261117.md; GitHub #984 is the tile-class case, a melee summon swapped onto a ranged tile).
-   * [QoL] Shared placement adopts this newer-client behavior across seasons; historical clients were not re-tested.
-   * Check after both pieces of a swap reach their final tiles.
-   * A range or exclusion miss keeps that toast even when the tile class is also wrong. [ASSUMED] A tile the summon
-   * cannot stand on, with the range still satisfied, uses the tile toast below; the wording is this project's, not an
-   * official string. The swap itself stays allowed (the same path as an own summon left out of range).
-   * A passive lift (`allowTemp`) with no stack
-   * joins the expandable temp queue, including past the five visible slots (PRTS 卫戍协议/帮助 §手牌区); it does not
+   * Range-bound summons left outside their owner's attack range (the owner re-oriented in place, promoted, its loadout
+   * changed, moved with no room to take its summons back) go back onto their stack — a summon still inside stays
+   * [ASSUMED: the official moves every summon of a MOVED owner back, PRTS Stronghold-Protocol/帮助 "移动干员时，其所属召唤物全部退场
+   * 并重置至手牌区"; an in-place re-orientation keeps the ones it can]. A passive lift (`allowTemp`) with no stack
+   * joins the expandable temp queue, including past the five visible slots (PRTS Stronghold-Protocol/帮助 §手牌区); it does not
    * wait until the next round. The player's own in-place re-orientation still refuses with `HAND_FULL` when a lifted
    * summon would need a free null slot (`_roomForOutOfRange`). A summon stack that does sit in temp when its prep
    * deadline arrives is still removed and comes back at the next round start (startRound → grantTokensFor,
@@ -199,6 +193,13 @@ export class PlayerPlacement {
     const piece = loc.piece;
     if (!inField(r, c) || !this._legal(piece, r, c)) return fail(ERR.BAD_TILE);
     const key = tileKey(r, c);
+    // 「深渊回响」诅咒（2026-11-05）：封锁地块 / 排异盟约。由 Match 的 _echoDeployBlocked 判定，
+    // 普通房间没有这个方法，一行都不会执行。
+    if (this.m && typeof this.m._echoDeployBlocked === 'function') {
+      const fromHand = loc.area === 'hand' || loc.area === 'temp';
+      const why = this.m._echoDeployBlocked(piece, key, fromHand);
+      if (why) return fail(ERR.BAD_TILE, why);
+    }
     const occ = this.board.get(key) || null;
     if (occ === piece) return this._reorient(piece, dir);
     if (loc.area === 'board') {

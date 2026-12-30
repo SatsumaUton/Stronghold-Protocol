@@ -223,7 +223,10 @@ describe('截云 S2 bindings', () => {
 });
 
 const INDEX = 'public/assets/local/fx/index.json';
-describe('截云 S2 against the extracted index', { skip: !fs.existsSync(INDEX) && 'no public/assets/local/fx/index.json' }, () => {
+const IDX_HAS_BDHKGT = fs.existsSync(INDEX) && fs.readFileSync(INDEX, 'utf8').includes('bdhkgt');
+describe('截云 S2 against the extracted index', { skip:
+  (!fs.existsSync(INDEX) && 'no public/assets/local/fx/index.json')
+  || (!IDX_HAS_BDHKGT && 'fx index predates 0.4.2: re-extract with the 0.4.2 client (截云 entries absent)') }, () => {
   const idx = fs.existsSync(INDEX) ? JSON.parse(fs.readFileSync(INDEX, 'utf8')) : null;
   const rec = {
     skillId: 'skchr_bdhkgt_2', index: 1, name: '掷旧尘', duration: 15, durationType: 'NONE',

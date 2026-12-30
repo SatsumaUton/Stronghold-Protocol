@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.js';
+import { useId, useLayoutEffect, useRef, useState } from '../../vendor/hooks.module.v2.js';
 import { html, Icon, MicroLabel } from './components.js';
 import { t, tc, N_ } from '../../../shared/i18n.js';
 import { matchesSetting, settingsSearchText } from './settingsSearch.js';

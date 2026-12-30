@@ -2,14 +2,32 @@
 // Every client→server message is `{ t, rid?, ...fields }`. Unknown `t` or invalid fields ⇒ ERR.BAD_MSG.
 
 import { DIFFICULTIES, NAME_MAX_LEN, ROOM_CODE_LEN, MAX_SEATS, EMOTES, GEO, REHEARSAL_MAX_CANDIDATES } from './constants.js';
+import { MAX_PLAYER_CAPACITY } from './playerCapacity.js';
 import { isDroppableChess } from './standIn.js';
-import { diySlotIds, validateDiyPicks } from './diy.js';
+import { diySlotIds, validateDiyPicks, DIY_CLEARED } from './diy.js';
 import { cultivatedStats, isPotential, isCultivate, POTENTIAL_DEFAULT, CULTIVATE_DEFAULT, hasPotentialData } from './potential.js';
 import { isContentHash } from './plugins/identity.js';
 import { isPluginId } from './plugins/manifest.js';
 import { isTestCommand } from './testMode.js';
 import { PLUGIN_OFFER_SLOTS } from './plugins/limits.js';
 import { LEADER_OPS_MAX } from './leaderOps.js';
+
+/** 「深渊祭坛」可购买的档位：服务端 ECHO_ALTAR_GOODS 的 id 全表 + 两个捐献档。 */
+const ECHO_ALTAR_KINDS = new Set([
+  'blessing', 'buff', 'permanent', 'life',                       // 老四项（旧服务端仍在用）
+  'refresh', 'word', 'counter', 'cash',                          // 老三项 + 提现（20 种商品里的另外四件）
+  'cleanse', 'purge', 'guard', 'haste', 'might', 'bulwark', 'mend',   // 本层商品
+  'slot', 'insight', 'frost', 'titan', 'pierce',                 // 整局唯一
+  // 祭坛 2.0 新增（2026-12-27）
+  'crystal', 'fervor', 'ward', 'reroll', 'draw', 'furnace', 'loyal', 'oracle',
+  'donate5', 'donate10', 'donate20', 'donate50', 'donate100', 'donateAll', // 捐献（存钱罐，2026-12-27 增大额档位）
+]);
+/** 深渊祭坛 2.0 定向许愿的分类（与 server/match/match/echoLate.js ECHO_ALTAR_WISH_CATEGORIES 一致）。 */
+const ECHO_ALTAR_WISH_CATEGORIES = new Set(['gear', 'blessing', 'team', 'permanent', 'funds']);
+/** 深渊交易所商品 kind（与 ECHO_EXCHANGE_DEFS 一致）。 */
+const ECHO_EXCHANGE_KINDS = new Set(['gear', 'operator', 'draw', 'crystal', 'altarRefresh', 'word']);
+/** 深渊符文类型（与 ECHO_RUNES 一致）。 */
+const ECHO_RUNE_TYPES = new Set(['frost', 'burn', 'gold', 'ground']);
 
 // ---- tiny validators -------------------------------------------------------
 const isInt = (v, lo = -Infinity, hi = Infinity) => Number.isInteger(v) && v >= lo && v <= hi;
@@ -402,8 +420,22 @@ export function checkNotOwned(list, getChess) {
 export const DIY_LIMITS = Object.freeze({ slots: 12 });
 const isDiyPickWire = (p) => p === null || (isPlain(p) && isId(p.charId)
   && nullable((v) => isInt(v, 0, 9))(p.skillIndex) && nullable(isId)(p.uniEquipId));
-/** Structural check of `room.diy.picks`: a map of ≤ 12 slot ids → a pick `{ charId, skillIndex?, uniEquipId? }` or null. */
-export const isDiyPicks = (v) => isMap(v, DIY_LIMITS.slots, isId, isDiyPickWire);
+/**
+ * Structural check of `room.diy.picks`: a map of ≤ 12 slot ids → a pick `{ charId, skillIndex?, uniEquipId? }` or null,
+ * plus the optional `__cleared` tombstone list (维护者 2026-11-18, shared/diy.js DIY_CLEARED): the slots the player
+ * explicitly emptied **in this version**, so that clearing stops falling back to 第二期下半's picks.
+ */
+export const isDiyPicks = (v) => {
+  if (!isPlain(v) || Object.keys(v).length > DIY_LIMITS.slots + 1) return false;
+  for (const [k, pick] of Object.entries(v)) {
+    if (k === DIY_CLEARED) {
+      if (!Array.isArray(pick) || pick.length > DIY_LIMITS.slots || !pick.every(isId)) return false;
+      continue;
+    }
+    if (!isId(k) || !isDiyPickWire(pick)) return false;
+  }
+  return true;
+};
 
 /**
  * Semantic check + normalisation of a 自选 roster against the game data (`{ chess, backups }` or a sim DataSource) and
@@ -419,11 +451,13 @@ export const isDiyPicks = (v) => isMap(v, DIY_LIMITS.slots, isId, isDiyPickWire)
  */
 export function checkDiyPicks(picks, { data, kitted = null } = { data: null }) {
   if (!isDiyPicks(picks)) return { error: 'BAD_MSG', detail: 'bad 自选 picks' };
+  // 墓碑（维护者 2026-11-18）：本版显式清空过的槽位，原样带回，服务端存进该版本的 bucket。
+  const cleared = Array.isArray(picks[DIY_CLEARED]) ? [...new Set(picks[DIY_CLEARED])].slice(0, DIY_LIMITS.slots) : [];
   const slots = diySlotIds(data);
   /** @type {Record<string, { charId: string, skillIndex: number, uniEquipId: string|null }>} */
   const kept = {};
   let dropped = 0;
-  for (const id of Object.keys(picks)) if (picks[id] != null && !slots.includes(id)) dropped++;
+  for (const id of Object.keys(picks)) if (id !== DIY_CLEARED && picks[id] != null && !slots.includes(id)) dropped++;
   for (const slotId of slots) {
     const pick = Object.hasOwn(picks, slotId) ? picks[slotId] : null;
     if (pick == null) continue;
@@ -431,7 +465,7 @@ export function checkDiyPicks(picks, { data, kitted = null } = { data: null }) {
     if ('ok' in res) kept[slotId] = res.picks[slotId];
     else dropped++;
   }
-  return { ok: true, picks: kept, dropped };
+  return { ok: true, picks: kept, cleared, dropped };
 }
 
 // ---- unit stats (user playtest #4 item 7): m.unitStats units and the browser battle's live stats ---------------------
@@ -455,7 +489,8 @@ const statView = (x) => ({
  * The detail card's stats of a sim unit (server/sim/units.js Unit): its effective stats `s` (the aggregated `unit.s`,
  * or the last ones the sim computed) next to its own numbers — `unit.base` with its 练度 multiplier (`unit.cultMul`,
  * 0.2.2: part of the operator's own numbers, as on the record cards; no buffs) — max HP, ATK, DEF, RES, attack interval
- * (s), block, move speed — rounded for display (the sim keeps floats), plus the current HP. The shape of the
+ * (s), block, move speed — rounded for display (the sim keeps floats), plus the current HP and the HP shield it holds
+ * (`shield`: the sum of its shield buffs, 0 without one). The shape of the
  * `m.unitStats` units (Match.unitStats: what the board's units start their next battle with) and of the browser
  * runner's live battle stats (public/js/battle/runner.js unitStats). An ally with a range also carries `range`: the grid
  * (`[dRow, dCol]`, facing RIGHT) it attacks with now — a running skill's range, rangeExtend included, not a kit's
@@ -464,7 +499,7 @@ const statView = (x) => ({
  * at send time and the snapshot tuples carry none) — the detail card's range overlay rotates by it (GitHub PR #281).
  * @param {{ id?: number, uid?: number|null, defId?: string, hp?: number, alive?: boolean, base?: any, liveRangeGrid?: any, dir?: string } | null} u
  * @param {any} [s] aggregated stats (missing ⇒ the base)
- * @returns {{ id: number|null, uid: number|null, defId: string|null, hp: number, alive: boolean, maxHp: number, atk: number,
+ * @returns {{ id: number|null, uid: number|null, defId: string|null, hp: number, alive: boolean, shield: number, maxHp: number, atk: number,
  *   def: number, res: number, interval: number|null, blockCnt: number, moveSpeed: number,
  *   base: { maxHp: number, atk: number, def: number, res: number, interval: number|null, blockCnt: number, moveSpeed: number },
  *   range?: Array<[number, number]>, dir?: string }}
@@ -482,6 +517,9 @@ export function unitStatsEntry(u, s = null) {
     defId: typeof u?.defId === 'string' ? u.defId : null,
     hp: Math.max(0, Math.round(fin(u?.hp))),
     alive: u?.alive !== false,
+    // the HP shield it holds right now (the sum of its shield buffs; 0 without one) — the enemy card shows it beside the
+    // HP so a player knows how much shield is left (维护者 2026-11-07)
+    shield: Math.max(0, Math.round(fin(cur.shield))),
     ...statView(cur),
     base: statView(base),
     ...(range ? { range } : {}),
@@ -513,8 +551,12 @@ export const C2S = {
   // `m.state` frames. Omitted by every client that cannot decode them — those keep receiving the plain frames, and a
   // server that does not know the field ignores it (it is only read after a full validateC2S pass).
   hello: { name: (v) => isStr(v, NAME_MAX_LEN) && v.trim().length > 0, token: (v) => v == null || isStr(v, 64), version: (v) => v == null || isInt(v, 0, 1e6),
+    guest: (v) => v == null || typeof v === 'boolean',
+    tag: (v) => v == null || (typeof v === 'string' && /^[0-9]{4}$/.test(v)),
     noReplace: isBool, claimAt: (v) => isNum(v, 0, Number.MAX_SAFE_INTEGER), delta: (v) => v == null || isInt(v, 0, 1e6),
-    $optional: ['token', 'version', 'noReplace', 'claimAt', 'delta'] },
+    adminToken: (v) => v == null || (isStr(v, 1024) && v.length > 0),
+    accountToken: (v) => v == null || (isStr(v, 1024) && v.length > 0),
+    $optional: ['token', 'version', 'noReplace', 'claimAt', 'delta', 'guest', 'tag', 'adminToken', 'accountToken'] },
   ping: { c: (v) => typeof v === 'number' && Number.isFinite(v) },
   // test: only the literal true (DESIGN §34.8). Omit it for a normal room — `false` is a bad field, so a
   // string cannot sneak in as "not a test". The server still refuses it unless SP_TEST_MODE is on.
@@ -523,16 +565,19 @@ export const C2S = {
   // soloUnlimited: the timed-solo opt-out 「不限时」 (DESIGN §35.23.10). Optional, and only the literal boolean —
   // the server applies `true` solely to a solo room of a version whose solo is timed, and ignores it otherwise, so a
   // default create stays the message it was.
-  // modeId: an official mode of a laddered version's room mode (规程's solo: 极速模拟 / 规程等级 n); ignored elsewhere
-  // plugins: optional initial plugin list chosen in the lobby; omitted uses the server policy defaults.
-  'room.create': { mode: (v) => v === 'solo' || v === 'coop', difficulty: (v) => DIFFICULTIES.includes(v), test: (v) => v === true, version: isVersionId, soloUnlimited: isBool, modeId: isId, plugins: isPluginSelection, $optional: ['test', 'difficulty', 'version', 'soloUnlimited', 'modeId', 'plugins'] },
+  // ★ 2026-12-02：`modeId`（规程大厅的极速模拟 / 独立模拟选中哪一档）—— 服务端一直支持
+  //   （server/lobby.js:1908 `modeId: askedMode ?? null`，:2084 `room.modeId = ladderMode(…, askedMode)`），
+  //   但这份客户端清单漏登记，导致带上它就被判 BAD_MSG「无效的请求」。
+  'room.create': { mode: (v) => v === 'solo' || v === 'coop', difficulty: (v) => DIFFICULTIES.includes(v), test: (v) => v === true, version: isVersionId, soloUnlimited: isBool, experimental: (v) => v && typeof v === 'object' && !Array.isArray(v), variant: (v) => v === 'deepecho' || v === 'tournament', discardSaved: isBool, modeId: isId, $optional: ['test', 'difficulty', 'version', 'soloUnlimited', 'experimental', 'variant', 'discardSaved', 'modeId'] },
   'room.join': { $optional: ['testAck'], testAck: (v) => v === true, code: (v) => isStr(v, ROOM_CODE_LEN + 2) && /^[A-Za-z0-9]+$/.test(v) },
   'p2p.enable': { enabled: isBool },
   'p2p.signal': { epoch: isId, to: isId, description: isPeerDescription, candidate: isPeerCandidate, $optional: ['description', 'candidate'] },
   'p2p.ready': { epoch: isId, ready: isBool, seq: (v) => Number.isSafeInteger(v) && v >= 0 },
   'room.leave': {},
+  'account.resume': {},
   'room.ready': { ready: isBool },
   'room.setDifficulty': { difficulty: (v) => DIFFICULTIES.includes(v) },
+  'room.setExperimental': { experimental: (v) => v && typeof v === 'object' && !Array.isArray(v) },
   // the co-op room option 「AI 队友最后选择」 (GitHub #338; host, before the match): the strategy and 机变 drafts order every
   // human seat before every AI seat (server/match/match/phases.js humansFirst); room.state.aiPicksLast
   'room.setAiPicksLast': { on: isBool },
@@ -540,15 +585,46 @@ export const C2S = {
   // preparation and 机变 stay untimed (Match opts.soloUnlimited). Off by default; room.state omits the key unless it is on.
   'room.setSoloUnlimited': { on: isBool },
 
+  // 同盟列表（公开同盟；房主，开局前）：把房间挂上「公开同盟」列表，或不挂。room.state.listed 只在挂上时出现。
+  // room.list 的答复：{ rooms: [{ code, host, humans, filled, capacity, difficulty, version?, experimental }] }，
+  // 最多 ROOM_LIST_MAX 个，空位最少的在前 —— host 是房主显示名，filled 是已占座位（含 AI），
+  // version 只在不是默认版本时出现。
+  'room.setListed': { listed: isBool },
+  // 公开同盟 / 公开深潜共用：带 variant 只列该模式（不带 = 普通同盟，深潜有自己的列表）
+  'room.list': { $optional: ['variant'], variant: (v) => v === 'deepecho' },
+
   // Remake-only spectator handover: host opt-in before play, default off (§35.100).
   'room.setAiTakeover': { on: isBool },
   'room.aiRequest': { botId: isId },
   'room.aiVote': { voteId: (v) => typeof v === 'string' && v.length <= 16, approve: isBool },
   'room.addBot': {},
-  'room.removeBot': { seat: (v) => isInt(v, 0, MAX_SEATS - 1) },
+  'room.removeBot': { seat: (v) => isInt(v, 0, MAX_PLAYER_CAPACITY - 1) },
+  // 本服：房主给某个 AI 座位预先指定策略（server/lobby.js setBotBand）。bandId = null 表示「自动选择」。
+  //
+  // ★ 2026-11-02 修：这条协议原来**根本没有登记**，于是 net.request 在客户端就被 validateC2S
+  //   挡下并抛 BAD_MSG —— 玩家点「指定 AI 策略」看到的就是「无效的请求」，请求连发都没发出去。
+  //   服务端 setBotBand 一直都在，只是永远收不到消息。
+  'room.setBotBand': { seat: (v) => isInt(v, 0, MAX_PLAYER_CAPACITY - 1), bandId: nullable(isId) },
   // the host removes another human before the match (server/lobby.js kick; community report #17); playerId = the one the
   // host confirmed — a seat that changed hands meanwhile is refused
-  'room.kick': { seat: (v) => isInt(v, 0, MAX_SEATS - 1), playerId: isId },
+  'room.kick': { seat: (v) => isInt(v, 0, MAX_PLAYER_CAPACITY - 1), playerId: isId },
+  // 本服：匹配队友（server/lobby.js matchmaking）。0.3.3 上游拆掉了这条协议，但本服的
+  // 「匹配队友」按钮与匹配服务器仍在用，必须放行，否则玩家点了只会拿到 unknown type。
+  'room.matchmaking': { on: isBool },
+  // 本服：大厅「多人匹配」一键参与匹配（server/lobby.js quickMatch）。difficulty 可省：
+  // 省了就是「哪间匹配中的房间缺人就进哪间」。答复字段 { code, joined, matchmaking? } 或
+  // { queued: true, ticket, state }（没人可加入时排队，前端停在匹配界面轮询），由 net.js 平铺在 ok 帧顶层。
+  'room.quickMatch': {
+    $optional: ['difficulty', 'seats', 'rules', 'variant'],
+    difficulty: (v) => DIFFICULTIES.includes(v),
+    seats: (v) => v === 'four' || v === 'multi' || v === 'both',
+    rules: (v) => v === 'standard' || v === 'experimental' || v === 'both',
+    // 「深渊回响」（深潜）：自己的匹配池（server/lobby.js quickMatch 的 variant 维度）
+    variant: (v) => v === 'deepecho',
+  },
+  // 本服：多人匹配排队状态的轮询与取消（维护者 2026-11-02：没人匹配时停在界面等，不开房）。
+  'room.quickState': { $optional: ['ticket'], ticket: (v) => typeof v === 'string' && v.length <= 64 },
+  'room.quickLeave': { $optional: ['ticket'], ticket: (v) => typeof v === 'string' && v.length <= 64 },
   'room.start': {},
   'room.rerollSetup': { setupRevision: (v) => isInt(v, 0, 2 ** 31) },
   'room.cancelReroll': { voteId: (v) => isInt(v, 1, 2 ** 31) },
@@ -573,11 +649,10 @@ export const C2S = {
   // 自选编队 (0.2.0 DIY): the player's DIY slot picks; stored per session / seat like room.ownership (a match takes the
   // picks its seat had when it started; during a match they are stored for the next one: ROOM_STARTED)
   'room.diy': { picks: isDiyPicks },
-  // spectator seats (remake feature, community report #26): take one of a co-op room's spectator seats — in its lobby
-  // or while its match runs — never a player seat. The count is the server's maxSpectators: SP_MAX_SPECTATORS sets 1 to
-  // SPECTATOR_SEATS_CAP (8); welcome and room.state carry it only when it is not the default MAX_SPECTATORS (2). The host frees one by playerId
-  // (the spectator gets room.closed { reason: 'kicked' }). room.leave / g.leave leave a spectator seat like a player seat.
-  'room.spectate': { $optional: ['testAck'], testAck: (v) => v === true, code: (v) => isStr(v, ROOM_CODE_LEN + 2) && /^[A-Za-z0-9]+$/.test(v) },
+  // spectator seats (remake feature, community report #26; MAX_SPECTATORS): take one of a co-op room's spectator seats —
+  // in its lobby or while its match runs — never a player seat; the host frees one by playerId (the spectator gets
+  // room.closed { reason: 'kicked' }). room.leave / g.leave leave a spectator seat like a player seat.
+  'room.spectate': { $optional: ['testAck', 'hidden', 'adminToken'], testAck: (v) => v === true, hidden: (v) => v === true, adminToken: (v) => v == null || (isStr(v, 1024) && v.length > 0), code: (v) => isStr(v, ROOM_CODE_LEN + 2) && /^[A-Za-z0-9]+$/.test(v) },
   'room.removeSpectator': { playerId: isId },
   // the room's plugins (DESIGN §32, P1a; host, before the match — like a difficulty change it un-readies the others):
   // the plugins of this server the room switches on, in any order (the server closes the set over their requirements
@@ -601,6 +676,55 @@ export const C2S = {
   'g.bondGroup': { idx: (v) => isInt(v, 0, 1), setupRevision: (v) => isInt(v, 0, 2 ** 31) },
   'g.infoReady': { setupRevision: (v) => isInt(v, 0, 2 ** 31), $optional: ['setupRevision'] },
   'g.rerollVote': { voteId: (v) => isInt(v, 1, 2 ** 31), agree: isBool },
+  // 战斗 2 倍速 (server/match/match/speedVote.js): this seat's standing vote; m.public speedVote is the count
+  'g.speedVote': { agree: isBool },
+  // 「暂停游戏」的全员投票（维护者 2026-11-08，server/match/match/pauseVote.js）：agree=true 发起/同意、false 撤回；
+  // 暂停中每个人发 g.pauseResume 确认，全员确认后恢复
+  'g.pauseVote': { agree: isBool },
+  'g.pauseResume': {},
+  // 「深渊回响」的祝福三选一 (server/match/match/echoBlessing.js, ui/echoBlessing.js):
+  // `pick` 是候选下标（0..2），**3 = 第四张「放弃本次」**（维护者 2026-11-05 加的）。上限必须放到 3 ——
+  // 否则点「放弃本次」会在客户端就被拦成「无效的请求」，服务端 intents.js 的 case 永远收不到
+  //（玩家反馈的正是这个：连点 13 次全是 BAD_MSG）。
+  // **必须登记在这里** —— 漏了的话 net.js 会在客户端就把它拦掉（与 g.bondPlan 踩过的是同一个坑）。
+  'g.echoBlessing': { pick: (v) => isInt(v, 0, 3) },
+  // 名额满时的「弃选」投票 / 「护盾」指定盟约 / 「开路」提前解除（2026-11-05）
+  // ⚠ 同样必须在这里登记，否则客户端一发就是「无效的请求」（BAD_MSG），服务端永远收不到。
+  'g.echoBlessingDiscard': { pick: (v) => isInt(v, 0, 15) },
+  // 刷新三选一（维护者 2026-11-05）：start=true 发起投票；否则按 agree 投同意/不同意
+  'g.echoBlessingRefresh': { start: (v) => v === undefined || typeof v === 'boolean', agree: (v) => v === undefined || typeof v === 'boolean' },
+  'g.echoShield': { pick: (v) => isInt(v, 0, 15) },
+  'g.echoCounterUse': {},
+  // 深渊祭坛（16 层起）：买一次献祭 / 主动捐献（donate10 / donate50 累进全队祭坛池）
+  'g.echoAltar': { kind: (v) => ECHO_ALTAR_KINDS.has(v) },
+  // 祭坛 2.0（2026-12-27）：付费刷新 / 锁定（id 为空 = 解锁）/ 定向许愿
+  // ⚠ 这些新动作必须登记在 C2S：漏了的话 net.js 会在客户端直接判 BAD_MSG「无效的请求」。
+  'g.echoAltarRefresh': {},
+  'g.echoAltarLock': { id: nullable(isId), $optional: ['id'] },
+  'g.echoAltarWish': { category: (v) => ECHO_ALTAR_WISH_CATEGORIES.has(v) },
+  // 深层后期操作（2026-12-27，match/echoLate.js）：抉择 / 合同 / 工坊 / 融合 / 交易所 / 符文
+  'g.echoChoice': { pick: (v) => isInt(v, 0, 3) },
+  'g.echoContract': { pick: (v) => isInt(v, 0, 3) },
+  'g.echoWorkshop': {
+    pick: (v) => isInt(v, 0, 3), op: (v) => v === 'salvage', target: isUid,
+    $optional: ['pick', 'op', 'target'],
+  },
+  'g.echoFuse': { pick: (v) => isInt(v, 0, 3) },
+  'g.echoExchange': { kind: (v) => ECHO_EXCHANGE_KINDS.has(v) },
+  'g.echoRune': {
+    type: (v) => ECHO_RUNE_TYPES.has(v),
+    row: (v) => isInt(v, 0, GEO.ROWS - 1),
+    col: (v) => isInt(v, 0, GEO.COLS - 1),
+  },
+  // 深潜补给（16 层起）：个人三选一
+  'g.echoSupply': { pick: (v) => Number.isInteger(v) && v >= 0 && v <= 2 },
+  // 「盟约投影」（16 层起每 10 层）：全队三选一投票
+  'g.echoProjection': { pick: (v) => Number.isInteger(v) && v >= 0 && v <= 3 },
+  // 主动放弃深潜（维护者 2026-11-07）：start=true 发起（单人立刻结算 / 多人开全员投票），否则按 agree 投票
+  'g.echoGiveUp': { start: (v) => v === undefined || typeof v === 'boolean', agree: (v) => v === undefined || typeof v === 'boolean' },
+  // 投票移出（AI 接管的掉线队友，参考版 GitHub feedback #12）：发起 / 应答
+  'g.kickVote': { targetId: (v) => typeof v === 'string' && v.length > 0 },
+  'g.kickBallot': { voteId: (v) => Number.isInteger(v) && v >= 1, agree: (v) => typeof v === 'boolean' },
   'g.band': { bandId: isId },
   // 规程 选择自编: the slots this match brings (0–2 per tier). Shape only; the match re-checks caps, bans and the roster.
   'g.diyBring': { slots: (v) => isList(v, DIY_LIMITS.slots, isId) },
@@ -614,6 +738,9 @@ export const C2S = {
   // the strategy highlighted in the draft screen (user playtest #4 item 4): a turn that runs out takes it while it is
   // free (Match.timeoutBand); absent / null clears it
   'g.bandFocus': { bandId: nullable(isId), $optional: ['bandId'] },
+  // 预约盟约 (a remake feature, display only): the core bond this player announces it means to build — every teammate
+  // and spectator sees it as m.public players[].bondPlan; absent / null clears it (MatchIntents.planBond)
+  'g.bondPlan': { bondId: nullable(isId), $optional: ['bondId'] },
   'g.buy': { slot: (v) => isInt(v, 0, 15) },
   'g.refresh': {},
   'g.freeze': {},
@@ -637,6 +764,11 @@ export const C2S = {
   'g.offerRefresh': { offerId: isId, pluginId: isId, seq: (v) => isInt(v, 0, 1000000), cardId: optional(isId), idx: (v) => isInt(v, 0, PLUGIN_OFFER_SLOTS - 1) },
   'g.ready': { ready: isBool },
   'g.emote': { id: (v) => EMOTES.includes(v) },
+  // 本服：联防救援（复活）。被淘汰的博士在 15 秒救援窗口内由合格队友支付 10 点生命救回。
+  // 客户端 public/js/ui/revival.js 发 {playerId, round, matchId}，由 Match.revive（server/match/Match.js）
+  // 逐项复核资格、窗口与次数。ⓘ 上游 0.3.3 没有这个功能：缺了这一行，net.js 会在 validateC2S 处
+  // 直接回 BAD_MSG（「无效的请求」），请求根本到不了 Match.revive —— 玩家看到的就是「复活点了没用」。
+  'g.revive': { playerId: isId, round: (v) => isInt(v, 1, 1000), matchId: isId },
   // playerId: the player tapped in the team panel (a 联防 / boss pair field shows two) — what an eliminated viewer or a
   // spectator seat follows from then on (Match.watchPref; community report of 2026-10-06, item 56)
   'g.watch': { fieldId: (v) => isStr(v, 32), playerId: isId, $optional: ['playerId'] },
@@ -702,6 +834,9 @@ export const S2C = [
   'p2p.config', 'p2p.signal', 'p2p.frame',
   'room.state', 'room.closed',
   'm.public', 'm.private', 'm.field', 'm.toast', 'm.ticker', 'm.emote', 'm.result',
+  // m.removed { reason: 'afk' | 'kicked', rounds } — 这个座位被永久移出（挂机判定 / 投票移出，platform.js _removeIdle）：
+  // 客户端收到后退出房间、回大厅并提示原因。**只在被移除的那个人身上发一次**，其他人收 m.notice。
+  'm.removed',
   // m.layer { playerId, bondId, add } — own live prep layer gain; ephemeral, never replayed on resync.
   'm.layer',
   // m.unitStats { seq, round, units: [unitStatsEntry] } — the answer to g.unitStats (the requester only)

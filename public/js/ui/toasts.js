@@ -4,13 +4,14 @@
 // once near the app root. Identical messages shown within a short window are merged (with a ×N
 // counter) instead of stacking, and the stack is capped so an error storm cannot flood the screen.
 
-import { h } from '../../vendor/preact.module.js';
-import { useEffect, useReducer } from '../../vendor/hooks.module.js';
-import htm from '../../vendor/htm.module.js';
+import { h } from '../../vendor/preact.module.v2.js';
+import { useEffect, useReducer } from '../../vendor/hooks.module.v2.js';
+import htm from '../../vendor/htm.module.v2.js';
 import { ERR_TEXT, SETUP_REROLL_COOLDOWN_MS } from '../../../shared/constants.js';
-import { t, N_ } from '../../../shared/i18n.js';
+import { t, N_, translateWire } from '../../../shared/i18n.js';
 import { recordError } from '../diag.js';
 import { catalog, pluginName } from '../content.js';
+import { parseSoloHoldDetail, soloHoldBlockedText } from './diveWords.js';
 
 // no shared static vnodes (see components.js hFresh: htm's static cache would retain unmounted DOM)
 function hFresh(type, props, ...children) {
@@ -48,6 +49,14 @@ export function toast(text, kind = 'info', opts = {}) {
   const k = TOAST_KINDS.includes(kind) ? kind : 'info';
   const msg = String(text ?? '').slice(0, 200).trim();
   if (!msg) return -1;
+  // 隐藏观战不是玩家页面：不提示开局/加入失败等玩家向消息。
+  let hiddenWatch = false;
+  try {
+    const qs = new URLSearchParams(location.search);
+    hiddenWatch = qs.get('adminWatch') === '1' || qs.get('watchGuest') === '1' || !!qs.get('watchToken')
+      || !!sessionStorage.getItem('sp_admin_watch_code');
+  } catch { /* ignore */ }
+  if (hiddenWatch && /^(模拟已开始|Simulation already started|加入失败：|观战失败：|当前节点没有可恢复的账号对局|恢复对局失败：)/.test(msg)) return -1;
   const now = Date.now();
   const ttl = Number.isFinite(opts.ttl) && opts.ttl > 0 ? opts.ttl : DEFAULT_MS[k];
   const same = toasts.find((t) => !t.leaving && t.text === msg && t.kind === k && now - t.at < MERGE_WINDOW_MS + t.ttl);
@@ -98,6 +107,17 @@ export function dismissToast(id) {
 export function describeError(err) {
   if (!err) return t('发生未知错误');
   if (typeof err === 'string') return t(Object.hasOwn(ERR_TEXT, err) ? ERR_TEXT[err] : err);
+  // 2026-11-08：服务端用 `fail(ERR.X, msg('…'))` 给出的**给玩家看的**那句解释（以前在路上变成
+  // "[object Object]"，只剩通用文案 —— 例如深潜房的「只支持第二期下半」）。有它就优先说它。
+  if (err.detailMsg && typeof err.detailMsg === 'object' && typeof err.detailMsg.msgid === 'string') {
+    return translateWire(err.detailMsg);
+  }
+  // 保存中的单人深潜挡住了别的房间：通用文案会让玩家「先离开」，而离开正好放弃那局
+  // （server/soloHold.js 的 soloHoldConflictDetail）
+  if (err.code === 'SESSION_IN_USE' && typeof err.detail === 'string') {
+    const held = parseSoloHoldDetail(err.detail);
+    if (held) return soloHoldBlockedText(held);
+  }
   if (err.code === 'PLUGIN_RULE_CONFLICT') {
     // Existing wire detail is bounded to 120 characters. The ids precede the longer developer explanation.
     const match = typeof err.detail === 'string' && /^PLUGIN_RULE_CONFLICT (\w+): ([a-z0-9-]{2,32}) and ([a-z0-9-]{2,32}) set /.exec(err.detail);
@@ -113,6 +133,8 @@ export function describeError(err) {
   // blocked by NOT_READY keep the generic texts.
   if (err.code === 'NOT_READY' && err.detail === 'at least one player must remain seated') return t('至少保留一名参赛博士');
   if (err.code === 'ROOM_FULL' && err.detail === 'no free spectator seat') return t('观战席已满');
+  // 管理员豁免：房主移出座位/观战席、或投票移出管理员时，服务端回 BAD_TARGET + 'admin-immune'。
+  if (err.code === 'BAD_TARGET' && err.detail === 'admin-immune') return t('管理员不能被移出房间');
   if (err.code && Object.hasOwn(ERR_TEXT, err.code)) return t(ERR_TEXT[err.code]);
   if (typeof err.message === 'string' && err.message) return t(err.message);
   if (typeof err.msg === 'string' && err.msg) return t(err.msg);
@@ -125,7 +147,15 @@ export function describeError(err) {
  * @returns {number}
  */
 export function toastError(err) {
-  recordError('request', err);
+  // ★ 2026-11-26（玩家诊断里只有「操作过于频繁 (RATE)」，看不出是哪个动作被挡）：
+  //   NetError 自带 `detail`（服务端写的是 `<msg.t> too often`，例如 'g.watch too often'），
+  //   以前没进诊断 —— 把它当 detail 记下来，下次玩家一贴诊断就知道是哪条请求。
+  recordError('request', err, err && typeof err.detail === 'string' && err.detail ? `detail: ${err.detail}` : null);
+  try {
+    const qs = new URLSearchParams(location.search);
+    const hiddenWatch = qs.get('adminWatch') === '1' || qs.get('watchGuest') === '1' || !!qs.get('watchToken');
+    if (hiddenWatch && err && err.code === 'ROOM_STARTED') return -1;
+  } catch { /* ignore */ }
   return toast(describeError(err), 'error');
 }
 

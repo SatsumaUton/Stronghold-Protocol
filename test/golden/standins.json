@@ -290,8 +290,8 @@
         "enemy_1387_winshd": [30,1,29,14417,144590]
       },
       "hooks": [1,134,6370,625,625,1008,1008,2,28,128,8,24,0,14588,2655,26,104,98,1,28,1,0,0],
-      "events": {"atk":654,"deploy":27,"die":30,"dmg":920,"engage":6,"fx":63,"heal":1,"layer":1,"leak":98,"rate":122,"skill":48,"spawn":114,"status":507},
-      "fx": {"aoe":6,"appear":5,"blink":2,"camouflage":1,"disappear":5,"displace":17,"dp":2,"explode":7,"garrison":1,"garrisonGrant":2,"slash":8,"zone":7},
+      "events": {"atk":654,"deploy":27,"die":30,"dmg":920,"engage":6,"fx":65,"heal":1,"layer":1,"leak":98,"rate":122,"skill":48,"spawn":114,"status":507},
+      "fx": {"aoe":6,"appear":5,"blink":2,"camouflage":1,"disappear":5,"displace":17,"dp":2,"explode":7,"garrison":1,"garrisonGrant":2,"phase":2,"slash":8,"zone":7},
       "snaps": "080604b3 3de001e9 5a0dd08a 36727a46 a1e1c625 e6f007d4 ce0b7632 d9513bda b35621b0 7de8e543 91bc2d43 e936a74c a2ac8379 c18bcb6e 9865f52c 8f0077b5 33665426 2f78248c 6e91d67c f51fe7db 24ad46df 173958f2"
     },
     "standin-06": {

@@ -17,10 +17,12 @@ export const showsDeathFx = (info, consumed = false, reason = null) => !consumed
 /**
  * The views' info of a battle unit from its UnitInfo (m.field / fieldMeta `units`, a 'spawn' event; snapshot.js
  * unitInfo), sanitised; null for a malformed entry. `form` — the unit's current model form (an enemy's, content/enemies.js
- * setForm: 转译基底·α's forms, a 逐火 余烬, a leader after its 重生, 掠海漂移体's crawl; a 傀儡师 fighting as its 替身, sim
+ * setForm: 转译基底·α's forms, a 逐火 余烬, a leader after its 重生, 掠海漂移体's crawl, 伊利昂的木驮兽's passenger skins
+ * 'half' / 'full'; a 傀儡师 fighting as its 替身, sim
  * professions.js) — makes a view built mid-battle (a teammate's
  * field watched later, 联防 observers, a reconnect, server-run watchers: no fx of the change is replayed) start on that
- * clip set (render/units.js FORMS); it used to be dropped here, so such views drew the first form (player report #5).
+ * clip set / Spine skin (render/units.js FORMS); it used to be dropped here, so such views drew the first form (player
+ * report #5).
  */
 export function renderInfo(u) {
   if (!u || typeof u !== 'object' || (typeof u.id !== 'number' && typeof u.id !== 'string')) return null;

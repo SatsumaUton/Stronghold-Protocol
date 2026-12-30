@@ -43,7 +43,7 @@
 // take only their content set's own game texts, never the language folder's data/i18n overlays, which are keyed by the
 // default data's record ids (versionFiles). `localeName` still maps Chinese names.
 
-import { useEffect, useReducer } from '../vendor/hooks.module.js';
+import { useEffect, useReducer } from '../vendor/hooks.module.v2.js';
 import { applyFileOverlay } from '../../shared/i18nData.js';
 import { canonicalLang } from '../../shared/i18nPacks.js';
 
@@ -65,6 +65,13 @@ export const DATA_FILES = Object.freeze({
   // Optional art extracted from a local game client (DESIGN §13): { groups: { '<subdir>': { name: { path, w, h } } } }.
   // The emotes and the 玩法说明 pages are in data/assets.json too (downloaded from the mirror): artUrls().
   local: 'local-assets.json',
+  // 本服独有「深渊回响」跨版本战场：`data/echo-stages.json`（tools/build-echo-stages.mjs 生成）。
+  // 池子 = 四个版本全部正式战场；`stages` = 本版 data/stages.json 里没有的那几张记录。
+  // 只有深潜大厅 / 深潜对局会去 load 它，别的模式一次都不下载。
+  echoStages: 'echo-stages.json',
+  // 干员代号表（本服独有）：语音下载面板要显示**全部有语音**的干员名，而本版 chess/backups 只含本赛季卡池，
+  // 其余 50 多个人只会显示 char_xxx_yyy 这种文件代号（维护者 2026-11-16 反馈）。见 tools/build-char-names.mjs。
+  charNames: 'char-names.json',
 });
 
 const ID_KEYS = ['id', 'chessId', 'bondId', 'itemId', 'bandId', 'enemyKey', 'enemyId', 'stageId', 'bossId', 'tokenId', 'choiceId', 'key'];
@@ -119,6 +126,36 @@ export const ART_MANIFEST_TIMEOUT_MS = 8000;
 
 /** Manifests the emote button waits on. A hang here used to leave every cell blank (GitHub #99). */
 const ART_MANIFESTS = new Set(['local', 'assets']);
+
+/**
+ * 资源站绝对地址 → 本机 `/assets/…`（data/assets.json、data/local-assets.json 里的图 / BGM 一律走同源）。
+ *
+ * 为什么放在 data 层：`assets.js` 只改写**它自己读到的那份**清单，可站内还有一批直接用
+ * `data.get('assets')` 取地址的调用（`components.js tierChipUrl`、盟约舰船图标、难度图标…），
+ * 它们绕过了 assets.js —— 线上实测这些 `<img src>` 仍是
+ * `https://assets.luobomiao.love/assets/~<hash>/ui/…`，而资源站上那份是旧的
+ * （实测 `local/themes/ac_n_initial/layout.json` 只有 20 字节）。在 data 层收一次，谁都绕不过去。
+ *
+ * 规则与 `ui/skins.js` / `ui/gameComponents.js` / `assets.js` 的兜底一致：任意域名的 `/assets/`
+ * 都收同源；带 `~<hash>/` 的地址一并收（nginx 的 `location ^~ /assets/` 有
+ * `rewrite ^/assets/~[0-9a-f]+/(.*)$ /assets/$1 last`）。插件/自制素材不走 `/assets/`，不受影响。
+ */
+const REMOTE_ASSET_RE = /^https?:\/\/[^/]+\/assets\//i;
+function sameOriginArt(value, seen = new Set()) {
+  if (typeof value === 'string') {
+    return REMOTE_ASSET_RE.test(value) ? `/assets/${value.replace(REMOTE_ASSET_RE, '')}` : value;
+  }
+  if (!value || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    for (let i = 0; i < value.length; i++) out[i] = sameOriginArt(value[i], seen);
+    return out;
+  }
+  const out = {};
+  for (const k of Object.keys(value)) out[k] = sameOriginArt(value[k], seen);
+  return out;
+}
 
 /**
  * A failed load worth retrying: the request itself failed (network error) or the server answered 5xx / 408 / 429 — not a
@@ -232,7 +269,8 @@ export function createDataStore(opts = {}) {
       let toldMissing = false;
       for (let attempt = 0; ; attempt++) {
         try {
-          entry.value = await readJson(name);
+          const raw = await readJson(name);
+          entry.value = art ? sameOriginArt(raw) : raw;
           entry.status = 'ready';
           break;
         } catch (err) {

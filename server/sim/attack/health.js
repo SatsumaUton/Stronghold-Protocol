@@ -15,9 +15,21 @@ import { mitigate } from './calculation.js';
  * Battle.dealHPLose, except the 胄 drone link's pool share: `noHitLimit`, DESIGN §25.13.4); element 损伤 (gauge fill,
  * 'element') removes no HP and is never checked. Deterministic (Math.ceil of the same double on every engine).
  */
+export function leaderHitLimit(battle, target) {
+  // A room's experimental `disableHitLimit` reaches every copy of the battle as `flags.hitLimitOff`: the limit is then
+  // not checked at all (shared/constants.js BOSS_HIT_LIMIT).
+  if (!(BOSS_HIT_LIMIT > 0) || battle.flags?.hitLimitOff === true || !target || !target.isBoss || (battle.kind !== 'boss' && battle.kind !== 'hidden')) return Infinity;
+  // 「深渊回响」：限伤跟着深度缩放（`flags.hitLimitMul`，缺省 1 = 官方行为逐字节不变）。
+  return BOSS_HIT_LIMIT * (Number.isFinite(battle.flags?.hitLimitMul) ? battle.flags.hitLimitMul : 1);
+}
+
 export function leaderHitCancelled(battle, target, amount) {
-  if (!(BOSS_HIT_LIMIT > 0) || !target || !target.isBoss || (battle.kind !== 'boss' && battle.kind !== 'hidden')) return false;
-  if (!(Math.ceil(amount) >= BOSS_HIT_LIMIT)) return false;
+  // 「深渊回响」：限伤改为「封顶」而不是整次取消 —— 超限的一击仍会打在 boss 上，最多打掉 limit 点
+  // （applyHpDecrease 负责截断）。官方模式没有这个 flag，仍然整次取消。
+  if (battle.flags?.hitLimitClamp === true) return false;
+  const limit = leaderHitLimit(battle, target);
+  if (!Number.isFinite(limit)) return false;
+  if (!(Math.ceil(amount) >= limit)) return false;
   battle.fx('hitCap', { x: target.x, y: target.y, id: target.id, n: Math.ceil(amount) });
   return true;
 }
@@ -32,6 +44,12 @@ export function leaderHitCancelled(battle, target, amount) {
 export function loseHp(battle, ctx, amount, { noHitLimit = false } = {}) {
   const { target, dmg } = ctx;
   if (!target || !target.alive || !(amount > 0)) return 0;
+  // 不灭的**装置**（`kind: 'device'` + `flags.invulnerable`）免疫流失（维护者 2026-11-21）。
+  //   「模拟宝藏」(enemy_9038_achest)、舞台箱子这类装置挂了 invulnerable，但以前这里不看 flags，
+  //   深渊诅咒「腐蚀 / 溃烂」走 dealHPLose 会把它们慢慢流血流死 —— 寻宝人策略因此拿不到宝藏收益。
+  //   只针对 device：干员 / 召唤物的「流失跳过一切伤害防护」是官方语义（PRTS 作战机制
+  //   「生命流失…跳过所有结算与伤判效果」），test/sim/damage-api.test.js 也钉住了这一点，不能改。
+  if (target.kind === 'device' && target.s && target.s.flags && target.s.flags.invulnerable) return 0;
   const lost = dmg.type === 'phys' || dmg.type === 'arts' ? mitigate(amount, dmg.type, target.s, dmg) : amount;
   if (!Number.isFinite(lost) || !(lost > 0)) return 0;
   if (!noHitLimit && leaderHitCancelled(battle, target, lost)) return 0;
@@ -50,6 +68,15 @@ export function applyHpDecrease(battle, ctx, amount, mark) {
   if (kind === 'damage' && amount > 0) {
     const flags = target.s.flags;
     if (flags.hitCount || flags.hitCountArts) hpAmount = flags.hitCount || dmg.type === 'arts' || dmg.type === 'true' ? 1 : 0;
+  }
+  // 「深渊回响」：限伤改为封顶。超过 limit 的一击不取消，而是按 limit 结算（含 `dmg` 数字与统计）。
+  if (battle.flags?.hitLimitClamp === true && hpAmount > 0) {
+    const limit = leaderHitLimit(battle, target);
+    if (Number.isFinite(limit) && hpAmount > limit) {
+      hpAmount = limit;
+      amount = limit;
+      battle.fx('hitCap', { x: target.x, y: target.y, id: target.id, n: Math.ceil(limit), clamp: true });
+    }
   }
   let dealt;
   const hs = source; // the source hooks see (无来源: none; `credit` keeps it)
@@ -99,7 +126,7 @@ export function applyHpDecrease(battle, ctx, amount, mark) {
   if (kind === 'damage' && amount > 0 && battle._hooks.modifierApplied) battle.emit('modifierApplied', { ...result });
   if (kind === 'damage' && amount > 0 && battle._hooks.damageApplied) battle.emit('damageApplied', result);
   // Legacy `damaged` also reports zeroed instances. It is not a successful-damage event.
-  if (battle._hooks.damaged) battle.emit('damaged', { source: hs, target, amount, type: dmg ? dmg.type : 'true', dmg, credit });
+  if (battle._hooks.damaged) battle.emit('damaged', { source: hs, target, amount, hpRemoved: dealt, type: dmg ? dmg.type : 'true', dmg, credit });
   if (target.side === 'ally' && target.skill && dmg && !dmg.noSp && dmg.type !== 'element') battle._skills.onDamaged(target);
   const dead = target.bossPool ? target.bossPool.hp <= 0 : target.hp <= 0;
   if (dead && target.alive) battle.kill(target, credit);

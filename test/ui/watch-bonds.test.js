@@ -28,13 +28,13 @@ globalThis.fetch = async (url) => {
   }
 };
 
-const { screenFieldId, bondOwnerId, ownerBonds, withLiveLayers, ownerBoard, stripView, playerBonds, watchedPlayer, playerLayer, screenStrip,
+const { screenFieldId, bondOwnerId, ownerBonds, withLiveLayers, layersUncapped, ownerBoard, stripView, playerBonds, watchedPlayer, playerLayer, screenStrip,
   detailBondOwner, toggleBond, popupView } = await import('../../public/js/ui/watchBonds.js');
 const { bondMembers, memberHeadCount } = await import('../../public/js/ui/gameLogic.js');
 const { BondStrip, BondPopup } = await import('../../public/js/ui/bondStrip.js');
 const { CombatHud } = await import('../../public/js/ui/combatHud.js');
 const { cameraLayers } = await import('../../public/js/battle/observe.js');
-const { BOND_LAYER_CAP } = await import('../../shared/constants.js');
+const { BOND_LAYER_CAP, BOND_LAYER_SAFE_MAX } = await import('../../shared/constants.js');
 const { data } = await import('../../public/js/data.js');
 await data.loadAll('bonds', 'chess', 'assets');
 
@@ -43,7 +43,7 @@ function* walk(v) {
   if (Array.isArray(v)) { for (const x of v) yield* walk(x); return; }
   if (!v || typeof v !== 'object') return;
   yield v;
-  if (typeof v.type === 'function' && /^[A-Z]/.test(v.type.name) && ['OwnerTag'].includes(v.type.name)) yield* walk(v.type(v.props));
+  if (typeof v.type === 'function' && /^[A-Z]/.test(v.type.name) && ['OwnerTag', 'LayerPill'].includes(v.type.name)) yield* walk(v.type(v.props));
   yield* walk(v.props?.children);
 }
 const hasClass = (v, c) => typeof v?.props?.class === 'string' && v.props.class.split(/\s+/).includes(c);
@@ -51,7 +51,7 @@ const textOf = (v) => {
   if (v == null || typeof v === 'boolean') return '';
   if (typeof v === 'string' || typeof v === 'number') return String(v);
   if (Array.isArray(v)) return v.map(textOf).join('');
-  if (typeof v.type === 'function' && v.type.name === 'OwnerTag') return textOf(v.type(v.props));
+  if (typeof v.type === 'function' && (v.type.name === 'OwnerTag' || v.type.name === 'LayerPill')) return textOf(v.type(v.props));
   return textOf(v.props?.children);
 };
 
@@ -250,6 +250,20 @@ describe('§20.15 the ‹ › pill of a shared field watched with 前往查看 (
     const p2 = [...walk(own)].find((x) => hasClass(x, 'chud__layers'));
     assert.ok(p2 && !hasClass(p2, 'is-observing') && !/返回战场/.test(textOf(p2)));
   });
+  // 2026-11-07: a fighting player may observe a teammate — the HUD says the own battle keeps running off screen
+  test('observing while the own battle still runs: a note under the pill; none once the own battle ended', () => {
+    const watching = (ownRunning) => CombatHud({ pub: {}, myId: ME, watching: 'n:p2', hud: null, myDone: false,
+      client: { observing: { name: '阿米娅' }, onBack() {}, layers: [], layer: 'ALL', ownRunning } });
+    const running = watching(true);
+    const note = [...walk(running)].find((x) => hasClass(x, 'chud__msg--note'));
+    assert.ok(note && /后台/.test(textOf(note)), 'the note names the background battle');
+    assert.ok([...walk(running)].some((x) => hasClass(x, 'chud__observe')), 'the observing pill stays');
+    assert.ok(![...walk(watching(false))].some((x) => hasClass(x, 'chud__msg--note')), 'no note once the own battle is done');
+    // the note never shows on a 联防 / boss half pill (there the halves carry the caption)
+    const halves = CombatHud({ pub: {}, myId: ME, watching: 'u', hud: null, myDone: false,
+      client: { observing: { name: '阿米娅' }, onBack() {}, layers, layer: 'R', onLayer() {}, ownRunning: true } });
+    assert.ok(![...walk(halves)].some((x) => hasClass(x, 'chud__msg--note')));
+  });
 });
 
 describe('§20.15 the bonds: views + live layers', () => {
@@ -268,6 +282,13 @@ describe('§20.15 the bonds: views + live layers', () => {
     assert.deepEqual(out[2], { bondId: 'victoriaShip', count: 0, active: false, tier: 0, layers: 2 });
     assert.equal(list[0].layers, 40, 'the view is not mutated');
     assert.equal(withLiveLayers(list, { sargonShip: 5000 })[0].layers, BOND_LAYER_CAP, 'capped at 999');
+    // 房间解除了层数上限（深潜 / 普通房的实验开关 disableLayerCap）：战斗中的盟约条也要跟着不封顶
+    assert.equal(withLiveLayers(list, { sargonShip: 5000 }, true)[0].layers, 5000, 'uncapped room: 5000 shows as 5000');
+    assert.equal(layersUncapped({ echo: { deepecho: true } }), true, '深潜恒为不封顶');
+    assert.equal(layersUncapped({ experimental: { disableLayerCap: true } }), true, '普通房的实验开关也算');
+    assert.equal(layersUncapped({ experimental: {} }), false, '没开就是原版 999');
+    assert.equal(layersUncapped(null), false);
+    assert.ok(BOND_LAYER_SAFE_MAX > BOND_LAYER_CAP);
     assert.equal(withLiveLayers(list, { sargonShip: 40 }), list, 'equal counts: the same list');
   });
   test('stripView / playerBonds: the owner, the name (null for yourself) and the list with the owner\'s live layers', () => {
@@ -380,7 +401,7 @@ describe('§20.15 the strip and the popup say whose bonds they show', () => {
 
 test('§20.15 wiring: the game screen feeds the strip, the popup and the detail card from screenStrip (no viewer data for a teammate)', () => {
   const src = read('public/js/screens/game.js');
-  assert.match(src, /const strip = screenStrip\(\{[^}]*field, layers, layer, who: watchWho, bondLayers:/, 'the field on screen, the ‹ › layers, the picked teammate');
+  assert.match(src, /const strip = screenStrip\(\{[^}]*field: layerField, layers, layer, who: watchWho, bondLayers:/, 'the field on screen (half sides supplemented), the layers, the picked teammate');
   assert.match(src, /<\$\{BondStrip\} bonds=\$\{stripBonds\}[^>]*owner=\$\{strip\.name\}/);
   // the popup carries the player it was opened for: the strip's owner from the strip, the unit owner from a card's chip
   assert.match(src, /const bondPop = popupView\(\{ open: bondOpen, pub, priv, myId, field, units: popOps, live: liveLayers, temporary: tempLayersSnapshot \}\)/);
@@ -397,7 +418,7 @@ test('§20.15 wiring: the game screen feeds the strip, the popup and the detail 
   assert.match(src, /setBondOpen\(\(b\) => \(b && \(b\.from === 'strip' \|\| b\.from === 'info'\) \? null : b\)\)/, 'a strip or 本局信息 popup closes when the strip changes hands');
   assert.ok(!/stripBonds\.find\(\(b\) => b\.bondId === bondOpen\)/.test(src), 'no popup entry read from the strip regardless of its owner');
   assert.match(src, /requestWatch\(t\.fieldId, p\.playerId\)/, 'a team-row pick remembers the player');
-  assert.match(src, /\(!watchingOther \|\| field\.fieldId === watching\) \? cameraLayers\(field, pub, myId\)/, 'the ‹ › pill on a watched shared field');
+  assert.match(src, /\(!watchingOther \|\| layerField\.fieldId === watching\) \? cameraLayers\(layerField, pub, myId\)/, 'the ‹ › pill on a watched shared field');
   // a reload while watching a teammate's battle: the resent field becomes the watched one again (observing pill, 返回战场)
   assert.match(src, /const r = resumedWatch\(battleState, \{ pub, myId, alive, watching, seen: seenBattleRef\.current \}\);\s*seenBattleRef\.current = r\.seen;\s*if \(r\.fieldId\) setWatching\(r\.fieldId\);/);
 });
@@ -508,6 +529,12 @@ test('temporary display anchors permanent base to the battle and follows only th
   assert.equal(priv.bonds[0].layers, 120, 'input view is immutable');
   const capped = playerBonds({ pub, priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1000 } }, temporary });
   assert.deepEqual([capped[0].layers, capped[0].tempLayers], [BOND_LAYER_CAP, 20], 'cap only the permanent base');
+  // 深渊回响（layerCapOff）/ disableLayerCap：临时层不能把永久层数按 999 截断（乌萨斯盟约的战斗显示）
+  const uncapped = playerBonds({ pub: PUB({ echo: { deepecho: true } }), priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1200 } }, temporary });
+  assert.deepEqual([uncapped[0].layers, uncapped[0].tempLayers], [1200, 20], 'uncapped room: the permanent base keeps its 1200');
+  // 普通房开「禁用层数上限」实验（disableLayerCap）同样要保留 1200：与深潜同一个 layersUncapped 口径
+  const lab = playerBonds({ pub: PUB({ experimental: { disableLayerCap: true } }), priv, myId: ME, ownerId: ME, live: { p1: { yanShip: 1200 } }, temporary });
+  assert.deepEqual([lab[0].layers, lab[0].tempLayers], [1200, 20], 'normal room with disableLayerCap: same, the permanent base keeps its 1200');
   const watched = screenStrip({ ...opts, watchingOther: true, watching: 'n:p2', battleFieldId: 'n:p2' }).bonds.find(b => b.bondId === 'sargonShip');
   assert.deepEqual([watched.layers, watched.tempLayers], [40, 7]);
   const settled = screenStrip({ ...opts, combat: false, settle: true });

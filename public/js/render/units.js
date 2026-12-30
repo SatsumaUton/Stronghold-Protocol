@@ -165,11 +165,18 @@ const ICE_FRAME = 0x9fe6ff;
 /** How long a view waits for its avatar before showing the image-less placeholder diamond. */
 const PIC_WAIT_MS = 400;
 /**
- * Waits (ms, real time) before a view loads its Spine model again after the load failed or timed out (assets.js, 20 s)
- * — bounded: after the last one the view keeps its diamond until `retryAssets` (a manifest that arrived late, the tab
- * shown again). Counted from the failure; a hidden tab runs no frames, so nothing is retried while hidden.
+ * Waits (ms, real time) before a view loads its Spine model again after the load failed or timed out (assets.js, 20 s).
+ * These are the fast retries; once they run out the view keeps retrying at a slower back-off (SPINE_RETRY_MAX_MS) instead
+ * of giving up — a view that gave up showed its fallback diamond until the manifest changed or the tab was shown again,
+ * which on a screen the player keeps watching means "forever" (player report: one operator never left its avatar diamond).
+ * Counted from the failure; a hidden tab runs no frames, so nothing is retried while hidden.
  */
-export const SPINE_RETRY_MS = Object.freeze([2000, 6000, 15000, 30000]);
+export const SPINE_RETRY_MS = Object.freeze([1200, 4000, 10000, 25000]);
+/**
+ * The slowest wait (ms) a view retries a failed Spine load at, once SPINE_RETRY_MS is used up. Bounded so a genuinely
+ * unreachable model does not hammer the network, but never stops: the model appears as soon as a retry succeeds.
+ */
+export const SPINE_RETRY_MAX_MS = 60000;
 /**
  * A Spine load begun while the tab was hidden and still in flight this long (ms, real time) after the tab is shown again
  * is started again (`retryAssets` arms it, `update` fires it; GitHub #68: such a load — a request the hidden tab left
@@ -424,6 +431,12 @@ export const FORMS = Object.freeze({
         move: Object.freeze({ begin: 'Move_Begin_2', loop: 'Move_Loop_2', end: 'Move_End_2' }),
       }),
     }),
+  }),
+  // 伊利昂的木驮兽: passenger looks are Spine skins of the same skeleton (bus.half_cnt 2 → Half with passengers B/D;
+  // the cap bus.max_cnt 5 → Full with B–F); no clips change, the form only selects the skin (SpineActor.setSkin)
+  enemy_10159_mntrjn: Object.freeze({
+    half: Object.freeze({ change: null, skin: 'Half', roles: Object.freeze({}) }),
+    full: Object.freeze({ change: null, skin: 'Full', roles: Object.freeze({}) }),
   }),
   enemy_2025_syufo: Object.freeze({
     crawl: Object.freeze({ change: 'Change', roles: clipSet('Idle_02', 'Move_02', 'Die_02', 'Attack_02') }),
@@ -736,6 +749,11 @@ export class UnitView {
     this.energy = null;           // [stored energies, the trait's maximum] of a 秘术师, including zero (sync; b.snap `energy`)
     this.energyHud = null;
     this.neg = 0;                 // the share of its cap a negative-HP pool holds, 0 = none (sync; b.snap `neg`, 斩业星熊's 我执)
+    this.shield = 0;              // the HP shield's points left, 0 = none (sync; b.snap `shield`: the strip under the HP bar)
+    // 护盾条要画成「满格 + 剩余」（维护者 2026-11-10）：只画剩余的话，盾一被啃小，剩下的那截又细又短，
+    // 玩家看不出「我到底打掉多少」—— 而盾期内血条是**完全不动**的（护盾全额吸收时那次伤害被整条取消，
+    // 连伤害数字都不弹），于是主观感受就是「打不动」。所以记下这条盾升起时的大小，当它自己的满格。
+    this.shieldMax = 0;           // the shield's size when it was raised — the strip's full width (display only)
     this.motes = null;            // 魔王's orbiting 「微尘」: { n, wide } | null (sync; b.snap `motes`, render/motes.js)
     this.moteRing = null;
     this.layers = 0;              // hit-negating 护盾 layers (sync; b.snap `layers`: the official layer effect, vfx/talentfx.js)
@@ -970,7 +988,8 @@ export class UnitView {
    * load releases its own entry; the displayed model's entry (`_actorEntry`) is released when that model is replaced or
    * destroyed. A model that fails to load falls back to the entry's `fallback` (an optional local-client model,
    * assets.js spineEntry: DESIGN §13) when it names one; otherwise the view keeps its fallback diamond and — while no
-   * model is shown — loads again after SPINE_RETRY_MS (a timed-out or failed download used to stay a diamond for good).
+   * model is shown — retries on a back-off that never gives up (SPINE_RETRY_MS then SPINE_RETRY_MAX_MS), so a model that
+   * failed once still appears when a later attempt succeeds.
    */
   _acquireSpine(entry, id, retry = false) {
     const a = this.ctx.assets;
@@ -1023,13 +1042,14 @@ export class UnitView {
       this.swapT = swap ? 1 : 0;
       this.actor.spine.alpha = swap ? 1 : 0;
       // measure the clips it can play now (sampled over the next frames, render/app.js stepClipBounds): its impostor box
-      // is ready before a crowd needs it (_impBox)
-      try { this.actor.clipBounds([...this._clipNames().keys()]); } catch { /* _impBox asks again */ }
+      // is ready before a crowd needs it (_impBox) — including the attachments of any form skins (FORMS `skin`)
+      try { this.actor.clipBounds([...this._clipNames().keys()], this._formSkins()); } catch { /* _impBox asks again */ }
       // a mode the unit is already in (a model built or rebuilt after the change): its clip set, no change clip — a dead
       // one lies in the form it died in (a 替身 knocked out: the sim resets the form at once, but the Front model it lies
       // down with facing UP, §22.1, is built a frame later; a model rebuilt while it is down)
       const f = this._formSpec() || (this.alive ? null : this._dieForm);
       if (f) this.actor.setForm(f.roles);
+      this.actor.setSkin(f?.skin || null);
       // replay current state (a dead model resumes its Die clip where it would be — a knocked-down one holds its end)
       if (!this.alive) {
         const d = this.actor.die();
@@ -1058,8 +1078,21 @@ export class UnitView {
       this._releaseEntry(entry);
       if (this.destroyed || req !== this._spineReq) return;
       if (entry.fallback) { this._acquireSpine(entry.fallback, id, retry); return; }
-      // keep the fallback diamond (or the model already shown: a failed Front ⇄ Back swap) — and try again later
-      if (!this.actor && this._spineTries < SPINE_RETRY_MS.length) this._retryAt = nowMs() + SPINE_RETRY_MS[this._spineTries++];
+      // 失败后保留菱形头像兜底，稍后重试。
+      //
+      // 以前这里是「SPINE_RETRY_MS 用完就彻底放弃」（1200/4000/10000/25000 四档，合计约 40 秒），
+      // 之后这个单位会一直挂着菱形头像，直到素材清单变化或玩家切走标签页再回来
+      // （retryAssets 只在资产变更 / visibilitychange 时触发）。
+      // 玩家反馈「某个干员一直只显示头像没有模型」正是这个原因：多单位并发加载时
+      // 个别请求超时/失败，40 秒后就被永久放弃，而玩家一直盯着屏幕不会触发重试。
+      //
+      // 现在：前几档仍按 SPINE_RETRY_MS 快速重试，用完后转入长期退避（封顶 60 秒）继续重试。
+      // 模型一旦加载成功就清零计数回到正常；不会无限紧密重试拖垮网络。
+      const tries = this._spineTries++;
+      const wait = tries < SPINE_RETRY_MS.length
+        ? SPINE_RETRY_MS[tries]
+        : Math.min(SPINE_RETRY_MAX_MS, SPINE_RETRY_MS[SPINE_RETRY_MS.length - 1] * (tries - SPINE_RETRY_MS.length + 1));
+      this._retryAt = nowMs() + wait;
     });
   }
 
@@ -1068,6 +1101,15 @@ export class UnitView {
     const f = form ? FORMS[this.info.spine || this.info.defId]?.[form] || null : null;
     if (f?.combat && this._manifoldCombat) return { ...f, roles: { ...f.roles, attack: loop(f.combat), skill: { ...f.roles.skill, loop: f.combat } } };
     return f;
+  }
+
+  /** The Spine skins of every form of this model (FORMS `skin`): the impostor box must cover their attachments too. */
+  _formSkins() {
+    const forms = FORMS[this.info.spine || this.info.defId];
+    if (!forms) return null;
+    const skins = [];
+    for (const f of Object.values(forms)) if (f && typeof f.skin === 'string' && !skins.includes(f.skin)) skins.push(f.skin);
+    return skins.length ? skins : null;
   }
 
   /** Existing 'copy' fx: select one official form, before its next attack (both board renderers). */
@@ -1112,6 +1154,8 @@ export class UnitView {
     const change = f && f.change && !(late > 0 && late >= (this.actor.dur?.(f.change) ?? Infinity)) ? f.change : null;
     if (f) this.actor.setForm(f.roles, change, f.end && dur > 0 ? { clip: f.end, in: dur, roles: next } : null);
     else if (prev) this.actor.setForm(null, prev.leave && !(late > 0 && late >= (this.actor.dur?.(prev.leave) ?? Infinity)) ? prev.leave : null);
+    // a form whose look is another Spine skin of the same skeleton (FORMS `skin`: 木驮兽 Half / Full); null = default
+    this.actor.setSkin(f?.skin || null);
   }
 
   // ---- HUD -------------------------------------------------------------------------------------------------
@@ -1123,6 +1167,10 @@ export class UnitView {
     this.hpFill = bar(P, h, this.isEnemy ? (this.isBoss ? COLORS.hpBoss : COLORS.hpEnemy) : COLORS.hpAlly);
     // a negative-HP pool (斩业星熊's 我执), drawn over the drained HP bar as the red bar
     this.negFill = bar(P, h, COLORS.hpNeg);
+    // 护盾条是**两条**（维护者 2026-11-10）：底下的暗条是这条盾升起时的满格，上面的亮条是剩余。
+    // 只画剩余的话，盾被打掉一截后剩下的又细又短，玩家读不出「我打掉了多少」—— 盾期内血条本来就不动
+    // （全额吸收的那次伤害被整条取消，连数字都不弹），于是就成了「打不动」。暗条给出分母，亮条给出分子。
+    this.shieldGhost = bar(P, h, COLORS.shield, 0.3);
     this.shieldBar = bar(P, h, COLORS.shield, 0.95);
     this.spBg = bar(P, h, COLORS.hpBack, 0.85);
     this.spFill = bar(P, h, COLORS.sp);
@@ -1132,7 +1180,7 @@ export class UnitView {
     this.spGlow.blendMode = P.BLEND_MODES.ADD;
     h.addChild(this.spGlow);
     // nothing shows until the first HUD update decides (a culled or prep view never draws bars)
-    for (const b of [this.hpBg, this.hpGhost, this.hpFill, this.negFill, this.shieldBar, this.spBg, this.spFill, this.spGlow]) b.visible = false;
+    for (const b of [this.hpBg, this.hpGhost, this.hpFill, this.negFill, this.shieldGhost, this.shieldBar, this.spBg, this.spFill, this.spGlow]) b.visible = false;
     this.chip = null;
     // operators only: summon tokens have no tier (hand and field alike)
     if (!this.isEnemy && !this.isToken && this.info.kind !== 'device') {
@@ -1155,6 +1203,29 @@ export class UnitView {
     this.countText = null;
     this.ammoText = null;          // 设置「弹药数量」: the magazine's count under the ammo bar (_updateAmmoCount)
     this.itemPips = [];
+    // 「深渊回响」悬赏目标（维护者 2026-11-05）：头顶金币 + 金色光晕，战斗里一眼能认出「这只是悬赏怪」
+    this._bounty = 0;
+    this.bountyGlow = new P.Sprite(fxAtlas().tex.glow);
+    this.bountyGlow.anchor.set(0.5);
+    this.bountyGlow.tint = 0xffd34d;
+    this.bountyGlow.blendMode = P.BLEND_MODES.ADD;
+    this.bountyGlow.alpha = 0.55;
+    this.bountyGlow.visible = false;
+    h.addChild(this.bountyGlow);
+    this.bountyIcon = new P.Sprite(fxAtlas().tex.coin);
+    this.bountyIcon.anchor.set(0.5);
+    this.bountyIcon.tint = 0xffd34d;
+    this.bountyIcon.visible = false;
+    h.addChild(this.bountyIcon);
+  }
+
+  /**
+   * 悬赏目标标记：`n > 0`（金币数）时在头顶画金币 + 金色光晕。
+   * @param {number} n
+   */
+  setBounty(n) {
+    this._bounty = Math.max(0, Math.trunc(Number(n) || 0));
+    if (this.bountyIcon) this.bountyIcon.visible = false;   // 可见性由 _updateHud 每帧按状态决定
     this._itemPipRows = 0;
     this.itemProgressText = null;
     this.setItemProgress(this.info.itemProgress);
@@ -1249,6 +1320,11 @@ export class UnitView {
     this.hp = hp;
     this.sp = s.sp; this.spMax = s.spMax;
     this.ammo = s.ammo || null; this.wolves = s.wolves || null; this.neg = s.neg > 0 ? Math.min(1, s.neg) : 0;
+    this.shield = s.shield > 0 ? s.shield : 0;
+    // 这条盾的「满格」：升起 / 变大时记下新的峰值，缩小时保留（见构造器里的说明）。盾归零就清掉，
+    // 这样下一次升起（includes 换形态后重新挂盾）从头算，不会停在旧尺度上。
+    if (!(this.shield > 0)) this.shieldMax = 0;
+    else if (this.shield > this.shieldMax) this.shieldMax = this.shield;
     this.motes = s.motes && s.motes.n > 0 ? s.motes : null;
     this.coins = s.coins || null;
     this.energy = s.energy || null;
@@ -1968,6 +2044,7 @@ export class UnitView {
     this._modelDirty = true;
     // a model built while it lay in a form's death pose (_dieForm) stands up on the unit's own clips
     if (this._dieForm && this.actor && !this._formSpec()) this.actor.setForm(null);
+    if (this.actor) this.actor.setSkin(this._formSpec()?.skin || null);
     this._dieForm = null;
     this.dying = 0; this.remove = false; this.alpha = 1;
     this.down = null;
@@ -2216,11 +2293,15 @@ export class UnitView {
       this.facingArrow.alpha = 0.9 * alpha;
     } else if (this.facingArrow) this.facingArrow.visible = false;
 
-    // elite aura
+    // elite aura: a battle effect. 2026-12-12（玩家：准备阶段就显示了这个干员的特效）：
+    //   golden 棋子的金色光晕在 prep（备战的棋盘 / 预览）里也要隐藏；准备阶段只留棋子本体和等级/金色标记。
     if (this.aura) {
-      const k = 0.35 + 0.12 * Math.sin(t * 2.2 + this.bob);
-      this.aura.alpha = k;
-      this.aura.scale.set((s * bodyScale * 1.3) / 128, (s * bodyScale * 1.9) / 128);
+      this.aura.visible = !this.prep;
+      if (!this.prep) {
+        const k = 0.35 + 0.12 * Math.sin(t * 2.2 + this.bob);
+        this.aura.alpha = k;
+        this.aura.scale.set((s * bodyScale * 1.3) / 128, (s * bodyScale * 1.9) / 128);
+      }
     }
 
     // keep the original short-circuit: many views never build an actor (prep chips, diamonds, tests), so the model
@@ -2263,7 +2344,10 @@ export class UnitView {
     const prep = this.prep;
     const showBars = !prep && this.alive && this.info.kind !== 'item';
     const damaged = this.hp < this.maxHp - 0.5;
-    const showHp = showBars && (!this.isEnemy || damaged || this.isBoss) && !NO_HP_BAR.has(this.info.defId);
+    // a shielded enemy shows its bar before it is hit too (维护者 2026-11-07: the shield's share must be readable while it
+    // is still up — the strip below rides on this bar)
+    const shielded = showBars && !!(this.flags & UF.SHIELD);
+    const showHp = showBars && (!this.isEnemy || damaged || this.isBoss || shielded) && !NO_HP_BAR.has(this.info.defId);
     const bw = clamp(s * (this.isBoss ? UNIT.bossBarWidth : UNIT.barWidth), 24, this.isBoss ? 260 : 96);
     const bh = clamp(s * (this.isBoss ? 0.12 : 0.075), 3, this.isBoss ? 12 : 7);
     // a knocked-down operator's HUD is its redeploy ring alone, drawn at full strength over the greyed model
@@ -2272,6 +2356,23 @@ export class UnitView {
     this.shake = Math.max(0, this.shake - dt);
     const x0 = x - bw / 2 + sx;
     let cy = y - 4;
+    // 「深渊回响」悬赏目标：头顶金币 + 金色光晕（维护者 2026-11-05）。位置随血条走，
+    // 但**不依赖血条可见**（没受伤的悬赏怪也要能认出来）。
+    const bountyOn = this._bounty > 0 && !prep && this.alive;
+    if (this.bountyIcon) {
+      this.bountyIcon.visible = bountyOn;
+      this.bountyGlow.visible = bountyOn;
+      if (bountyOn) {
+        const size = clamp(bh * 2.2, 11, 22);
+        const by2 = cy - bh - size * 0.75;
+        this.bountyIcon.position.set(x, by2);
+        this.bountyIcon.width = size;
+        this.bountyIcon.height = size;
+        this.bountyGlow.position.set(x, by2);
+        this.bountyGlow.width = size * 2.6;
+        this.bountyGlow.height = size * 2.6;
+      }
+    }
     // HP
     this.hpBg.visible = this.hpFill.visible = this.hpGhost.visible = showHp;
     if (showHp) {
@@ -2283,14 +2384,28 @@ export class UnitView {
       this.hpGhost.position.set(x0, cy); this.hpGhost.width = bw * g; this.hpGhost.height = bh;
       this.hpFill.position.set(x0, cy); this.hpFill.width = bw * k; this.hpFill.height = bh;
       if (!this.isEnemy) this.hpFill.tint = k < 0.3 ? COLORS.hpAllyLow : COLORS.hpAlly;
+      else if (this._bounty > 0) this.hpFill.tint = 0xffd34d;   // 悬赏目标：血条金色描边（2026-11-05）
     }
     // 业火 我执: her HP sits on the 1-HP floor and the damage past it fills a pool — the red bar over the drained green one
     const neg = showHp ? this.neg : 0;
     this.negFill.visible = neg > 0;
     if (neg > 0) { this.negFill.position.set(x0, cy); this.negFill.width = bw * neg; this.negFill.height = bh; }
-    const shielded = showHp && (this.flags & UF.SHIELD);
-    this.shieldBar.visible = !!shielded;
-    if (shielded) { this.shieldBar.position.set(x0, cy - bh / 2 - 1); this.shieldBar.width = bw; this.shieldBar.height = Math.max(1.5, bh * 0.35); }
+    // the HP shield: a strip right under the bar whose width is the shield's share of max HP, so it visibly shrinks as
+    // the shield absorbs the hits (维护者 2026-11-07: the player must see how much shield is left). A hit-count barrier
+    // (shieldHits: 泥岩's layers) has no amount in the snapshot — it keeps the whole strip as before.
+    this.shieldBar.visible = !!(shielded && showHp);
+    this.shieldGhost.visible = this.shieldBar.visible;
+    if (this.shieldBar.visible) {
+      // 满格 = 这条盾升起时的大小（shieldMax），没有数值时退回整条（hit-count 护盾，见上）
+      const full = this.shieldMax > 0 ? clamp(this.shieldMax / Math.max(1, this.maxHp), 0, 1) : 1;
+      const left = this.shield > 0 && this.shieldMax > 0 ? clamp(this.shield / this.shieldMax, 0, 1) : 1;
+      this.shieldGhost.position.set(x0, cy - bh / 2 - 1);
+      this.shieldGhost.width = Math.max(2, bw * full);
+      this.shieldGhost.height = Math.max(1.5, bh * 0.35);
+      this.shieldBar.position.set(x0, cy - bh / 2 - 1);
+      this.shieldBar.width = Math.max(2, bw * full * left);
+      this.shieldBar.height = Math.max(1.5, bh * 0.35);
+    }
     // SP — or, while an ammo skill runs, its magazine: yellow cells, one per round, emptying from the right (b.snap `ammo`;
     // the SP bar's own fraction, ammoLeft / ammoMax, is the same width). Without an `ammo` row the bar is the plain SP bar.
     const ammo = !this.isEnemy ? this.ammo : null;
@@ -2618,7 +2733,7 @@ export class UnitView {
     if (this._box) return this._box;
     const a = this.actor;
     const names = this._clipNames();
-    const rects = typeof a.clipBounds === 'function' ? a.clipBounds([...names.keys()]) : false;
+    const rects = typeof a.clipBounds === 'function' ? a.clipBounds([...names.keys()], this._formSkins()) : false;
     if (rects === null) return null;
     let box = null;
     const unmeasured = new Set();   // clips whose sampling threw (false): drawn directly while they play

@@ -6,7 +6,8 @@
 // in a row agree, and a match on screen is never thrown away — the guard waits for it (and its settlement) to end.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkBuildOnce, startBuildGuard, fetchBuild, BUILD_CHECK_MS, BUILD_FETCH_TIMEOUT_MS } from '../../public/js/ui/buildGuard.js';
+import { checkBuildOnce, startBuildGuard, fetchBuild, updateHintAllowed, BUILD_CHECK_MS, BUILD_FETCH_TIMEOUT_MS } from '../../public/js/ui/buildGuard.js';
+import { PHASE } from '../../shared/constants.js';
 
 /** A fake fetch answering /healthz with `build` (null → the frame carries none). */
 const fetchOf = (build) => async (url, init) => {
@@ -24,6 +25,12 @@ test('fetchBuild: the tag, or null when unreachable / not reported / too slow', 
   const t0 = Date.now();
   assert.equal(await fetchBuild(() => new Promise(() => {}), { timeoutMs: 20 }), null);
   assert.ok(Date.now() - t0 < BUILD_FETCH_TIMEOUT_MS, 'gives up on its own timeout');
+});
+
+test('fetchBuild: 优先使用前端页面标识 pageBuild，旧服务器没有该字段时退回 build', async () => {
+  const fetchBoth = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, build: 'full-runtime', pageBuild: 'frontend-page' }) });
+  assert.equal(await fetchBuild(fetchBoth), 'frontend-page', '只按前端页面更新触发刷新提示');
+  assert.equal(await fetchBuild(fetchOf('legacy-full')), 'legacy-full', '旧服务器退回 build');
 });
 
 test('checkBuildOnce: first sighting, unchanged, changed, and unknown when the server says nothing', async () => {
@@ -80,6 +87,42 @@ test('startBuildGuard: records this page\'s build in memory, reloads once on a N
   assert.equal(m.guard.stale(), true);
 });
 
+test('reset(): stops reporting stale but KEEPS watching (2026-10-31, "大厅里也要提示更新")', async () => {
+  // 维护者要求：更新后，已经建了房、或者还停在大厅里的人也要看到「刷新换新版本」的提示。
+  // 以前 main.js 在「离开房间」时直接 buildGuard.stop()，于是这些人永远收不到提示。
+  // 现在改成 reset()：清掉刚结束那一局的提示，但**继续监控**。
+  const m = manual();
+  await new Promise((r) => setTimeout(r, 0));      // 首次检查：基准 = aaa
+  m.setBuild('bbb');
+  await m.tick();                                  // 一次观测，还不够
+  await m.tick();                                  // 两次一致 → 判定 stale
+  assert.equal(m.guard.stale(), true);
+  assert.equal(m.calls.stale.length, 1);
+
+  // 离开房间：reset 清掉状态，但监控还在。
+  // ⚠ 这里要先让在途的 check() 落定：tick() 只是触发，await 的是微任务，
+  //   而 check 内部有多个 await —— 不先 flush 就可能读到上一轮尚未写完的 stale。
+  m.guard.reset();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(m.guard.stale(), false, 'reset 之后不再报告 stale');
+
+  // 服务器仍是新版本：再检查两轮应该**重新**判定为 stale 并再次通知
+  await m.tick();
+  await m.tick();
+  assert.equal(m.guard.stale(), true, 'reset 之后仍在监控：新版本会被重新发现');
+  assert.equal(m.calls.stale.length, 2, '第二次 stale 也要通知（大厅里的横幅靠它）');
+});
+
+test('reset() after stop() is a no-op (a stopped guard never comes back)', async () => {
+  const m = manual();
+  await new Promise((r) => setTimeout(r, 0));
+  m.guard.stop();
+  m.guard.reset();
+  m.setBuild('bbb');
+  await m.tick();
+  assert.equal(m.guard.stale(), false, 'stop 之后不能再判定 stale');
+  assert.equal(m.calls.stale.length, 0);
+});
 test('startBuildGuard: a NEW build that is then not served twice is dropped (rolling deploy / reverts)', async () => {
   const m = manual();
   await new Promise((r) => setTimeout(r, 0));
@@ -167,4 +210,175 @@ test('onHealth: told every /healthz body a check reads — what else the page re
   assert.deepEqual(state, { installedPlugins: 0, installedNotices: true }, 'language-only notices reach the title');
   onHealth({});
   assert.deepEqual(state, { installedPlugins: 0, installedNotices: false }, 'a notice-free server clears the hint');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 2026-10-31 维护者要求：「服务器更新需要刷新的提示，**对局中不要弹出**，
+// 只有结算界面、房间准备阶段、大厅的时候弹出。」
+// ---------------------------------------------------------------------------------------------------
+
+test('updateHintAllowed: 对局中（任何阶段）都不提示，只在大厅/房间/结算提示', () => {
+  // 大厅、房间准备阶段、标题页：不是对局，提示照常
+  assert.equal(updateHintAllowed('lobby', undefined), true, '大厅');
+  assert.equal(updateHintAllowed('room', undefined), true, '房间准备阶段');
+  assert.equal(updateHintAllowed('title', undefined), true, '标题页');
+  // 结算界面：RESULT 时 selectRoute 仍是 'game'，靠 phase 放行
+  assert.equal(updateHintAllowed('game', PHASE.RESULT), true, '结算界面（RESULT）');
+  // 对局中：除了 RESULT 一律挡住
+  for (const ph of [PHASE.INFO_CHECK, PHASE.BAND_DRAFT, PHASE.BATTLE_CHECK, PHASE.PREP, PHASE.ROUND_START,
+    PHASE.SP_DRAFT, PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HIDDEN_CORE, PHASE.SETTLE]) {
+    assert.equal(updateHintAllowed('game', ph), false, `对局中不提示：${ph}`);
+  }
+  // 对局刚开头 m.public 还没到（route 已是 game、phase 还是 LOBBY）：也算对局中
+  assert.equal(updateHintAllowed('game', PHASE.LOBBY), false, 'm.public 未到但已在开局');
+  assert.equal(updateHintAllowed('game', undefined), false, '没有 phase 但已在 game 路由');
+});
+
+test('connBanner 用的是 hintAllowed：对局中横幅不画，sp-conn 也不亮（toast 不会被白压下去）', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../../public/js/ui/connBanner.js', import.meta.url), 'utf8');
+  // 判定函数必须被真正用上，而不是只 import 进来
+  assert.match(src, /updateHintAllowed\(route, phase\)/, '横幅必须用 updateHintAllowed 决定画不画');
+  assert.match(src, /const staleShown = stale && hintAllowed/, '显示条件 = 是旧版本 且 这一屏允许提示');
+  // 两个早退分支和 sp-conn 都要用 staleShown，不能用裸 stale
+  assert.match(src, /bannerVisible\(conn, entered, restoring, staleShown\)/, 'sp-conn 必须跟随 staleShown');
+  assert.match(src, /conn\.status === 'online' && !restoring && !staleShown/, '在线且允许提示时才继续渲染');
+  assert.match(src, /conn\.status === 'online' && staleShown/, '横幅由 staleShown 把关');
+  // 反过来：不能残留用裸 stale 做显示判断（那会绕过闸门）
+  assert.doesNotMatch(src, /=== 'online' && stale\)/, '不能残留用裸 stale 判断显示');
+});
+
+test('刷新横幅只在节点真正换版后提示：未重启生效的节点不弹任何刷新提示', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../../public/js/ui/connBanner.js', import.meta.url), 'utf8');
+  assert.match(src, /const stale = !adminWatch && buildStale/, '只有 buildStale（前端 pageBuild 变化）才显示刷新横幅');
+  assert.doesNotMatch(src, /import\s+\{[^}]*checkNodeAcceptsNew|checkNodeAcceptsNew\s*\(|const \[oldNode|setOldNode/,
+    '不再用 X-SP-Accepts-New 在旧节点上提示刷新（刷新会被 cookie 粘回旧节点）');
+  assert.doesNotMatch(src, /当前节点尚未更新/, '旧节点不显示「当前节点尚未更新」刷新提示');
+  assert.match(src, /t\('前端页面已更新，请刷新页面'\)/);
+  assert.match(src, /onClick=\$\{reloadKeepingRoom\}>\$\{t\('刷新页面'\)\}/, '刷新按钮仍然保留');
+});
+
+test('只有前端页面标识 pageBuild 变化才触发刷新提示；纯 build（后端 / 数据）变化不触发', async () => {
+  let body = { build: 'full-1', pageBuild: 'page-1' };
+  let reloads = 0;
+  const staleCalls = [];
+  const guard = startBuildGuard({
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ ...body }) }),
+    reload: () => { reloads++; },
+    inMatch: () => false,
+    setInterval: () => 1,
+    clearInterval: () => {},
+    onStale: (info) => staleCalls.push(info),
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(guard.known(), 'page-1');
+  // 只改后端/数据（build 变，pageBuild 不变）：不提示、不刷新
+  body = { build: 'full-2', pageBuild: 'page-1' };
+  await guard.check();
+  await guard.check();
+  assert.equal(guard.stale(), false, '纯后端 / 数据变化不算前端页面更新');
+  assert.equal(reloads, 0);
+  assert.equal(staleCalls.length, 0);
+  // 前端页面变化（pageBuild 变）：两次确认后提示刷新
+  body = { build: 'full-2', pageBuild: 'page-2' };
+  await guard.check();
+  await guard.check();
+  assert.equal(guard.stale(), true, '前端页面更新才触发刷新提示');
+  assert.equal(reloads, 1);
+  assert.equal(staleCalls.length, 1);
+  guard.stop();
+});
+
+test('只有前端内容更新（build 不变、仅 pageBuild 变化）也会触发刷新提示', async () => {
+  let page = 'page-1';
+  const full = 'full-1';
+  let reloads = 0;
+  const guard = startBuildGuard({
+    fetchFn: async () => ({ ok: true, status: 200, json: async () => ({ build: full, pageBuild: page }) }),
+    reload: () => { reloads++; },
+    inMatch: () => false,
+    setInterval: () => 1,
+    clearInterval: () => {},
+  });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(guard.known(), 'page-1');
+  page = 'page-2'; // 只更新前端页面内容，build（完整运行时）保持不变
+  await guard.check();
+  await guard.check();
+  assert.equal(guard.stale(), true, '只有前端内容更新也应提示刷新');
+  assert.equal(reloads, 1);
+  guard.stop();
+});
+
+test('版本不一致时也只在节点已重启换版（buildStale）后给刷新按钮，旧节点只提示稍后重试', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../../public/js/ui/connBanner.js', import.meta.url), 'utf8');
+  assert.match(src, /versionMismatch && !buildStale\s*\?\s*t\('客户端版本与服务器不一致，请稍后重试'\)/,
+    '未更新节点不提示刷新页面');
+  assert.match(src, /versionMismatch \? \(buildStale \? \{ label: t\('刷新页面'\), run: reloadKeepingRoom \} : null\)/,
+    '版本不一致的刷新按钮只在 buildStale 时出现');
+});
+
+test('resume(): 离开房间不停表、也不清 stale —— 大厅/结算该看到的提示必须还在', async () => {
+  // 这是「对局中不弹、离开后要弹」的关键：如果 sp-room-left 把 stale 清掉，
+  // 玩家要在大厅里再干等 2 次检查（约 2 分钟）才能重新看到提示。
+  const m = manual({ inMatch: true });
+  await new Promise((r) => setTimeout(r, 0));
+  m.setBuild('bbb');
+  await m.tick();
+  await m.tick();
+  assert.equal(m.guard.stale(), true, '对局中已判定为旧版本');
+  assert.equal(m.calls.reload, 0, '对局中绝不自动刷新');
+  // 对局结束：现在改走 resume()，而不是 reset()
+  m.setInMatch(false);
+  m.guard.resume();
+  assert.equal(m.guard.stale(), true, 'resume 不能把「已更新」这个结论清掉');
+  // 且监控还在：之后服务器再换一次版本照样能发现
+  m.setBuild('ccc');
+  await m.tick();
+  await m.tick();
+  assert.equal(m.guard.known(), 'aaa', 'known 没被当成新基准（否则以后再换版就发现不了）');
+});
+
+test('main.js: sp-room-left 走 resume，不再 reset + 清 buildStale', async () => {
+  const src = (await import('node:fs')).readFileSync(new URL('../../public/js/main.js', import.meta.url), 'utf8');
+  const block = /addEventListener\('sp-room-left'[\s\S]*?\}\);/.exec(src)?.[0];
+  assert.ok(block, 'main.js 仍然监听 sp-room-left');
+  assert.match(block, /buildGuard\.resume\?\.\(\)/, '离开房间只恢复监控，不重置判定');
+  assert.doesNotMatch(block, /buildGuard\.reset/, '不能再用 reset（会把大厅里该出现的提示一起抹掉）');
+  assert.doesNotMatch(block, /buildStale: false/, '不能清 buildStale（同上）');
+});
+
+test('离开对局 / 回大厅（matchChrome、main.backToLobby）也不清 buildStale，提示要在正确的时机出现', async () => {
+  const fs = await import('node:fs');
+  const main = fs.readFileSync(new URL('../../public/js/main.js', import.meta.url), 'utf8');
+  const chrome = fs.readFileSync(new URL('../../public/js/ui/matchChrome.js', import.meta.url), 'utf8');
+  const back = /function backToLobby\(\)[\s\S]*?\n\}/.exec(main)?.[0] || '';
+  assert.ok(back, '找到 backToLobby');
+  assert.doesNotMatch(back, /buildStale\s*:\s*false/, 'backToLobby 不能清 buildStale');
+  assert.doesNotMatch(chrome, /buildStale\s*:\s*false/, '离开对局的按钮不能清 buildStale（对局中隐藏、回大厅继续显示）');
+  // 唯一允许清 buildStale 的地方是管理员隐藏观战关闭（主动停掉守卫）。
+  const clears = [...main.matchAll(/buildStale\s*:\s*false/g)].length;
+  assert.equal(clears, 1, 'main.js 只保留管理员观战关闭那一处清 buildStale');
+});
+
+// ---------------------------------------------------------------------------------------------------
+// 2026-11-01 维护者：「为什么我这里还是有网络中断的提示」——
+// 节点滚动重启会让 WebSocket 断 1–3 秒，前端自动重连就好，但横幅立刻弹出来。
+// 要求：短断线不显示横幅（用户无感），真断线（>2 秒）照常显示。
+// ---------------------------------------------------------------------------------------------------
+
+test('reconnecting 也有宽限期（conn-banner--flap，2 秒），短断线不弹横幅', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../../public/js/ui/connBanner.js', import.meta.url), 'utf8');
+  // reconnecting 必须被纳入「短状态」
+  assert.match(src, /const flapping = conn\.status === 'reconnecting'/, 'reconnecting 要单独识别');
+  assert.match(src, /flapping \|\| \(conn\.status === 'connected'/, 'reconnecting 要进 transient');
+  // 且用 2 秒的 flap 变体，而不是普通 soft
+  assert.match(src, /conn-banner--flap/, '断线重连用 conn-banner--flap');
+  assert.match(src, /conn-banner--soft/, '其他短状态仍用 soft');
+  // CSS 里要有 2 秒延迟 + backwards（动画开始前保持隐藏）
+  const css = fs.readFileSync(new URL('../../public/css/components.css', import.meta.url), 'utf8');
+  const rule = /\.conn-banner--flap\s*\{[^}]*\}/.exec(css)?.[0] || '';
+  assert.match(rule, /2s/, 'conn-banner--flap 要有 2 秒延迟');
+  assert.match(rule, /backwards/, 'backwards 填充：动画开始前保持 from 帧（隐藏）');
+  assert.match(rule, /conn-in-soft/, '复用 conn-in-soft 关键帧（from: opacity 0 / visibility hidden）');
 });

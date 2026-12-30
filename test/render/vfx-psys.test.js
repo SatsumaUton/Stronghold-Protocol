@@ -91,11 +91,79 @@ describe('emission', () => {
     assert.equal(run(half, 0.1), 5);
   });
 
+  test('a huge rate with maxNumParticles = 1 only attempts the free slots (魔王追悼 flower emitters: 1e7, max 1)', () => {
+    // The 追悼 skin's orbit trails carry emitters with rateOverTime 1e7 and maxNumParticles 1 (the official "spawn one"
+    // trick). Enumerating every emitted particle per frame cost tens of millions of doomed spawn calls per second.
+    const ps = new PSys(compileSystem(sys({
+      top: { looping: true },
+      I: { maxNumParticles: 1, startLifetime: 5 },
+      E: { rateOverTime: 10000000 },
+    })), {});
+    ps.play(ID);
+    const bound = PSys.prototype._spawn.bind(ps);
+    let calls = 0;
+    ps._spawn = (...a) => { calls++; return bound(...a); };
+    const t0 = performance.now();
+    run(ps, 1);
+    const ms = performance.now() - t0;
+    assert.equal(ps.count, 1);
+    assert.ok(calls <= 120, `spawn attempts ${calls}`);
+    assert.ok(ms < 100, `1 s of the huge-rate system took ${ms} ms`);
+  });
+
+  test('huge bursts and sub-emitter spawns stop at the free particle slots', () => {
+    const ps = new PSys(compileSystem(sys({
+      top: { looping: true },
+      I: { maxNumParticles: 2, startLifetime: 5 },
+      E: { m_Bursts: [{ time: 0, countCurve: 100000000, cycleCount: 1, repeatInterval: 0.01, probability: 1 }] },
+    })), {});
+    ps.play(ID);
+    const bound = PSys.prototype._spawn.bind(ps);
+    let calls = 0;
+    ps._spawn = (...a) => { calls++; return bound(...a); };
+    ps.update(1 / 60, ID);
+    assert.equal(ps.count, 2);
+    assert.ok(calls <= 2, `burst spawn attempts ${calls}`);
+    // A sub-emitter burst / late burst calling _emitAt with a huge count is bounded the same way.
+    calls = 0;
+    ps._emitAt(100000000, 0, 0, 0, null);
+    assert.equal(calls, 0, 'full system attempts no spawns');
+    ps.clear();
+    calls = 0;
+    ps._emitAt(100000000, 0, 0, 0, null);
+    assert.equal(ps.count, 2);
+    assert.ok(calls <= 2, `_emitAt spawn attempts ${calls}`);
+  });
+
   test('prewarm starts a looping system as if one loop had run', () => {
     const ps = new PSys(compileSystem(sys({ top: { looping: true, prewarm: true, startDelay: 5 }, I: { startLifetime: 2 }, E: { rateOverTime: 10 } })), {});
     ps.play(ID);
     assert.ok(ps.count >= 9 && ps.count <= 11, `prewarmed ${ps.count}`);
     assert.equal(ps.delay, 0, 'no start delay with prewarm');
+  });
+
+  test('prewarm of a very long looping emitter with short-lived particles warms only a bounded window', () => {
+    // demkni_skill_03_range_boc_1 etc. carry lengthInSec 999 with a 1–5 s particle life: simulating the whole loop
+    // took 78 ms per play (30,000 steps); a steady-state window of a few lifetimes gives the same visible particles.
+    const ps = new PSys(compileSystem(sys({
+      top: { lengthInSec: 999, looping: true, prewarm: true },
+      I: { startLifetime: 2, maxNumParticles: 100 },
+      E: { rateOverTime: 10 },
+    })), {});
+    const orig = PSys.prototype._step;
+    let steps = 0;
+    ps._step = function (...a) { steps++; return orig.apply(this, a); };
+    ps.play(ID);
+    assert.ok(steps <= 1000, `prewarm steps ${steps}`);
+    assert.ok(ps.count >= 15 && ps.count <= 25, `steady-state particles ${ps.count}`);
+    // A long-lived ambient emitter still warms its full loop (count grows across the 999 s).
+    const longLife = new PSys(compileSystem(sys({
+      top: { lengthInSec: 999, looping: true, prewarm: true },
+      I: { startLifetime: 999, maxNumParticles: 1000 },
+      E: { rateOverTime: 1 },
+    })), {});
+    longLife.play(ID);
+    assert.ok(longLife.count > 900, `long-lived prewarm kept ${longLife.count} particles`);
   });
 
   test('rate over distance emits per unit the emitter moves (none while it stands)', () => {

@@ -10,7 +10,7 @@
 // or as soon as the sprites arrive while the turn is still the player's, up to TURN_BANNER_LATE_MS after it began (a cold
 // cache no longer skips it); never with prefers-reduced-motion — the draft's header says whose turn it is. It never
 // takes a click (pointer-events none). Styles: css/screens/protocol-boot.css (.tbanner).
-import { useEffect } from '../../vendor/hooks.module.js';
+import { useEffect } from '../../vendor/hooks.module.v2.js';
 import { html } from './components.js';
 import { uiUrl } from './assetUrls.js';
 import { data } from '../data.js';
@@ -30,7 +30,8 @@ export const TURN_BANNER_LATE_MS = 5000;
 /** An official sprite: an image, or (`mask`) a box its shape is painted through in the CSS colour. */
 function Art({ k, class: cls, mask = false }) {
   const src = uiUrl(data.get('assets'), k);
-  if (!src) return null;
+  // 返回 null 的组件没有 _dom，父节点里兄弟一增删就会 insertBefore 崩溃（本服多次踩到）。
+  if (!src) return html`<span hidden data-art-empty="" />`;
   return mask
     ? html`<i class=${cls} style=${`--src:url("${src}")`}></i>`
     : html`<img class=${cls} src=${src} alt="" draggable="false" />`;

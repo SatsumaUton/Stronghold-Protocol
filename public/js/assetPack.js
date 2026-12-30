@@ -15,9 +15,20 @@
 // still match that URL. Paths are case-sensitive. Empty files are rejected. ZIP64 entry counts and offsets are
 // read; multi-disk archives are not. Caps: 500_000 entries, 64 MB central directory, 256 MB per entry.
 
+// 资源站源：window.__SP_ASSET_ORIGIN 由服务端注入（换域名不必改代码），缺省用内置值。
+function __spRemoteAssetRe() {
+  // 优先级：服务端注入 > data/config.json 的 assetOrigin > 空（不匹配任何远程地址）
+  const origin = (typeof window !== 'undefined' && window.__SP_ASSET_ORIGIN)
+    || (typeof window !== 'undefined' && window.__SP__ && window.__SP__.data
+      && window.__SP__.data.get && (window.__SP__.data.get('config') || {}).assetOrigin)
+    || '';
+  const host = String(origin).replace(/^https?:\/\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('^https?:\\/\\/' + host + '\\/assets\\/');
+}
+
 import { splitHashedPath } from '../../shared/assetPaths.js';
 import { mediaUrl } from './media.js';
-import { IMPORTED_ASSET_CACHE, addImportedPaths, putImportedAsset, pruneImportedPaths } from './assetCache.js';
+import { IMPORTED_ASSET_CACHE, addImportedPaths, isQuotaError, putImportedAsset, pruneImportedPaths, storageRoom } from './assetCache.js';
 
 export const MAX_ZIP_ENTRIES = 500_000;
 export const MAX_ENTRY_BYTES = 256 * 1024 * 1024;
@@ -361,7 +372,11 @@ export async function modelHashOf(parts) {
  */
 export function plainRel(url) {
   if (typeof url !== 'string' || /[?#\\]/.test(url) || url.includes('\0')) return null;
-  const split = splitHashedPath(url);
+  let raw = url;
+  if (/^https?:\/\//i.test(raw)) {
+    try { raw = new URL(raw).pathname; } catch { return null; }
+  }
+  const split = splitHashedPath(raw);
   if (!split.hash) return null;
   let path;
   try { path = decodeURIComponent(split.path); } catch { return null; }
@@ -377,7 +392,8 @@ function isObj(value) {
 }
 
 function isSpine(value) {
-  return isObj(value) && typeof value.skel === 'string' && value.skel.startsWith('/') && /\.skel$/.test(value.skel);
+  return isObj(value) && typeof value.skel === 'string' && /\.skel$/.test(value.skel)
+    && (value.skel.startsWith('/') || /^https?:\/\//i.test(value.skel));
 }
 
 /** Skeleton, atlas, then pages. No pages listed → the default `<skel>.png` under the same hash, as the server does. */
@@ -553,9 +569,15 @@ export async function pruneImportedAssets({ fetch: doFetch = (...args) => global
 /** The cache keys of one served URL: itself, plus the `/media/~hash/…` alias when playback would request it. */
 export function cacheUrlsFor(url) {
   const out = [];
-  if (typeof url === 'string' && url) out.push(url);
-  const media = mediaUrl(url);
-  if (typeof media === 'string' && media && media !== url) out.push(media);
+  // The game localizes external art to this server's own /assets/ (nginx reads it from disk
+  // first and falls back to the origin); cache the same URL so the service worker can answer
+  // the request the game actually makes. Must stay in step with public/js/assets.js
+  // (LOCAL_ASSET_PREFIX) — a mismatch means the imported pack never serves anything.
+  const remote = __spRemoteAssetRe();
+  const local = typeof url === 'string' && remote.test(url) ? '/assets/' + url.replace(remote, '') : url;
+  if (typeof local === 'string' && local) out.push(local);
+  const media = mediaUrl(local);
+  if (typeof media === 'string' && media && media !== local) out.push(media);
   return out;
 }
 
@@ -630,6 +652,7 @@ export function createAssetImport({
       if (!path) continue;
       list.push({
         path,
+        size: Math.max(0, Number(entry.uncompSize) || 0),
         read: async () => {
           try { return await zip.read(entry); } catch { return { ok: false, code: 'bad-entry' }; }
         },
@@ -645,6 +668,7 @@ export function createAssetImport({
       if (!path || typeof file.read !== 'function') continue;
       list.push({
         path,
+        size: Math.max(0, Number(file.size) || 0),
         read: async () => {
           try {
             const data = await file.read();
@@ -705,6 +729,21 @@ export function createAssetImport({
         packByRel.set(rel, entry);
       }
 
+      // 存储配额预检（2026-11-06 玩家反馈「导入完整素材后闪退」）：整包是几百 MB、几万条 Cache 记录。
+      // iOS Safari 越过 origin 配额时**直接杀掉页面**（不抛任何异常），桌面端也会长时间无响应 ——
+      // 所以先问浏览器还剩多少空间，装不下就当场停下说清楚，绝不写到一半把标签页送走。
+      // 估计值用压缩前的字节数（偏保守），并留 10% 给索引 JSON、Service Worker 和游戏自己的存档。
+      {
+        let needBytes = 0;
+        for (const entry of packByRel.values()) needBytes += Number(entry.size) || 0;
+        const room = await storageRoom();
+        if (room && needBytes > 0 && needBytes > room.room * 0.9) {
+          phase = 'error';
+          error = 'quota';
+          return;
+        }
+      }
+
       const spineOnly = new Set();
       for (const group of plan.groups) {
         for (const member of group.members) {
@@ -732,7 +771,13 @@ export function createAssetImport({
           if (!cachesApi?.open) throw Object.assign(new Error('cache'), { code: 'unknown' });
           cache = await cachesApi.open(IMPORTED_ASSET_CACHE);
         }
-        await putImportedAsset(cache, urls, bytes);
+        try {
+          await putImportedAsset(cache, urls, bytes);
+        } catch (err) {
+          // 桌面端越配额是「抛错」，移动端可能什么都不抛就被系统杀掉：能抛到的这一支必须当成「空间不足」，
+          // 停下并保留已写入的部分（否则会退回素材下载，白等一场）。
+          throw Object.assign(new Error('quota'), { code: isQuotaError(err) ? 'quota' : 'store', cause: err });
+        }
         for (const url of urls) {
           try { storedPaths.add(new URL(url, 'http://localhost').pathname); } catch { /* not a URL: never stored */ }
         }
@@ -830,7 +875,7 @@ export function createAssetImport({
       if (cancelFlag) phase = 'cancelled';
       else {
         phase = 'error';
-        error = cause?.code === 'bad-zip' || cause?.code === 'manifest' ? cause.code : 'unknown';
+        error = ['bad-zip', 'manifest', 'quota'].includes(cause?.code) ? cause.code : 'unknown';
       }
     } finally {
       // before the end is published: the dialog's count and the download queue read the index as the import ends

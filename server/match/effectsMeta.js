@@ -42,7 +42,7 @@
 import { dispatchOperatorTraits, operatorTraitHandler } from './operatorTraits.js';
 import { itemKey } from './gamedata.js';
 import { boardOrder, parseKey, tileKey } from './board.js';
-import { pieceBonds as bondsOfPiece } from './bondsMeta.js';
+import { pieceBonds as bondsOfPiece, projectionOf } from './bondsMeta.js';
 import { charge } from '../sim/content/dsl/budget.js';
 import { registerExtensionMeta, extensionMetaOwner } from '../sim/content/extensions.js';
 import { registerAllMeta } from '../sim/content/index.js';
@@ -51,6 +51,7 @@ import { msg, dn } from '../../shared/i18n.js';
 import { onGiftTicker } from './botEmotes.js';
 import { previewContext } from './preview.js';
 import { deriveSeed } from '../sim/rng.js';
+import { BOND_LAYER_CAP } from '../../shared/constants.js';
 import { commandMetaHandler, openSkillChangeDraft } from './bandCommands.js';
 
 export const HOOKS = Object.freeze([
@@ -542,6 +543,16 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     bond: (id) => (ps.bonds[id] ? { ...ps.bonds[id] } : null),
     bonds: () => Object.fromEntries(Object.entries(ps.bonds).map(([k, v]) => [k, { ...v }])),
     bondActive: (id) => !!(ps.bonds[id] && ps.bonds[id].active),
+    // 「按层结算」的上限 —— 只要本局解除了层数上限（`layerCapOff`：深渊回响，或实验房的 disableLayerCap）。
+    // 「远见」每 10 层给钱、「奇迹」每 100 层给钱（addon/meta.js layerCoinDue）结算到 **999 层**，
+    // 「维多利亚」每 25 层一件维式重锤（bonds/core.js payHammers）同样结算到 **999 层**：
+    // 层数照旧能继续叠（战斗增益不变），但按层发的**奖励**不再跟着涨，
+    // 否则就是无上限印钞机（远见 / 奇迹，维护者 2026-11-03 / 2026-11-07）或一次补发上百件维式重锤
+    // （玩家 2026-11-08 反馈「重启后给了很多维多利亚锤子」，见 bonds/core.js payHammers 的注释）。
+    // 普通房给 Infinity = 原版行为，一字不差。
+    bondLayerCoinCap: m.layerCapOff ? BOND_LAYER_CAP : Infinity,
+    // ★ 2026-11-20：实验房「取消特质每回合叠层限制」—— 带「本回合第 N 次」计数的特质据此每次触发。
+    traitStackUnlimited: m.traitStackUnlimited === true,
     bondCount: (id) => (ps.bonds[id] ? ps.bonds[id].count : 0),
     layers: (id) => ps.layers[id] || 0,
     board: () => boardOrder(ps.board).map(({ r, c, piece }) => ps.pieceView(piece, [r, c])),
@@ -563,9 +574,22 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     chessRecord: (id) => gd.chess(id),
     /** Bonds a chess piece counts for: its own + those granted by 变形同构体 pairings. */
     pieceBonds: (uid, fallbackPiece = null) => {
-      const piece = ps.find(uid)?.piece || (source?.piece?.uid === uid ? source.piece : null)
+      const loc = ps.find(uid);
+      const piece = loc?.piece || (source?.piece?.uid === uid ? source.piece : null)
         || (fallbackPiece?.uid === uid ? fallbackPiece : null);
-      return piece?.kind === 'chess' ? bondsOfPiece(gd, piece, ps.m?.rules) : [];
+      // 「盟约投影」（维护者 2026-11-08）：投影那条盟约算进**这块棋子自己的**盟约列表，
+      // 于是「<获得时>自身所属盟约+N」这类特质（忍冬吃到铃兰的触发就是这条路）真的会给投影加层 ——
+      // 和「变形同构体 + 对应核心盟约道具」达到的状态一模一样。
+      //
+      // ★ 2026-11-30（维护者：投影**不该对整备区**的干员生效，只对部署到场上的干员持有）：
+      //   以前这里对任何 kind==='chess' 的棋子都加投影，包括还躺在整备区（hand）/ 临时区（temp）的。
+      //   投影的语义是「场上己方干员都算它的成员」—— 一个这一回合根本没上场的干员，
+      //   不该因为它持有投影就让「获得时：自身所属盟约 +N」在手上也算数。
+      //   所以只有**场上**的棋子才带投影：`ps.find()` 的 `area` 是 'board' 才算；
+      //   拿不到位置信息时（source.piece / fallbackPiece 这两条外部调用路径）维持原样，避免误伤。
+      const onBoard = !loc || loc.area === 'board';
+      const proj = onBoard ? projectionOf(gd, ps) : null;
+      return piece?.kind === 'chess' ? bondsOfPiece(gd, piece, ps.m?.rules, proj) : [];
     },
     /** 特质 of a chess piece: [{ garrisonId, effectKey, eventType, bb, bbStr, desc }]. */
     garrisonsOf: (uid) => {
@@ -592,12 +616,17 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
     addFunds: (n, reason = '') => ps.addFunds(finiteInt(n), { reason }),
     addPendingFunds: (n) => { const v = finiteInt(n); if (v > 0) { ps.pendingFunds += v; ps.dirty(); } return v > 0 ? v : 0; },
     spendFunds: (n) => { const v = finiteInt(n); if (!ps.spend(v)) return false; ps._afterSpend(v, 'effect'); return true; },
-    grantFreeRefresh: (n = 1) => { const v = finiteInt(n); if (v > 0) { ps.shop.freeRefreshes += v; ps.dirty(); } return ps.shop.freeRefreshes; },
-    /**
-     * One special-refresh charge: the next rollShop shows `count` chess of `bond`. A 指挥 refresh passes
-     * `skipBondRefresh` and does not spend it [ASSUMED] (the shown row is the command's own picks). Absent until a
-     * garrison grants it.
-     */
+    grantFreeRefresh: (n = 1) => {
+      const v = finiteInt(n);
+      if (v > 0) {
+        // 「深渊回响」：**每回合累计**上限 5 次（奇迹·诅咒），买/卖干员触发的盟约效果也走这个口子。
+        // 以前只夹库存，玩家刷完 5 次再买/卖又能各拿 5 次 —— 等于无限刷新（维护者 2026-11-05 更正）。
+        if (m.echoVariant === 'deepecho' && typeof m._echoGrantFreeRefresh === 'function') m._echoGrantFreeRefresh(ps, v);
+        else { ps.shop.freeRefreshes += v; ps.dirty(); }
+      }
+      return ps.shop.freeRefreshes;
+    },
+    /** One special-refresh charge: the next rollShop shows `count` chess of `bond`. Absent until a garrison grants it. */
     grantBondRefresh: (bond, count) => {
       const n = finiteInt(count);
       if (!(n > 0) || typeof bond !== 'string' || !gd.bond(bond)) return 0;
@@ -695,6 +724,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
         toTemp: !!opts.toTemp,
         deferMerge: ps._deferItemMerge > 0,
         requirePool: opts.requirePool !== false,
+        overdraw: opts.overdraw === true,
       });
       return p ? view(p) : null;
     },
@@ -722,7 +752,7 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
       }
       return m.pool.roll(rng, { maxTier: Number.isInteger(opts.maxTier) ? opts.maxTier : 6, tier: Number.isInteger(opts.tier) ? opts.tier : null, filter: f, extra, ignoreCounts: opts.ignoreCounts === true });
     },
-    rollItem: (opts = {}) => rolls.rollItemId(opts),
+    rollItem: (opts = {}) => rolls.rollItemId({ ...opts, player: ps }),
     /**
      * Roll a choices.json pool: equip pools → { kind: 'item', id }; chess pools (items / weighted / shopEligible with
      * tier, minTier, bond, golden) → { kind: 'chess', id, golden } (a pool chess needs a free copy). null when empty.
@@ -801,6 +831,12 @@ export function makeCtx(m, ps, source, hook, ev = null, preview = null) {
       if (!Number.isInteger(i) || i < 0 || i >= ps.shop.slots.length) return false;
       if (slot == null) { ps.shop.slots[i] = null; ps.dirty(); return true; }
       const kind = slot.kind === 'item' ? 'item' : 'chess';
+      if (kind === 'chess' ? !gd.chess(slot.id) : !gd.item(slot.id)) return false;
+      // 被禁用的干员不可能出现在商店（和原版一致）：旁路塞进来的直接拒绝并记日志
+      if (kind === 'chess' && m && typeof m._shopChessBanned === 'function' && m._shopChessBanned(slot.id)) {
+        m.log?.warn?.(`[shop] banned chess rejected (setShopSlot): ${slot.id} (player=${ps.playerId}, round=${m.round})`);
+        return false;
+      }
       if (kind === 'chess' ? !gd.chess(slot.id) || m.chessExcluded(gd.chess(slot.id)) : !gd.item(slot.id)) return false;
       const basePrice = Number.isFinite(slot.price) ? Math.max(0, Math.trunc(slot.price)) : kind === 'chess' ? gd.chessPrice(slot.id) : gd.itemPrice(slot.id);
       // a card put in while the whole shop is frozen is frozen too, as a reroll marks it (economy.js): the lock shows the

@@ -163,7 +163,10 @@ export const commandPassive = {
       if (m.event) for (let i = 0; i < m.count; i++) ctx.triggerGarrisons(m.uid, m.event);
       if (m.healPlayerId) {
         const other = ps.m.players.get(m.healPlayerId);
-        if (other?.alive) { other.lp = Math.min(ps.gd.startLp(other.bandId), other.lp + m.heal); other.dirty(); ps.m.markPublic(); }
+        // 官方文案是「回复等额目标生命值」：按牺牲量全额回复，不按对方策略的初始生命封顶。
+        // 不同策略 totalHp 不同（20~40），以前 Math.min(startLp(other.bandId), ...) 会在目标
+        // 初始生命低于献身护卫玩家当前生命时把回复量截掉甚至变成 0（玩家反馈 2026-12-25）。
+        if (other?.alive) { other.lp += m.heal; other.dirty(); ps.m.markPublic(); }
       }
       m.prepApplied = true;
     }

@@ -94,12 +94,45 @@
 // `bgmKeyFor(route, pub)` picks the track for the current screen/phase (main.js calls `audio.install()`,
 // which follows the store).
 
+// 资源站源：window.__SP_ASSET_ORIGIN 由服务端注入（换域名不必改代码），缺省用内置值。
+function __spRemoteAssetRe() {
+  // 优先级：服务端注入 > data/config.json 的 assetOrigin > 空（不匹配任何远程地址）
+  const origin = (typeof window !== 'undefined' && window.__SP_ASSET_ORIGIN)
+    || (typeof window !== 'undefined' && window.__SP__ && window.__SP__.data
+      && window.__SP__.data.get && (window.__SP__.data.get('config') || {}).assetOrigin)
+    || '';
+  const host = String(origin).replace(/^https?:\/\//, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('^https?:\\/\\/' + host + '\\/assets\\/');
+}
+
 import { sanitizeVoiceOverrides, voiceLangFor, VOICE_LANGS, VOICE_TREES, VOICE_PICKS } from './voicePrefs.js';
 export { VOICE_TREES } from './voicePrefs.js';
 import { downloadVoiceLanguages, voiceDownloadStore } from './voiceDownloads.js';
 import { PHASE } from '../../shared/constants.js';
 import { mediaUrl } from './media.js';
 import { unhashedUrl } from '../../shared/assetPaths.js';
+
+/**
+ * 把资源站的绝对地址改写成本服的 /assets-cdn/ 代理地址。
+ *
+ * 站点 CSP 是 `media-src 'self'; connect-src 'self'`（server/http/csp.js），只允许同源资源；
+ * 而清单里的音频是 https://assets.luobomiao.love/assets/... 这样的绝对地址。
+ * 不改写的话音频会被浏览器按 CSP 拦掉，玩家听不到任何声音。
+ * nginx 的 `location ^~ /assets-cdn/` 会把请求转发到资源站并本地缓存，
+ * 图片（ui/gameComponents.js、assetPack.js）用的就是同一条路径。
+ * @param {string} url
+ * @returns {string}
+ */
+// ★ 2026-10-30：正则改为每次现算（原来这里是模块级常量）。
+//   模块常在水合完成前被求值，那时拿不到 data/config.json 的 assetOrigin，
+//   正则会退化成 `^https?:\/\/\/assets\/`，永远匹配不上 —— 音频就不改写，
+//   直接指向资源站（或被 CSP 拦掉）。与 ui/gameComponents.js、assets.js 是同一个坑。
+function externalToProxy(url) {
+  if (typeof url !== 'string') return url;
+  const re = __spRemoteAssetRe();
+  if (re.test(url)) return '/assets/' + url.replace(re, '');
+  return url;
+}
 
 const MAX_VOICES = 8;
 // [ASSUMED] Remake anti-spam intervals, retained at high game speeds; not official audio pool parameters (#680).
@@ -913,12 +946,23 @@ export class AudioManager {
   _onVis() {
     try {
       if (!this.ctx) return;
-      if (this.win?.document?.hidden) this.ctx.suspend().catch(() => {});
-      else if (this.ctx.state !== 'running') {
-        // back on the page: resume, and keep a gesture ready in case the browser wants one first (iOS after a call)
-        this._armUnlock();
-        this.ctx.resume().then(() => { if (this.ctx?.state === 'running') this._dropUnlock(); }, () => {});
+      if (this.win?.document?.hidden) { this.ctx.suspend().catch(() => {}); return; }
+      if (this.ctx.state === 'running') { this._dropUnlock(); return; }
+      // 回到页面但音频没有在跑：先尝试无手势 resume。
+      // ⚠ 2026-10-28（玩家反馈「切到别的应用再切回来就没声音」，安卓 + 苹果都有）：
+      //   实测 `suspend()` 之后调 `resume()`，若中间没有用户手势，**Promise 既不 resolve
+      //   也不 reject，就那么挂着**（见 tmp/_audio-test.cjs）。所以不能只依赖这一句：
+      //   * 一定要 `_armUnlock()` 重新布防手势 —— 玩家回来后第一次点屏幕就能恢复；
+      //   * resume 用超时兜底，失败也不影响手势那条路。
+      this._armUnlock();
+      const ctx = this.ctx;
+      let settled = false;
+      const p = ctx.resume?.();
+      if (p && typeof p.then === 'function') {
+        p.then(() => { settled = true; if (ctx.state === 'running') this._dropUnlock(); }, () => { settled = true; });
       }
+      // 600ms 内没恢复：说明浏览器在等手势。保持 _armUnlock 已布防即可。
+      setTimeout(() => { if (!settled && ctx.state !== 'running') this._armUnlock(); }, 600);
     } catch { /* ignore */ }
   }
 
@@ -1048,13 +1092,18 @@ export class AudioManager {
           if (!own || url !== LOCAL_BGM + own.id) return null;
           ab = await own.read();
         } else {
+          // 本服：美术与音频都托管在资源站（assets.luobomiao.love），而站点 CSP 是
+          // media-src 'self'; connect-src 'self'，直接 fetch 远程地址会被浏览器拒绝
+          // （Refused to connect … violates Content Security Policy），表现为完全没有声音。
+          // 因此和图片一样改写到本服的 /assets-cdn/ 代理：同源、满足 CSP，并享受 nginx 缓存。
+          const src = externalToProxy(url);
           // Extension-less URL first so download managers leave the BGM alone; a host without /media/ still works.
-          const media = mediaUrl(url);
+          const media = mediaUrl(src);
           let res = await fetch(media);
-          if (media !== url && !isAudioResponse(res)) {
+          if (media !== src && !isAudioResponse(res)) {
             // Drop the unusable response (404, or a 200 that is really index.html) before trying the original URL.
             try { await res.body?.cancel?.(); } catch { /* the fallback request matters more than draining this one */ }
-            res = await fetch(url);
+            res = await fetch(src);
           }
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           ab = await res.arrayBuffer();

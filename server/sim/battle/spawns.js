@@ -10,6 +10,7 @@ import { compileRoute } from '../ai.js';
 import { unitInfo } from '../snapshot.js';
 import { normalizeRoute, normalizeEnemy } from '../simdata.js';
 import { fin } from './util.js';
+import { isEchoSummon } from './echoRules.js';
 
 const FALLBACK_ENEMY = Object.freeze({
   type: 'enemy', id: 'enemy_unknown', key: 'enemy_unknown', name: '未知敌人', rank: 'NORMAL', maxHp: 2000, atk: 200, def: 100, res: 0,
@@ -22,14 +23,21 @@ export class BattleSpawns {
   _queueSpawn(s, precount) {
     if (Number(s.time) === Infinity) return; // "never" — not scheduled, not counted
     // capped: a bogus count (Infinity, 1e9) would otherwise hang the constructor / exhaust memory
+    // Per-action count is bounded by the engine's 600, not by the live cap: a deep-echo action of 50 still queues
+    // in full when the field currently holds fewer; `_processSpawns` throttles the **living** count at
+    // `maxAliveEnemies` and leaves the rest in the queue.
     const count = Math.min(MAX_ALIVE_ENEMIES, Math.max(1, Math.floor(fin(s.count ?? 1, 1)) || 1));
     const interval = Math.max(0, fin(s.interval, 0));
-    const def = this.data.getEnemy(s.enemyKey);
+    // 数据表里没有这个 key 时（深潜的跨版本敌人 `<version>:enemy_…`）用出怪自带的记录，
+    // 否则会拿到 FALLBACK_ENEMY（「未知敌人」，客户端贴图是红水滴）（维护者 2026-11-05）。
+    const def = this.data.getEnemy(s.enemyKey) || (s.enemyDef ? normalizeEnemy(s.enemyKey, s.enemyDef) : null);
     for (let i = 0; i < count; i++) {
       const p = {
         time: Math.max(0, fin(s.time, 0)) + i * interval, enemyKey: s.enemyKey, routeIndex: s.routeIndex ?? 0, route: s.route ?? null,
         mods: s.mods ?? null, sourcePlayerId: s.sourcePlayerId ?? null, bounty: s.bounty ?? null, tag: s.tag ?? null,
         ownerPlayerId: s.ownerPlayerId ?? null, pos: s.pos ?? null, seq: ++this._spawnSeq, countInTotal: s.countInTotal,
+        // 跨版本敌人自带记录（数据表里没有这个 key）；spawnEnemy 的 opts.def 会用它
+        def: s.enemyDef ?? null,
       };
       p.counted = p.countInTotal ?? (!(def && def.notCountInTotal) && p.tag !== 'boss' && p.tag !== 'part');
       // inTotal: the enemies THIS STAGE scheduled that count — the HUD capsule's own set (DESIGN §14 "顶栏胶囊"). A
@@ -50,15 +58,48 @@ export class BattleSpawns {
 
   _processSpawns() {
     const now = this.time + 1e-9;
-    while (this._pending.length && this._pending[0].time <= now) { // loop-cap: pending spawn queue
-      const p = this._pending.shift();
+    // 2026-12-12（玩家反馈：出怪一多手机就卡；清完场却要等计时器才结算）：
+    // 深潜普通场把 `_pending` 当「预备队」，而不是严格时间轴：
+    //   * 每个 tick 最多放 `echoSpawnsPerTick` 只（默认 2，30 Hz = 60/s）——积压的几百只不会在一个 tick 里
+    //     全倒出来（旧行为是：场面一清空，所有已经过期的排队怪在同一帧放完，手机直接卡住）；
+    //   * 场面**清空**时，下一条不再等它原本的 120 秒窗口，直接提前放（仍然按上面的节流）。
+    //     这样「怪都打完了」就继续出下一批、清完立刻结算，不会空场等到时限。
+    // 普通模式 / boss / 隐秘核心场没有这个 flag，时间轴一个字节都不变。
+    const echo = this.flags?.echoSpawnCatchUp === true && this.kind === 'normal';
+    const perTick = echo ? Math.max(1, Math.floor(Number(this.flags?.echoSpawnsPerTick) || 2)) : Infinity;
+    const catchUp = echo && !this._anyEnemyAlive();
+    let released = 0;
+    while (this._pending.length && released < perTick) { // loop-cap: pending spawn queue
+      const p = this._pending[0];
+      if (!catchUp && p.time > now) break;
+      // Deep echo's total can be thousands; keep at most `maxAliveEnemies` **scheduled** enemies alive and let the
+      // rest wait in the queue. Runtime summons (content children, tag/!inTotal) are not part of this budget:
+      // counting them here let a summoner fill the cap and starve the whole wave ("不出怪"). The loop stops before
+      // shifting, so the queued spawns keep their order and are never lost.
+      const live = echo ? this._scheduledAlive() : this.aliveEnemies().length;
+      if (live >= this.maxAliveEnemies) break;
+      this._pending.shift();
       this._safe(() => this.spawnEnemy(p.enemyKey, { ...p, _precounted: p.precounted, _scheduled: true }), 'spawnEnemy');
+      released++;
     }
   }
 
-  _routeFor(idx, explicit = null) {
+  /** Alive enemies that belong to the scheduled wave (the HUD's own list), not runtime summons/parts. */
+  _scheduledAlive() {
+    let n = 0;
+    for (const e of this.enemies) if (e.alive && e.kind !== 'device' && e.inTotal) n++;
+    return n;
+  }
+
+  _routeFor(idx, explicit = null, def = null) {
     if (explicit) return normalizeRoute(explicit);
-    return this.routes[idx] ?? this.routes[0] ?? this._defaultRoute();
+    const r = this.routes[idx];
+    if (r) return r;
+    // ★ 2026-11-18：下标越界时不再盲目退回 routes[0]（那可能换成另一条出兵口，甚至落到
+    // 「起点→终点」的默认直线，敌人看起来在穿墙）。优先取**同移动方式**的路线，让飞行怪别走地面口、
+    // 地面怪别走飞行口；实在没有同类的才退回 routes[0]。
+    const wantFly = !!(def && def.stats && def.stats.motion === 'FLY');
+    return this.routes.find((x) => (x && x.motion === 'FLY') === wantFly) ?? this.routes[0] ?? this._defaultRoute();
   }
 
   _defaultRoute() {
@@ -78,12 +119,42 @@ export class BattleSpawns {
   }
 
   /**
-   * Spawn an enemy now. opts: { routeIndex, route, pos:[r,c], mods:{hpMul,atkMul,defMul,resMul,speedMul,aspdAdd,roundEnemyExcludeEffect}, tag,
+   * 「深渊回响」里这只刚出场的敌人是不是**召唤物**（与 Match 侧 `echoSummonOnly(gd)` 同口径：
+   * tokenOnly / 别人的 `summons` 目标 / 首领分体 tag:part / `token_*` / 频次类器物召唤物）。
+   *
+   * 维护者 2026-11-06：**所有召唤物都用原版数值** —— 不吃深度倍率（hpMul / atkMul / speedMul），
+   * 也不吃 `enemyHpAbs` 的绝对血量表。普通房 / 原版没有这两个 flag，这里恒为 false，逐字节不变。
+   */
+  _echoSummonOf(def, enemyKey, tag) {
+    const f = this.flags;
+    const rules = f && f.echoRules;
+    if (!rules && !(f && f.enemyHpAbs)) return false;   // 普通房 / 原版：完全不动
+    if (this.__echoSummonKeys === undefined) {
+      const arr = rules && Array.isArray(rules.summonKeys) ? rules.summonKeys : [];
+      this.__echoSummonKeys = new Set(arr.filter((k) => typeof k === 'string'));
+    }
+    return isEchoSummon({ tag, def, defId: (def && def.key) || enemyKey }, this.__echoSummonKeys);
+  }
+
+  /**
+   * Spawn an enemy now. opts: { routeIndex, route, pos:[r,c], mods:{hpMul,atkMul,defMul,resMul,speedMul}, tag,
    * sourcePlayerId, ownerPlayerId, bounty:{coins,ownerPlayerId}, countInTotal, inTotal }
    */
   spawnEnemy(enemyKey, opts = {}) {
-    if (this.enemies.length >= MAX_ALIVE_ENEMIES && this.aliveEnemies().length >= MAX_ALIVE_ENEMIES) {
-      this._handlerError('spawnEnemy', null, new Error(`more than ${MAX_ALIVE_ENEMIES} living enemies; spawn of ${enemyKey} refused`));
+    const echo = this.flags?.echoSpawnCatchUp === true;
+    if (echo) {
+      // 2026-12-12（玩家：别的房也会、还有不出怪）：深潜的出怪预算只数**排程序的怪**。召唤物/分裂子体
+      // 以前也占这个上限，结果召唤师把 240 个位置塞满，整波计划怪再也出不来（「不出怪」），而且客户端
+      // 与服务端在边界上会一只之差 → 结算被判 counts。现在：
+      //   * 排程序的怪：`_processSpawns` 用 `_scheduledAlive()` 控制；这里只做一次复核；
+      //   * 运行时召唤：单独给 120 的硬余量，超了静默拒绝（不再打错误日志，也不是「这一波出不来」）。
+      if (opts._scheduled === true) {
+        if (this._scheduledAlive() >= this.maxAliveEnemies) return null;
+      } else if (this.aliveEnemies().length >= this.maxAliveEnemies + 120) {
+        return null;
+      }
+    } else if (this.enemies.length >= this.maxAliveEnemies && this.aliveEnemies().length >= this.maxAliveEnemies) {
+      this._handlerError('spawnEnemy', null, new Error(`more than ${this.maxAliveEnemies} living enemies; spawn of ${enemyKey} refused`));
       return null;
     }
     // opts.def: an inline record (data/enemies.json shape, or an already normalised EnemyDef) for keys absent from data
@@ -93,6 +164,19 @@ export class BattleSpawns {
     }
     if (!def) def = this.data.getEnemy(enemyKey);
     if (!def) { this.log(`unknown enemy ${enemyKey}`); def = { ...FALLBACK_ENEMY, id: enemyKey, key: enemyKey }; }
+    // 「深渊回响」里这只是不是**召唤物**（见 _echoSummonOf）：后面三处都要用，所以先算出来
+    const isSummon = this._echoSummonOf(def, enemyKey, opts.tag);
+    // 召唤物的**同场数量上限**（spec `echoRules.summonCaps`，Match 侧 ECHO_SUMMON_CAPS）：
+    // 只数还活着的 —— 打掉之后照常可以再召唤（维护者 2026-11-07：枯朽之种同场最多 50 只）。
+    if (isSummon) {
+      const caps = this.flags && this.flags.echoRules && this.flags.echoRules.summonCaps;
+      const cap = caps && typeof caps === 'object' ? Number(caps[def.key] ?? caps[enemyKey]) : NaN;
+      if (Number.isFinite(cap) && cap > 0) {
+        let alive = 0;
+        for (const u of this.enemies) if (u.alive && u.defId === (def.key ?? enemyKey)) alive++;
+        if (alive >= cap) return null;
+      }
+    }
     const ov = this.enemyOverrides[def.key] ?? this.enemyOverrides[enemyKey];
     if (ov && ov.stats) {
       const st = ov.stats;
@@ -103,7 +187,7 @@ export class BattleSpawns {
         rangeRadius: Math.max(0, fin(st.rangeRadius, def.rangeRadius)), massLevel: fin(st.massLevel, def.massLevel),
         lpr: fin(st.lpr, def.lpr), blockCnt: Math.max(1, fin(st.blockCnt, def.blockCnt)) };
     }
-    const route = opts.route ? normalizeRoute(opts.route) : this._routeFor(opts.routeIndex ?? 0);
+    const route = opts.route ? normalizeRoute(opts.route) : this._routeFor(opts.routeIndex ?? 0, null, def);
     let start = opts.pos ?? route?.start ?? [this.rect.r0, this.rect.c1];
     if (!Array.isArray(start) || !Number.isFinite(start[0]) || !Number.isFinite(start[1])) start = route?.start ?? [this.rect.r0, this.rect.c1];
     const R = this.rect; // spawn inside the field (same bounds as _clampPos)
@@ -111,15 +195,47 @@ export class BattleSpawns {
     // multipliers: finite and ≥ 0 (hp > 0), anything else counts as 1
     const mm = (v, pos = false) => { const n = fin(v, 1); return n < 0 || (pos && n <= 0) ? 1 : n; };
     const m0 = opts.mods || {};
-    const roundEffect = m0.roundEnemyExcludeEffect ? this.data.rawEffect(m0.roundEnemyExcludeEffect) : null;
-    const excluded = roundEffect?.buffs?.[0]?.bbStr?.enemy_exclude?.split('|').includes(def.key ?? enemyKey);
-    const round = excluded ? {} : m0;
+    // 召唤物自带的**相对**血量倍率（首领分体的 `summon.hp_ratio`：手 = 本体的 30%）。它与「本回合的
+    // 敌人缩放」分开传（content/bosses.js summonMods），因为召唤物要按原版各难度算血量，不能把深度倍率
+    // 混进来（维护者 2026-11-07）。
+    const hpRatio = Number(m0.hpRatio) > 0 && Number.isFinite(Number(m0.hpRatio)) ? Number(m0.hpRatio) : 1;
+    const m = { hpMul: mm(m0.hpMul, true), atkMul: mm(m0.atkMul), defMul: mm(m0.defMul), resMul: mm(m0.resMul), speedMul: mm(m0.speedMul) };
+    // a room's experimental multipliers (spec flags, on every copy of the battle) reach every enemy here, summons and
+    // split children too. Never in `mods`: a leak carries its mods into 联防 and a child inherits them, so they would
+    // apply twice.
+    const roomHp = mm(this.flags.enemyHpMul, true), roomAtk = mm(this.flags.enemyAtkMul);
+    // 深潜的「频次怪」绝对血量（spec flags `enemyHpAbs`：enemyKey → 血量，Match._ruleFlags()）。
+    // 这类怪（器物：青铜镜、铁矛头…）的 maxHp **就是**「需要被打几下」（sim 的 hitCount 让每次伤害只扣 1）。
+    // 数据 baseHp 只有 30 / 45 这种「击倒次数」，跟着深度缩放会变成几千下（实测铁矛头 6080）。
+    // 维护者 2026-11-06 最终定：**所有频次怪一律用原版血量**（不再有 500–2000 的深度曲线），
+    // 这张表就是「原版血量 + 挡住深度倍率」—— 它们多数是召唤物（新硎的 DeadSpawn 出铁矛头），
+    // 不在波次 spawns 里，只有出怪这一处管得到。
+    const absAll = this.flags && this.flags.enemyHpAbs;
+    const absHp = absAll && typeof absAll === 'object' ? Number(absAll[def.key] ?? absAll[enemyKey]) : NaN;
+    // 「深渊回响」：召唤物用**原版**数值（见 _echoSummonOf）—— 深度倍率（hpMul / atkMul / speedMul，含从父体
+    // 波次继承下来的 mods）与 `enemyHpAbs` 的绝对血量表都不套用（维护者 2026-11-06）。
+    // 血量另有口径（维护者 2026-11-07）：**原版各难度下的血量** = 数据血量 × 官方该难度该回合的倍率
+    // （spec `echoRules.summonScale.hpMul`，表外取最后一档） × 召唤物自带的相对倍率（`mods.hpRatio`）。
+    // 普通房没有 summonScale，走原来的 mods.hpMul，逐字节不变。
+    const summonScale = isSummon && this.flags && this.flags.echoRules && this.flags.echoRules.summonScale;
+    const summonHpMul = summonScale && typeof summonScale === 'object' ? mm(summonScale.hpMul, true) : null;
+    const hpMulAll = isSummon ? (summonHpMul == null ? 1 : summonHpMul) : (m.hpMul ?? 1) * roomHp;
+    const atkMulAll = isSummon ? 1 : (m.atkMul ?? 1) * roomAtk;
+    const speedMulAll = isSummon ? 1 : (m.speedMul ?? 1);
+    // 绝对血量表（`enemyHpAbs`：频次怪「需要被打几下」）永远优先 —— 它本身就是原版血量，
+    // 召唤物也照用（否则 30 下会被召唤物的官方档乘成 86 下）。
+    // 维护者 2026-11-07：BOSS（敌方领袖）可以额外叠一个攻击/生命倍率（spec flags bossAtkMul / bossHpMul），
+    // 与全体的 enemyHpMul / enemyAtkMul **叠乘**。普通房没有这两个 flag，`mm(undefined)` = 1，逐字节不变。
+    const bossHere = !!(def.isBoss || def.tag === 'boss' || (Array.isArray(this.flags.bossKeys) && this.flags.bossKeys.includes(String(def.key ?? enemyKey))));
+    const bossAtkMul = bossHere ? mm(this.flags.bossAtkMul) : 1;
+    const bossHpMul = bossHere ? mm(this.flags.bossHpMul, true) : 1;
+    const hpFinalBoss = Number.isFinite(absHp) && absHp > 0 ? absHp : def.maxHp * hpMulAll * hpRatio * bossHpMul;
     const e = new Unit({
       id: ++this._idSeq, side: 'enemy', kind: 'enemy', def, defId: def.key ?? enemyKey, name: def.name,
       x: start[1], y: start[0], motion: def.motion,
       base: {
-        maxHp: def.maxHp * mm(round.hpMul, true), atk: def.atk * mm(round.atkMul), def: def.def * mm(m0.defMul), res: def.res * mm(m0.resMul),
-        aspd: def.aspd + fin(round.aspdAdd, 0), bat: def.bat, blockCnt: 0, moveSpeed: def.moveSpeed * mm(round.speedMul), spRecovery: 0,
+        maxHp: hpFinalBoss, atk: def.atk * atkMulAll * bossAtkMul, def: def.def * (m.defMul ?? 1), res: def.res * (m.resMul ?? 1),
+        aspd: def.aspd, bat: def.bat, blockCnt: 0, moveSpeed: def.moveSpeed * speedMulAll, spRecovery: 0,
         tauntLevel: def.tauntLevel, massLevel: def.massLevel, hpRecoveryPerSec: def.hpRecoveryPerSec, rangeRadius: def.rangeRadius,
       },
     });
@@ -176,8 +292,19 @@ export class BattleSpawns {
       if (this.sharedBoss) { e.bossPool = this.sharedBoss; this._syncBossHp(e); }
     }
     e.hp = e.bossPool ? e.hp : e.s.maxHp;
+    // 「深渊回响」场地（spec flags `echoRules`）：频次怪（hitCount，含逐火战士倒下后的余烬 / 火灰）的
+    // maxHp = 「要打几下」，不吃侵蚀词条的生命倍率 —— units.js `_recalc` 靠这个标记判断（维护者 2026-11-07）。
+    // 普通房间没有 echoRules，这段不执行，golden 逐字节不变。
+    if (this.flags && this.flags.echoRules) e.mem.echoField = true;
     this.units.push(e);
     this.enemies.push(e);
+    // 深潜「洞彻」的永久反隐（spec flags `revealAll`，Match._ruleFlags()）：每只敌人一出生就挂 reveal。
+    // 为什么放在 sim 而不是服务端的事件钩子：深潜的战斗在**客户端**按 spec 跑，服务端钩子客户端看不到
+    // （玩家反馈 2026-11-06）。flag 缺失时这段是空操作，原版 / golden 逐字节不变。
+    if (this.flags && this.flags.revealAll === true) {
+      this.addBuff(e, { key: 'reveal:all', persist: true, flags: { reveal: true } });
+      if (e.hidden) this._setHidden(e, false);
+    }
     this._ev(['spawn', unitInfo(e)]);
     if (this._hooks.deploy) this.emit('deploy', { unit: e, initial: false });
     if (this._hooks.enemySpawn) this.emit('enemySpawn', { enemy: e });
