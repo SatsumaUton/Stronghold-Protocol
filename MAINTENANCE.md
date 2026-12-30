@@ -11041,3 +11041,14 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - `patcher/check-coverage.mjs` 未进补丁 0、`check-deepecho.mjs` 158/158 最新、`check-features.mjs --dir .` 27/27；已把本次前端文件与 `skin-fx.json` / `local-fx.json` 同步进补丁快照。
 
 **生效**：`skin-fx.json` / `local-fx.json` / 新 prefab 进入 `shared/`（全节点 junction 立即生效）；8 个前端特效 JS 经 `sync-nodes --apply` 分发到 30 节点，玩家刷新页面即生效，无需重启节点。
+
+### 9.172 仓库边界整理：公开记录与补丁登记分仓（2026-12-31）
+
+维护者指出公开仓库里混入了大量私有模式的维护记录与补丁登记。整理：
+
+- 公开 `MAINTENANCE.md` 中私有模式专属的维护章节、公开 `patcher/README.md` 中的私有模式功能登记行，迁到不跟踪的私有文档目录（随私有仓库保存）。
+- 公开 `patcher/features.json` / `patcher/features/index.json` 不再登记私有模式条目；改为私有登记片段承载，补丁检查与私有仓库生成脚本读写新位置，升级合并脚本发现片段时自动并入。
+- `patcher/check-repo-split.mjs` 新增守卫：公开补丁登记一旦再出现私有模式条目即失败；并补齐私有模式专属界面与测试文件的忽略规则。
+- 公开分支 `merge-041` 以官方上游 `v0.4.2`（`41776f6cc`）为父、重建为单一公开快照提交，清除自定义历史里的私有模式记录；其余保留分支均已核对无相关提交记录。
+
+验证：补丁完整性、公开/私有分仓检查与隔离测试全部通过（166 个运行文件快照齐全、未进补丁 0、隔离测试 3/3）。
