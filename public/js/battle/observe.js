@@ -19,6 +19,33 @@ const COMBAT = new Set([PHASE.COMBAT, PHASE.UNITE, PHASE.FINAL_ASSAULT, PHASE.HI
 /** The server runs client-side combat (m.public.combatMode). */
 export const isClientCombat = (pub) => !!pub && pub.combatMode === 'client';
 
+/**
+ * Round of a client-combat field's battle id (`<battlePrefix>.<round>.<seq>[.<fieldId>]`), else null. A server-run
+ * field has no battleId and is never identified by round here.
+ * @param {{ battleId?: unknown } | null | undefined} field
+ * @returns {number|null}
+ */
+export function battleFieldRound(field) {
+  const id = typeof field?.battleId === 'string' ? field.battleId : '';
+  if (!id) return null;
+  const parts = id.split('.');
+  if (parts.length < 3) return null;
+  const n = Number(parts[1]);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+/**
+ * Is this field the battle of `round`? A client-combat b.start can arrive just before m.public changes phase (the
+ * public view is throttled), so a field entering store.match during the still-PREP frames must not be mistaken for
+ * the previous round's stale battlefield: the screen has to enter it once COMBAT is published.
+ * @param {any} field @param {unknown} round
+ */
+export function isBattleFieldOfRound(field, round) {
+  if (!field || typeof field !== 'object' || field.prep) return false;
+  const r = Number(round);
+  return Number.isFinite(r) && r > 0 && battleFieldRound(field) === r;
+}
+
 const players = (pub) => (Array.isArray(pub?.players) ? pub.players.filter(isObj) : []);
 const fields = (pub) => (Array.isArray(pub?.fields) ? pub.fields.filter(isObj) : []);
 

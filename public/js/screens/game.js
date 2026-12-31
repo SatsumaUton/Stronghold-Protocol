@@ -165,7 +165,7 @@ import { net } from '../net.js';
 import { store, useStore, shallowEqual, serverNow, isSpectating } from '../store.js';
 import { battleRunner } from '../battle/runner.js';
 import '../ui/pluginFrame.js';
-import { isClientCombat, observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, sidesOf, resumedWatch, followedScout } from '../battle/observe.js';
+import { isClientCombat, observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, sidesOf, resumedWatch, followedScout, isBattleFieldOfRound } from '../battle/observe.js';
 import { screenStrip, playerBonds, playerLayer, detailBondOwner, toggleBond, popupView } from '../ui/watchBonds.js';
 import { data, getMode, useData } from '../data.js';
 import { audio, resultSpeaker, resultSpeakerOf, resultVoiceSlot } from '../audio.js';
@@ -816,8 +816,9 @@ function MatchScreen() {
       if (viewModeRef.current !== 'prep') {
         audio.stopBondCue('battle');
         // the battle we just left (or whatever was stored before mount) must not be re-entered next combat;
-        // an m.field that arrives during prep (the upcoming battle) is a new object and will be entered
-        staleFieldRef.current = field;
+        // an m.field that arrives during prep (the upcoming battle, a client b.start ahead of the throttled
+        // m.public phase change) is a new object and will be entered — never mark that current-round field stale
+        staleFieldRef.current = isBattleFieldOfRound(field, pub?.round) ? null : field;
         const pc = prepCameraFor(pub, myId, shopFolded);
         setCam(pc.kind, pc.opts);
         prepCamSeen.current = prepCamKey;
@@ -835,7 +836,10 @@ function MatchScreen() {
       return;
     }
     const wanted = combat || mode === 'settle' || watchingOther;
-    if (!wanted || !field || !field.fieldId || field === staleFieldRef.current || field === enteredFieldRef.current) return;
+    // A field of the current round is never stale, even when the renderer was replaced in the prep frames while the
+    // b.start field was already in the store (staleFieldRef then holds this very object): the battle must still enter.
+    const stale = field === staleFieldRef.current && !isBattleFieldOfRound(field, pub?.round);
+    if (!wanted || !field || !field.fieldId || stale || field === enteredFieldRef.current) return;
     if (watchingOther && !combat && field.fieldId !== watching) return; // an older push while switching
     if (lastFieldRef.current && lastFieldRef.current !== field.fieldId) setDetail((d) => (inBattleCard(d) ? null : d));
     // a new meta object for the field already on screen (a resync, or a delayed spectator's unit-count meta push):
@@ -915,7 +919,37 @@ function MatchScreen() {
       hudRef.current = snapHud(earlySnap);
       setHud(hudRef.current);
     }
-  }, [view, showPrep, priv, editable, field, combat, mode, watchingOther, watching, holdSeq]);
+  }, [view, showPrep, priv, editable, field, combat, mode, watchingOther, watching, holdSeq, pub?.round]);
+
+  // Recovery for a combat phase whose field never reached the view (a b.start lost or its preparation failed on this
+  // page): the server already runs the countdown, so the prep board would sit on screen with no enemies and no enemy
+  // total. Ask for the field again once (g.watch resends b.start / m.field) instead of waiting for the server timeout.
+  const combatMissingRef = useRef('');
+  useEffect(() => {
+    const active = combat || mode === 'settle';
+    if (!view || showPrep || !active || (field && field.fieldId && enteredFieldRef.current === field)) {
+      combatMissingRef.current = '';
+      return undefined;
+    }
+    const key = `${pub?.phase || ''}:${pub?.round || 0}:${watchingOther ? (watching || '') : ''}`;
+    if (combatMissingRef.current === key) return undefined;
+    const id = setTimeout(() => {
+      try {
+        const s = store.get();
+        const p = s.match?.public;
+        if (!p || !['COMBAT', 'UNITE', 'FINAL_ASSAULT', 'HIDDEN_CORE', 'SETTLE'].includes(p.phase)) return;
+        combatMissingRef.current = key;
+        const myIdNow = s.me?.playerId;
+        const pubFields = (Array.isArray(p.fields) ? p.fields : []).filter((f) => f && f.fieldId);
+        const own = pubFields.find((f) => Array.isArray(f.players) && f.players.includes(myIdNow));
+        const cur = s.match?.field;
+        const target = (watchingOther && watching) || (cur && !cur.prep && cur.fieldId) || (own && own.fieldId)
+          || (pubFields[0] && pubFields[0].fieldId) || (myIdNow ? ownFieldId(myIdNow) : null);
+        if (target) net.request('g.watch', { fieldId: target }).catch(() => {});
+      } catch { /* ignore: the server deadline still takes the field over */ }
+    }, 1500);
+    return () => clearTimeout(id);
+  }, [view, showPrep, field, combat, mode, watchingOther, watching, pub?.phase, pub?.round, pub?.fields]);
 
   // A finished field has a cosmetic tail; a paused/stalled field retains its combat pose.
   useEffect(() => {

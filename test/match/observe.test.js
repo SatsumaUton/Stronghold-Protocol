@@ -4,7 +4,7 @@
 // their captions; a reloaded screen that watched a teammate's battle takes the watch back (resumedWatch).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, isClientCombat, resumedWatch } from '../../public/js/battle/observe.js';
+import { observeTarget, teammateProgress, cameraLayers, layerCamera, loneHalf, isClientCombat, resumedWatch, battleFieldRound, isBattleFieldOfRound } from '../../public/js/battle/observe.js';
 
 const P = (id, seat, extra = {}) => ({ playerId: id, seat, name: id.toUpperCase(), alive: true, ...extra });
 const pubOf = (phase, fields, players) => ({ phase, combatMode: 'client', fields, players });
@@ -97,6 +97,26 @@ test('cameraLayers: ‹ LEFT / 全景 / RIGHT › with "你自己" / name / "无
   assert.equal(loneHalf({ kind: 'boss', players: ['a'], sides: { a: 'L' } }), null, 'boss fields keep their own rule');
   assert.equal(loneHalf(null), null);
   assert.deepEqual(layerCamera(single, 'ALL', 'L'), { rect: unite.rect, side: 'L' });
+});
+
+test('battleFieldRound / isBattleFieldOfRound: a client battle field belongs to its own round, never the stale one', () => {
+  const fake = { battleId: 'abc-2.42.7.n:p_1', fieldId: 'n:p_1', kind: 'normal' };
+  assert.equal(battleFieldRound(fake), 42);
+  assert.equal(battleFieldRound({ battleId: 'abc-2.42.7', fieldId: 'b1', kind: 'boss' }), 42, 'boss / long field ids without a suffix');
+  assert.equal(battleFieldRound({}), null);
+  assert.equal(battleFieldRound(null), null);
+  assert.equal(battleFieldRound({ battleId: 'u' }), null);
+  assert.equal(battleFieldRound({ battleId: 'abc.0.1.n:p' }), null);
+  assert.equal(isBattleFieldOfRound(fake, 42), true);
+  assert.equal(isBattleFieldOfRound(fake, 43), false, 'the previous round\'s field stays stale');
+  assert.equal(isBattleFieldOfRound(fake, null), false);
+  assert.equal(isBattleFieldOfRound({ ...fake, prep: true }, 42), false, 'a prep scout board is not a battle field');
+  assert.equal(isBattleFieldOfRound({ fieldId: 'n:p_1', kind: 'normal' }, 42), false, 'a server-run field has no battleId');
+  // a client b.start can be stored before m.public changes PREP → COMBAT (public is throttled): the view must enter it
+  // once combat is published even when the renderer was replaced in those prep frames and staleFieldRef caught it
+  const stale = (field, round) => field === fake && !isBattleFieldOfRound(field, round);
+  assert.equal(stale(fake, 42), false, 'current-round field is not gated as stale');
+  assert.equal(stale(fake, 43), true, 'last round\'s field is still gated');
 });
 
 test('resumedWatch: a reload while watching a teammate\'s battle adopts the resent field once per battle (review, DESIGN §20.15)', () => {
