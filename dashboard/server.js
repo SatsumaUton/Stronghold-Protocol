@@ -78,7 +78,7 @@ function sha256File(p) {
   try { return crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex'); } catch { return null; }
 }
 function consistencySnapshot(force = false) {
-  if (!force && consistencyCache.data && Date.now() - consistencyCache.at < 20_000) return consistencyCache.data;
+  if (!force && consistencyCache.data && Date.now() - consistencyCache.at < 120_000) return consistencyCache.data;
   const base = {};
   for (const rel of CONSISTENCY_FILES) base[rel] = sha256File(path.join(BASE, 'node-1', rel));
   const bad = [];

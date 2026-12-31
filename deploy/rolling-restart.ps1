@@ -52,21 +52,10 @@ try {
   if ($null -eq $shaF) { throw 'SHA256.Create returned null' }
   foreach ($f in (Get-ChildItem $serverDir -Recurse -File -Filter '*.js' | Sort-Object FullName)) {
     $rel8 = $f.FullName.Substring($serverDir.Length)
-    # 不用 Get-FileHash：它来自 Microsoft.PowerShell.Utility 模块，在计划任务的
-    # 精简环境里可能整个模块都没加载（实测报 "Get-FileHash is not recognized"）。
-    # 直接用 .NET 的 SHA256 读字节算，任何宿主都可用。
-    $b = [System.IO.File]::ReadAllBytes($f.FullName)
-    $h = [System.BitConverter]::ToString($shaF.ComputeHash($b)).Replace('-', '').ToLower()
-    $parts.Add($rel8 + '=' + $h)
+    # 2026-12-31: use metadata (path+size+mtime) instead of reading every server/*.js every 10 min.
+    $parts.Add($rel8 + '=' + $f.Length + ':' + $f.LastWriteTimeUtc.Ticks)
   }
   $joined = [string]::Join(';', $parts)
-  # ⚠ 三个 5.1 的坑，全部实测踩过（2026-10-29）：
-  #   ① [System.Text.Encoding]::UTF8.GetBytes() 在某些宿主下返回 null；
-  #   ② New-Object System.Text.UTF8Encoding $false —— 位置参数传 $false 会静默返回 null；
-  #   ③ 上面两种失败都被全局 SilentlyContinue 吞掉，表现成「无候选直接退出」。
-  #   所以用 -ArgumentList 显式传参，并在拿不到对象时立刻抛出。
-  #   ⚠ throw 的消息保持 ASCII：本文件若无 BOM，5.1 会按 GBK 解析中文，
-  #     引号和括号配对会错乱、整个脚本语法崩掉（这是 2026-10-29 真正的元凶）。
   $enc = New-Object -TypeName System.Text.UTF8Encoding -ArgumentList @($false)
   if ($null -eq $enc) { throw 'UTF8Encoding ctor returned null' }
   $fpBytes = $enc.GetBytes($joined)
@@ -274,15 +263,10 @@ import { computeBuildTag } from 'file:///$rootEsc/node-1/server/http/buildTag.js
 import path from 'path';
 const root = '$rootEsc';
 const slugs = [$slugList];
-const counts = {};
-for (let n = 1; n <= 30; n++) {
-  const dirs = slugs.map((s) => path.resolve(root + '/node-' + n + '/data/versions/' + s));
-  const t = computeBuildTag(root + '/node-' + n, { servedVersionDirs: dirs });
-  if (t) counts[t] = (counts[t] || 0) + 1;
-}
-let best = null, bestN = 0;
-for (const [t, c] of Object.entries(counts)) if (c > bestN) { best = t; bestN = c; }
-console.log(best || '');
+// 2026-12-31: compute the disk build from node-1 only (sync source), not all 30 nodes.
+const dirs = slugs.map((s) => path.resolve(root + '/node-1/data/versions/' + s));
+const t = computeBuildTag(root + '/node-1', { servedVersionDirs: dirs });
+console.log(t || '');
 "@
     $probePath = Join-Path $env:TEMP 'sp-buildtag-probe.mjs'
     Set-Content -LiteralPath $probePath -Value $probe -Encoding UTF8

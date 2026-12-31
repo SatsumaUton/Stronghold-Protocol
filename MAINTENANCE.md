@@ -11105,3 +11105,27 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 验证：新增 `test/persist/host-hang-resume.test.js` 6 条（普通 coop 完整续玩、异常判定、多人原班校验、版本宿主 hosted、赛事房端到端、读档与窗口）；`test/persist` 186 项、`test/lobby/tournament.test.js` 84 项通过；`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-features` 27/27、`check-repo-split --strict` 通过。
 
 生效：`server/**` 改动已同步全部节点（复检 0 处差异）；空闲节点已重启，有对局的节点待滚动重启（`rolling-restart` 会在节点空闲时自动重启）。
+
+### 9.176 修复多节点同时 `version-hang` 的宿主卡顿根因（2026-12-31）
+
+对 §9.175 的进一步核查确认，问题来自宿主机层面的周期性 I/O / CPU 卡顿，同时暴露了本服自己的高 I/O 巡检任务：
+
+- 16:23:06 Windows Defender 安全智能版本从 1.469.37.0 更新到 1.469.52.0；各节点最后心跳正好在 16:23:06，16:24:02–16:24:35 先后报 `version-hang`（56–89 秒）。
+- 18:12:34 Defender 客户端状态/安全智能检查（事件 1150/1151）；18:12:37–18:12:38 各节点心跳同时停止，18:14:51 恢复后同时触发看门狗（132–134 秒）。18:13 的 PM2 巡检从约 1 秒拖到 27 秒。Defender 当时没有任何排除路径，QuickScan 曾从 05:10 跑到 07:46。
+- 同时发现本服巡检本身在制造大量磁盘读：
+  - `deploy/rolling-restart.ps1` 每 10 分钟读取并 SHA256 哈希 `node-1/server` 全部 537 个 JS 文件，并对 30 个节点逐一调用 `computeBuildTag`（每个节点都读一遍 public/server-sim/shared/data）。
+  - `dashboard/server.js` 的 `consistencySnapshot` 每 20 秒读取 30 节点 × 6 个关键文件（含约 487KB 的 `server/lobby.js`，约 14MB/次）。
+  - `SP-Audit-Collect` / `SP-AutoBan-Watch` / `SP-Stack-Watchdog` 的 WMI 进程查询与这些任务在 :12/:13 附近重叠。
+  有对局的节点在写日志时被 D 盘 I/O 卡住，主进程事件循环停摆，心跳与看门狗一起停，直到 I/O 恢复才同时触发超时。
+
+修复：
+
+- Windows Defender 添加 34 条排除路径：`D:\Stronghold-Protocol\logs`、`backups`、`D:\Redis`、`C:\Users\Administrator\.pm2`、`node-1` … `node-30`（`Add-MpPreference -ExclusionPath`，保留实时保护开启，不关闭 Defender）。
+- `deploy/rolling-restart.ps1`：`server/` 指纹改为只取元数据（相对路径 + 大小 + mtime ticks），不再每轮读源码内容；磁盘 build 基准只从 `node-1` 计算一次，不再对 30 个节点各读一遍全部前端/模拟/数据文件。
+- `dashboard/server.js`：`consistencySnapshot` 缓存从 20 秒提高到 120 秒。
+- `server/match/host/index.js`：看门狗默认 `watchdogMs` 从 10 秒提高到 60 秒（短于 1 分钟的卡顿不再误杀对局；更长的异常仍走 §9.175 的续玩检查点兜底）。功能快照 `game-core-match` / `game-core-server` 已同步。
+- `dashboard` 已重启；`deploy/rolling-restart.ps1` 生产副本与仓库副本一致。
+
+验证：PowerShell 语法检查通过；`Get-MpPreference` 已列出 34 条排除路径；`sync-nodes` 复检 0 处差异；`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-features` 27/27、`check-repo-split --strict` 通过。
+
+生效：Defender 排除项立即生效；`dashboard` 已重启；`server/match/host/index.js` 已同步，空闲节点重启生效，忙节点待滚动重启。后续观察是否还会出现多节点同时 `version-hang`。

@@ -12,7 +12,7 @@
 //     first match of a set (the set's data bytes and hash input from server/plugins/contentSets.js: the worker checks them
 //     against `cs` before it imports the match) and kept while it has matches, then IDLE_MS more [ASSUMED 10 min: the
 //     design study's]; a new set needing a worker when `maxWorkers` run stops an idle one first, else PLUGIN_BUSY.
-//   Watchdog: every worker posts a heartbeat each heartbeatMs (1 s); one silent for watchdogMs (10 s) [ASSUMED: the design
+//   Watchdog: every worker posts a heartbeat each heartbeatMs (1 s); one silent for watchdogMs (60 s) [ASSUMED: the design
 //     study's] is terminated and each of its matches ends with 'plugin-hang' (the room back in its lobby, its members told:
 //     proxy.js crash). A worker that exits on its own (an uncaught error, ERR_WORKER_OUT_OF_MEMORY past `resourceLimits`)
 //     ends them with 'plugin-crash'; one whose content set does not boot, with 'plugin-start'. The log names the set and
@@ -58,7 +58,7 @@ export const HOST_DEFAULTS = Object.freeze({
   transport: 'process',
   maxWorkers: 4,
   heartbeatMs: 1000,
-  watchdogMs: 10_000,
+  watchdogMs: 60_000,
   idleMs: 10 * 60_000,
   resourceLimits: Object.freeze({ maxOldGenerationSizeMb: 768, maxYoungGenerationSizeMb: 64, stackSizeMb: 4 }),
 });
