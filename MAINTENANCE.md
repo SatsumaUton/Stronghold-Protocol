@@ -11067,3 +11067,19 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 回归：`test/match/observe.test.js` 新增当前回合/旧回合战场判定断言，6/6 通过；`node patcher/check-coverage.mjs` 未进补丁 0。
 
 生效：`public/js` 两个文件已同步全部节点（复检 0 处差异），刷新页面即可生效；不涉及服务端进程逻辑，无需重启节点。
+
+### 9.174 自选编队跨设备账号同步（2026-12-31）
+
+玩家反馈：在调配中心配置的自选干员，换设备登录同一账号后没有同步。
+
+根因：自选编队（diy）按版本分键存放在 localStorage（默认版本 sp.pref.diy，其它官方版本 sp.pref.diy.<slug>），但账号云同步的 PREF_MAP 与写入钩子只认 sp.pref.diy。默认大厅版本已是第三期下半（非默认版本），所以玩家在调配中心选的自选干员只存在本机该版本键里，既不会上传到账号云端，换设备也读不到；写入钩子也不把版本分键标记为 dirty。
+
+修法（matchmaker/public/account-title.js）：
+- diy 云端域升级为 { v: 2, byKey: { '': {v:1,picks}, '<slug>': ... } }，键后缀对应 localStorage 的版本分键；旧云端扁平 { v:1, picks } 自动视为默认版本（''）那一份，无损兼容。
+- 拉取 / 轮询把云端各版本写回对应的 sp.pref.diy / sp.pref.diy.<slug>；旧云端只有默认版本时，保留本机其它版本分键并把并集推回云端。
+- 推送从全部分键生成云端载荷；版本冲突（409）按版本、槽位合并两台设备的改动（mergeLoadout 的 diy 分支），不丢任一端；写入钩子识别 sp.pref.diy.* 并标记 dirty；退出账号时一并清理版本分键。
+- patcher/features/matching-party/files/matchmaker/public/account-title.js 功能快照与 patcher/features/index.json 字节数同步更新。
+
+回归：新增 test/ui/diy-pref-sync.test.js 4 条（非默认版本上传、旧云端兼容与并集回推、20 秒轮询/冲突合并、桥接重读），与账号同步/桥接/名片测试共 35 项通过；check-coverage 未进补丁 0，check-features 27 项通过。
+
+生效：已同步到生产 matchmaker/public/account-title.js 并重启 matchmaker，刷新页面后登录即可跨设备同步。
