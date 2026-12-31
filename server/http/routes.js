@@ -225,8 +225,12 @@ function handleAdminRoomStart(req, res, health, log, trustProxy, checkOnly = fal
       const run = () => {
         try {
           const r = lobby.startByAdmin(code);
-          if (r && r.error) { log.warn(`[http] scheduled start ${code} refused: ${r.error}${r.detail ? ` (${r.detail})` : ''}`); return; }
-          log.info(`[http] tournament room ${code} started from admin panel (${humans} humans) at ${Date.now()}`);
+          const done = (x) => {
+            if (x && x.error) { log.warn(`[http] scheduled start ${code} refused: ${x.error}${x.detail ? ` (${x.detail})` : ''}`); return; }
+            log.info(`[http] tournament room ${code} started from admin panel (${humans} humans) at ${Date.now()}`);
+          };
+          if (r && typeof r.then === 'function') r.then(done).catch((e) => log.error('[http] admin start failed', e));
+          else done(r);
         } catch (e) { log.error('[http] admin start failed', e); }
       };
       try {
@@ -241,6 +245,17 @@ function handleAdminRoomStart(req, res, health, log, trustProxy, checkOnly = fal
           return;
         }
         const r = lobby.startByAdmin(code);
+        if (r && typeof r.then === 'function') {
+          r.then((x) => {
+            if (x && x.error) { sendJson(req, res, 409, { ok: false, error: x.error, detail: x.detail }); return; }
+            log.info(`[http] tournament room ${code} started from admin panel (${humans} humans) from ${ip}`);
+            sendJson(req, res, 200, { ok: true, code, humans });
+          }).catch((e) => {
+            log.error('[http] admin start failed', e);
+            sendJson(req, res, 500, { ok: false, error: 'start_failed' });
+          }).finally(() => resolve());
+          return;
+        }
         if (r && r.error) { sendJson(req, res, 409, { ok: false, error: r.error, detail: r.detail }); resolve(); return; }
         log.info(`[http] tournament room ${code} started from admin panel (${humans} humans) from ${ip}`);
         sendJson(req, res, 200, { ok: true, code, humans });

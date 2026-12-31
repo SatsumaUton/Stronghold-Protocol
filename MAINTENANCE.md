@@ -11083,3 +11083,25 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 回归：新增 test/ui/diy-pref-sync.test.js 4 条（非默认版本上传、旧云端兼容与并集回推、20 秒轮询/冲突合并、桥接重读），与账号同步/桥接/名片测试共 35 项通过；check-coverage 未进补丁 0，check-features 27 项通过。
 
 生效：已同步到生产 matchmaker/public/account-title.js 并重启 matchmaker，刷新页面后登录即可跨设备同步。
+
+### 9.175 宿主异常结束的对局保留续玩检查点（所有模式，2026-12-31）
+
+玩家反馈「刚刚对局被意外结束了」。排查结论：
+
+- 18:14:51–18:14:52，节点 4、17、23、27、30 上的 `act3autochess@V3_1_1` 版本宿主同时报 `version-hang: no heartbeat for 132–134 s`，结束 8 局（AVKN、UGLD、BUZU、BVAG、RFAF、FNUW、UBZX、RGZR）。
+- 当天 16:24:02–16:24:35 也发生过同类事件（节点 7、28、11、17、23、30、5 等，心跳中断 56–89 秒）。
+- 两次时间点分别紧贴 Windows Defender 安全智能更新（16:23:06 更新到 1.469.52.0）与状态/安全智能更新检查（18:12:34）；18:13 的 PM2 巡检从约 1 秒拖到 27 秒，随后各节点主进程才恢复调度并同时触发看门狗。属于宿主机层面的资源卡顿，不是对局逻辑或本轮 matchmaker / 客户端改动导致（本轮 matchmaker 重启在 17:14，早于 18:14）。
+- 原兜底只对「单人深渊回响」异常结束保留 `savedCheckpoint`，普通对局被 `version-hang` 结束时直接丢弃检查点并清理房间，因此无法恢复。
+
+修法（所有玩法模式）：
+
+- `server/lobby.js`：`_keepSavedCheckpoint` 对普通 solo / coop（含多人）、赛事房、深潜单人 / 多人，只要因 `version-` / `plugin-` 的 crash / hang / start 或 `host-stopped` 异常结束且原班真人未离开，就保留检查点引用；测试房、作弊控制台房、深潜调参房（`echoCfg`）、自然结算 / 主动结束仍不保留。`startSavedRun` 对带 `seats` 的引用按原班人马逐座位校验（同账号换 `playerId` 视为同一人），座位变化 / 有人离开则摘掉引用照常新开。`startByAdmin` 赛事房在开赛前先尝试续玩。
+- `server/persist/persister.js`：`keepResume` 为普通对局、多人局、赛事房与多人深潜记录 `seats`（深潜单人保持旧字段）。
+- `server/persist/lobbyState.js`：`savedCheckpointDoc` 持久化 `seats`；`soloLikeRoomDoc` 对带续玩检查点的非赛事房给 24 小时会话窗口。
+- `server/soloHold.js`：`savedRunHoldOf` 给普通对局、赛事房、多人深潜的续玩房 24 小时保存窗口（原班座位有人离开 / 主动放弃则不保留），`hasLiveHuman` / `sweepOldRooms` 不再提前回收。
+- `server/http/routes.js`：赛事房管理端开始接口兼容 `startByAdmin` 的异步续玩结果。
+- 功能快照已同步到所有包含这些文件的 `patcher/features/*/files/`（含私有深潜快照），`patcher/features/index.json` 的 `customBytes` 已更新。
+
+验证：新增 `test/persist/host-hang-resume.test.js` 6 条（普通 coop 完整续玩、异常判定、多人原班校验、版本宿主 hosted、赛事房端到端、读档与窗口）；`test/persist` 186 项、`test/lobby/tournament.test.js` 84 项通过；`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-features` 27/27、`check-repo-split --strict` 通过。
+
+生效：`server/**` 改动已同步全部节点（复检 0 处差异）；空闲节点已重启，有对局的节点待滚动重启（`rolling-restart` 会在节点空闲时自动重启）。

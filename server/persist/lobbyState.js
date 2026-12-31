@@ -294,6 +294,11 @@ export function savedCheckpointDoc(ref) {
     at: Number(ref.at) || 0,
     playerId: typeof ref.playerId === 'string' && ref.playerId ? ref.playerId : null,
     accountId: typeof ref.accountId === 'string' && ref.accountId ? ref.accountId : null,
+    // ★ 2026-12-31：普通对局异常续玩的原班座位表（深潜单人没有这个字段，保持原格式）。
+    ...(Array.isArray(ref.seats) && ref.seats.length
+      ? { seats: ref.seats.filter((s) => plain(s) && typeof s.playerId === 'string' && s.playerId)
+        .map((s) => ({ playerId: s.playerId, ...(s.accountId != null ? { accountId: String(s.accountId) } : {}) })) }
+      : {}),
   };
 }
 
@@ -326,6 +331,10 @@ export function soloLikeRoomDoc(r) {
   //   房间文档里就没有 soloHold，但那个检查点就是要留给玩家回来接着打的。别让它只拿到 30 分钟。
   if (!r.match && r.matchLive !== true && !r.soloHold && !r.savedCheckpoint) return false;
   if (r.mode === 'solo') return true;
+  // ★ 2026-12-31：普通对局（非深潜 / 非赛事）因宿主异常结束留下了续玩检查点，会话也按
+  //   保存窗口保留，否则节点重启后座位因会话 30 分钟过期被丢掉，检查点就成了孤儿。
+  if (r.variant !== 'tournament' && plain(r.savedCheckpoint) && typeof r.savedCheckpoint.id === 'string'
+    && Array.isArray(r.seats) && r.seats.some((s) => plain(s) && !s.isBot && !s.left)) return true;
   // 只有深潜房才享受 24 小时（普通同盟房无论几个真人都走 15 分钟）
   if (String(r.variant) !== 'deepecho') return false;
   // ★ 2026-12-12：玩家主动放弃的局不是保存，会话也只按普通窗口恢复。

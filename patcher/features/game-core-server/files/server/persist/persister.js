@@ -194,13 +194,26 @@ export class LobbyPersister {
     if (!phase && typeof room.livePhase === 'string' && room.livePhase) phase = room.livePhase;
     // 这一局属于谁（只有他回来点「开始」才有资格续）：中断那一刻座位上的真人。
     // `accountId` 用来挡住「同一个人重连后 playerId 变了」的误判（room.join 接管的修复见 lobby.join）。
-    const seat = (Array.isArray(room.seats) ? room.seats : []).find((s) => s && !s.isBot) || null;
+    const humanSeats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+    const seat = humanSeats[0] || null;
     const sess = seat && this.registry?.byId ? this.registry.byId(seat.playerId) : null;
-    return {
+    const ref = {
       kind: 'local', id: rec.id, seed: rec.seed >>> 0, matchNo: rec.matchNo, round, phase,
       playerId: seat && typeof seat.playerId === 'string' ? seat.playerId : null,
       accountId: (sess && sess.accountId != null) || (seat && seat.accountId != null) ? String((sess && sess.accountId) ?? seat.accountId) : null,
     };
+    // ★ 2026-12-31：异常续玩要按「原班人马」校验，记下当时的真人座位（多人局 / 普通对局）。
+    //   深潜单人沿用原字段，不改既有存档格式。
+    if (room.variant !== 'deepecho' || humanSeats.length > 1) {
+      ref.seats = humanSeats
+        .filter((s) => typeof s.playerId === 'string' && s.playerId)
+        .map((s) => {
+          const ss = this.registry?.byId ? this.registry.byId(s.playerId) : null;
+          const accountId = (ss && ss.accountId != null) ? ss.accountId : (s.accountId != null ? s.accountId : null);
+          return { playerId: s.playerId, ...(accountId != null ? { accountId: String(accountId) } : {}) };
+        });
+    }
+    return ref;
   }
 
   /**

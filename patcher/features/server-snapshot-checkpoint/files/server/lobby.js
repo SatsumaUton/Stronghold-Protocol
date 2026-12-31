@@ -4818,6 +4818,9 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
     }
     // 全员准备：清掉之前的准备提示，再开这一局。
     room.tournamentReadyPrompt = null;
+    // ★ 2026-12-31：赛事房因宿主异常结束留下的续玩检查点，管理员再点开始时接着上一局；没有则照常新开。
+    const resumed = this.startSavedRun(room, null);
+    if (resumed) return resumed;
     return this.startMatch(room, null) || fail(ERR.INTERNAL);
   }
 
@@ -4891,12 +4894,29 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
       return null;
     }
     const humans = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot && !s.left);
-    if (humans.length !== 1) return null;
-    const seat = humans[0];
-    const sess = this.registry?.byId?.(seat.playerId) || null;
-    const samePerson = !ref.playerId || ref.playerId === seat.playerId
-      || (!!ref.accountId && ref.accountId === String((sess && sess.accountId) ?? (seat.accountId ?? '')));
-    if (!samePerson) { room.savedCheckpoint = null; return null; }
+    const savedSeats = Array.isArray(ref.seats) ? ref.seats : null;
+    if (savedSeats) {
+      // ★ 2026-12-31：普通对局的异常续玩只认原班人马（按座位顺序；同一账号换了 playerId 也算同一人）。
+      //   有人离开 / 换人 / 多出新人时不续，摘掉引用照常开新局，避免把别人的存档带进来。
+      const all = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+      const same = all.length === savedSeats.length && humans.length === all.length
+        && savedSeats.every((ss, i) => {
+          const s = humans[i];
+          if (!ss || !s) return false;
+          if (ss.playerId && ss.playerId === s.playerId) return true;
+          const sess = this.registry?.byId?.(s.playerId) || null;
+          const acct = String((sess && sess.accountId) ?? (s.accountId ?? ''));
+          return !!(ss.accountId && acct && String(ss.accountId) === acct);
+        });
+      if (!same) { room.savedCheckpoint = null; return null; }
+    } else {
+      if (humans.length !== 1) return null;
+      const seat = humans[0];
+      const sess = this.registry?.byId?.(seat.playerId) || null;
+      const samePerson = !ref.playerId || ref.playerId === seat.playerId
+        || (!!ref.accountId && ref.accountId === String((sess && sess.accountId) ?? (seat.accountId ?? '')));
+      if (!samePerson) { room.savedCheckpoint = null; return null; }
+    }
     this.log.info(`[lobby] ${room.code} 点开始：从保存的检查点继续上一局（回合 ${Number(ref.round) || 0}）`);
     return Promise.resolve(this.persistence.resumeSavedRun(room, key, room.matchKeys))
       .then((ok) => {
@@ -5603,14 +5623,17 @@ if (!this.roomListCache || this.roomListCache.variant !== wantEcho || now - this
    *   reason: string, at: number } | null}
    */
   _keepSavedCheckpoint(room, summary) {
-    if (!room || room.disposed || room.mode !== 'coop' || room.variant !== 'deepecho') return null;
-    if (room.echoCfg || room.experimental?.cheatConsole === true) return null;
+    if (!room || room.disposed) return null;
+    if (room.test === true || room.echoCfg || room.experimental?.cheatConsole === true) return null;
     const why = summary && typeof summary.reason === 'string' ? summary.reason : '';
     // 崩溃 / 卡死 / 宿主启不起来 / 版本宿主停了：这些都算「被打断」，可以接着打。
     // 自然结算（胜利/团灭）和玩家自己放弃（abandoned）不保留：那一局已经有结果了。
     if (!/^(?:plugin|version)-(?:crash|hang|start)$/.test(why) && why !== 'host-stopped') return null;
     const humans = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
-    if (humans.length > 1) return null;                 // 多人深潜：检查点里的座位只属于当时那几个人
+    // ★ 2026-12-31（维护者：所有模式的对局因宿主异常被意外结束后都能续玩）：普通对局（含多人 coop）、
+    //   赛事房、多人深潜同样保留最近检查点；恢复时要求原班座位都在（见 startSavedRun）。
+    if (!humans.length || humans.some((s) => s.left)) return null;
+    if (room.variant === 'deepecho' && room.mode !== 'coop') return null;
     const ref = this.persistence?.keepResume?.(room, room.match, why) || null;
     return ref ? { ...ref, reason: why, at: this.now() } : null;
   }

@@ -7,7 +7,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "server/http/config.js",
@@ -24,7 +24,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "server/match/aiDigest.js",
@@ -411,7 +411,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "server/phaseMetrics.js",
@@ -428,7 +428,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "shared/playerCapacity.js",
@@ -514,7 +514,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       }
     ]
   },
@@ -536,7 +536,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       }
     ]
   },
@@ -573,7 +573,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "server/net.js",
@@ -1804,7 +1804,7 @@
       {
         "path": "server/http/routes.js",
         "baseExists": true,
-        "customBytes": 31931
+        "customBytes": 32715
       },
       {
         "path": "server/http/static.js",
@@ -1829,7 +1829,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "server/match/aiDigest.js",
@@ -2369,7 +2369,7 @@
       {
         "path": "server/persist/lobbyState.js",
         "baseExists": true,
-        "customBytes": 56182
+        "customBytes": 57036
       },
       {
         "path": "server/persist/node.js",
@@ -2379,7 +2379,7 @@
       {
         "path": "server/persist/persister.js",
         "baseExists": true,
-        "customBytes": 60763
+        "customBytes": 61530
       },
       {
         "path": "server/persist/store.js",
@@ -4494,7 +4494,7 @@
       {
         "path": "server/soloHold.js",
         "baseExists": false,
-        "customBytes": 14882
+        "customBytes": 16462
       },
       {
         "path": "server/stateTransport.js",
@@ -8555,7 +8555,7 @@
       {
         "path": "server/lobby.js",
         "baseExists": true,
-        "customBytes": 487752
+        "customBytes": 489282
       },
       {
         "path": "server/net.js",

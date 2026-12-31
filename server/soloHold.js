@@ -142,6 +142,30 @@ export function soloHoldOf(room, sessionOf, fallbackSec = SOLO_HOLD_FALLBACK_SEC
  */
 export function savedRunHoldOf(room, fallbackSec = SOLO_HOLD_FALLBACK_SEC, now = Date.now()) {
   if (!room || room.disposed) return null;
+  // ★ 2026-12-31（维护者：宿主异常结束的对局也要能续玩）：普通对局（非深潜 / 非赛事）因
+  //   version-hang / version-crash / plugin-* / host-stopped 等异常结束时，房间已经留下
+  //   `savedCheckpoint`。这里给它和单人深潜一样的保存窗口，别让房间在 15 分钟（或直接
+  //   `empty`）就被回收，否则检查点刚留下就没人持有。仅限「没有对局 + 有检查点 + 原班座位
+  //   都在」的房；有人主动离开 / 换房就当场放弃。
+  if (!room.match && room.savedCheckpoint && typeof room.savedCheckpoint.id === 'string'
+    && (room.variant !== 'deepecho' || ((Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot).length > 1))) {
+    if (room.runAbandoned === true) return null;
+    const saved = room.savedCheckpoint;
+    const seats = (Array.isArray(room.seats) ? room.seats : []).filter((s) => s && !s.isBot);
+    if (!seats.length) return null;
+    if (seats.some((s) => s.left || seatAbandoned(s))) return null;
+    const since = Number(saved.at) || 0;
+    if (!(since > 0)) return null;
+    const windowMs = Math.max(1, Number(fallbackSec) || SOLO_HOLD_FALLBACK_SEC) * 1000;
+    const until = Math.round(since + windowMs);
+    if (!(until > Number(now))) return null;
+    const seat = seats.find((s) => s.playerId === saved.playerId) || seats[0];
+    return {
+      since: Math.round(since), until, windowMs,
+      name: String(seat.name || ''), playerId: String(seat.playerId || ''),
+      leftMs: Math.max(0, until - Number(now)),
+    };
+  }
   if (room.mode !== 'coop' || room.variant !== 'deepecho') return null;
   // ★ 2026-12-12：玩家主动放弃的局不是存档 —— 即使之后关页面/掉线，也不再进 24 小时保存。
   if (room.runAbandoned === true) return null;
