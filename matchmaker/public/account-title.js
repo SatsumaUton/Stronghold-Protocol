@@ -638,6 +638,7 @@
         if (keepAnnRead && key === 'mm.annReadIds') continue;
         localStorage.removeItem(key);
       }
+      clearLocalDiyKeys();
       localStorage.removeItem('mm.annDismissed');
       sessionStorage.removeItem('sp.token');
     } catch { /* 隐私模式 */ }
@@ -663,6 +664,95 @@
     card: 'sp.pref.room.card',
   };
   const KEY_DOMAIN = Object.fromEntries(Object.entries(PREF_MAP).map(([d, k]) => [k, d]));
+  // 自选编队（diy）按版本分键：sp.pref.diy（第二期下半）与 sp.pref.diy.<slug>（其它官方版本）。
+  // 云端 diy 域用 { v: 2, byKey: { '': {v:1,picks}, '<slug>': ... } } 收纳所有版本；
+  // 旧版云端的扁平 { v:1, picks } 视为默认版本（键后缀 ''）那一份，首次同步时无损升级。
+  const DIY_PREF_KEY = 'sp.pref.diy';
+  const DIY_SLOT_LIMIT = 4;
+  const diyEntryKey = (suffix) => (suffix ? `${DIY_PREF_KEY}.${suffix}` : DIY_PREF_KEY);
+  const diySuffixOfKey = (key) => (key === DIY_PREF_KEY ? '' : (typeof key === 'string' && key.startsWith(`${DIY_PREF_KEY}.`) ? key.slice(DIY_PREF_KEY.length + 1) : null));
+  const isDiyId = (v) => typeof v === 'string' && /^[A-Za-z0-9_\-.:]{1,64}$/.test(v) && v !== '__proto__' && v !== 'constructor' && v !== 'prototype';
+  function cleanDiyPicks(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const [slotId, p] of Object.entries(raw)) {
+      if (Object.keys(out).length >= DIY_SLOT_LIMIT) break;
+      if (!isDiyId(slotId) || !p || typeof p !== 'object' || Array.isArray(p) || !isDiyId(p.charId)) continue;
+      const pick = { charId: p.charId };
+      if (Number.isInteger(p.skillIndex) && p.skillIndex >= 0 && p.skillIndex <= 9) pick.skillIndex = p.skillIndex;
+      if (isDiyId(p.uniEquipId)) pick.uniEquipId = p.uniEquipId;
+      else if (p.uniEquipId === null) pick.uniEquipId = null;
+      out[slotId] = pick;
+    }
+    return out;
+  }
+  function normalizeDiyStored(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = { v: 1, picks: cleanDiyPicks(raw.picks) };
+    if (Array.isArray(raw.cleared)) {
+      const cleared = [...new Set(raw.cleared.filter((x) => typeof x === 'string'))].slice(0, DIY_SLOT_LIMIT);
+      if (cleared.length) out.cleared = cleared;
+    }
+    return out;
+  }
+  function normalizeDiyCloud(payload) {
+    const byKey = {};
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      if (payload.v === 2 && payload.byKey && typeof payload.byKey === 'object' && !Array.isArray(payload.byKey)) {
+        for (const [suffix, value] of Object.entries(payload.byKey)) {
+          if (suffix !== '' && !/^[A-Za-z0-9._-]{1,64}$/.test(suffix)) continue;
+          const norm = normalizeDiyStored(value);
+          if (norm) byKey[suffix] = norm;
+        }
+      } else if (Object.hasOwn(payload, 'picks')) {
+        const norm = normalizeDiyStored(payload);
+        if (norm) byKey[''] = norm;
+      }
+    }
+    return { v: 2, byKey };
+  }
+  function scanLocalDiyKeys() {
+    const keys = new Set([DIY_PREF_KEY]);
+    try {
+      const len = Number(localStorage.length) || 0;
+      for (let i = 0; i < len; i++) {
+        const k = typeof localStorage.key === 'function' ? localStorage.key(i) : null;
+        if (typeof k === 'string' && diySuffixOfKey(k) != null) keys.add(k);
+      }
+    } catch { /* ignore */ }
+    return keys;
+  }
+  function readLocalDiyCloud() {
+    const byKey = {};
+    for (const key of scanLocalDiyKeys()) {
+      let raw = null;
+      try { raw = localStorage.getItem(key); } catch { raw = null; }
+      if (raw == null) continue;
+      let parsed;
+      try { parsed = JSON.parse(raw); } catch { continue; }
+      const norm = normalizeDiyStored(parsed);
+      if (norm) byKey[diySuffixOfKey(key)] = norm;
+    }
+    return { v: 2, byKey };
+  }
+  function writeDiyCloudToLocal(cloud, { keepLocalOnly = false } = {}) {
+    const byKey = cloud && cloud.byKey ? cloud.byKey : {};
+    for (const [suffix, value] of Object.entries(byKey)) {
+      try { localStorage.setItem(diyEntryKey(suffix), JSON.stringify(value)); } catch { /* ignore */ }
+    }
+    if (!keepLocalOnly) {
+      for (const key of scanLocalDiyKeys()) {
+        const suffix = diySuffixOfKey(key);
+        if (suffix != null && !Object.hasOwn(byKey, suffix)) { try { localStorage.removeItem(key); } catch { /* ignore */ } }
+      }
+    }
+  }
+  function clearLocalDiyKeys() {
+    for (const key of scanLocalDiyKeys()) {
+      const suffix = diySuffixOfKey(key);
+      if (suffix) { try { localStorage.removeItem(key); } catch { /* ignore */ } }
+    }
+  }
   const prefVersions = {};
   const pushTimers = {};
   /** 本机有尚未成功上云的修改：拉取 / 轮询都不能用旧云端值覆盖它。 */
@@ -732,6 +822,32 @@
    */
   function mergeLoadout(domain, serverPayload, localPayload, basePayload) {
     if (domain === 'annSeen') return unionAnnReadIds(serverPayload, localPayload);
+    if (domain === 'diy') {
+      const S = normalizeDiyCloud(serverPayload), L = normalizeDiyCloud(localPayload), B = normalizeDiyCloud(basePayload);
+      const mergeEntry = (sEntry, lEntry, bEntry) => {
+        if (!sEntry) return lEntry || null;
+        if (!lEntry) return bEntry ? null : sEntry;
+        if (!bEntry) return lEntry;
+        const sp = sEntry.picks || {}, lp = lEntry.picks || {}, bp = bEntry.picks || {};
+        const picks = { ...sp };
+        for (const k of Object.keys(bp)) if (!Object.hasOwn(lp, k)) delete picks[k];
+        for (const [k, v] of Object.entries(lp)) if (!Object.hasOwn(bp, k) || valJson(bp[k]) !== valJson(v)) picks[k] = v;
+        const cleared = new Set(Array.isArray(sEntry.cleared) ? sEntry.cleared : []);
+        const bc = new Set(Array.isArray(bEntry.cleared) ? bEntry.cleared : []);
+        const lc = new Set(Array.isArray(lEntry.cleared) ? lEntry.cleared : []);
+        for (const c of bc) if (!lc.has(c)) cleared.delete(c);
+        for (const c of lc) if (!bc.has(c)) cleared.add(c);
+        const out = { v: 1, picks: cleanDiyPicks(picks) };
+        if (cleared.size) out.cleared = [...cleared].slice(0, DIY_SLOT_LIMIT);
+        return out;
+      };
+      const outBy = {};
+      for (const suffix of new Set([...Object.keys(S.byKey), ...Object.keys(L.byKey), ...Object.keys(B.byKey)])) {
+        const entry = mergeEntry(S.byKey[suffix], L.byKey[suffix], B.byKey[suffix]);
+        if (entry) outBy[suffix] = entry;
+      }
+      return { v: 2, byKey: outBy };
+    }
     if (domain !== 'loadout' || !isV2Loadout(serverPayload) || !isV2Loadout(localPayload)) return localPayload;
     const baseBy = isV2Loadout(basePayload) ? basePayload.byChar : null;
     const localBy = localPayload.byChar;
@@ -801,6 +917,29 @@
           }
           // 本机刚改过还没推上云（例如登录后 /api/prefs 返回前就改了）：保留本机，等这次拉取结束后推送
           if (localDirty[domain]) { recover.push(domain); continue; }
+          if (domain === 'diy') {
+            const localCloud = readLocalDiyCloud();
+            const localKeys = Object.keys(localCloud.byKey);
+            if (rec) {
+              const cloud = normalizeDiyCloud(rec.payload);
+              const serverKeys = Object.keys(cloud.byKey);
+              if (!serverKeys.length && localKeys.length) { recover.push(domain); continue; }
+              applyingRemote = true;
+              try {
+                writeDiyCloudToLocal(cloud, { keepLocalOnly: true });
+                for (const suffix of localKeys) {
+                  if (Object.hasOwn(cloud.byKey, suffix)) continue;
+                  try { localStorage.setItem(diyEntryKey(suffix), JSON.stringify(localCloud.byKey[suffix])); } catch { /* ignore */ }
+                }
+              } finally { applyingRemote = false; }
+              lastSynced[domain] = cloneJson(rec.payload);
+              // 旧云端只存过默认版本：本机其它版本的自选编队不能丢，保留并作为并集推回云端。
+              if (localKeys.some((suffix) => !Object.hasOwn(cloud.byKey, suffix))) recover.push(domain);
+              continue;
+            }
+            if (localKeys.length) merge[domain] = { payload: localCloud };
+            continue;
+          }
           if (rec) {
             // 云端是空白、本机有数据：保留本机并回填云端（避免换设备/清缓存后看到空白）
             if ((domain === 'loadout' || domain === 'skins') && isEmptyPref(rec.payload) && !isEmptyPref(localVal)) {
@@ -874,6 +1013,15 @@
         const key = PREF_MAP[domain];
         let payload = g.body.payload;
         let needPush = false;
+        if (domain === 'diy') {
+          const cloud = normalizeDiyCloud(payload);
+          applyingRemote = true;
+          try { writeDiyCloudToLocal(cloud); } finally { applyingRemote = false; }
+          prefVersions[domain] = Number(g.body.version || remote[domain] || 0);
+          lastSynced[domain] = cloneJson(g.body.payload);
+          touched = true;
+          continue;
+        }
         if (domain === 'annSeen') {
           let localVal = null;
           try { const raw = localStorage.getItem(key); localVal = raw == null ? null : JSON.parse(raw); } catch { localVal = null; }
@@ -924,11 +1072,16 @@
     if (applyingRemote || !state.user || !syncReady) return;
     const key = PREF_MAP[domain];
     if (!key) return;
-    let raw = null;
-    try { raw = localStorage.getItem(key); } catch { raw = null; }
-    if (raw == null) { localDirty[domain] = false; return; }
     let payload;
-    try { payload = JSON.parse(raw); } catch { return; }
+    if (domain === 'diy') {
+      payload = readLocalDiyCloud();
+      if (!Object.keys(payload.byKey).length) { localDirty[domain] = false; return; }
+    } else {
+      let raw = null;
+      try { raw = localStorage.getItem(key); } catch { raw = null; }
+      if (raw == null) { localDirty[domain] = false; return; }
+      try { payload = JSON.parse(raw); } catch { return; }
+    }
     // ★ 本服 2026-11-01：空载荷**默认不推**，别让「清浏览器数据」变成「删云端记录」。
     // 以前只挡 raw == null，`{}` / `[]` 照样 PUT 上去，于是玩家清一次缓存 → 本地空 → 一登录
     // 就把云端的 111 个干员皮肤选择覆盖成 {}（2026-11-01 实测事故）。
@@ -965,11 +1118,15 @@
           if (attempt < 3) {
             // 重置云端的合并：以服务端新版本为底，叠上本机相对上次同步的改动，再推一次
             let latest = payload;
-            try { const lr = localStorage.getItem(key); if (lr != null) latest = JSON.parse(lr); } catch { /* keep payload */ }
+            if (domain === 'diy') latest = readLocalDiyCloud();
+            else { try { const lr = localStorage.getItem(key); if (lr != null) latest = JSON.parse(lr); } catch { /* keep payload */ } }
             const merged = mergeLoadout(domain, server.payload, latest, lastSynced[domain]);
             if (valJson(merged) !== valJson(latest)) {
               applyingRemote = true;
-              try { localStorage.setItem(key, JSON.stringify(merged)); } finally { applyingRemote = false; }
+              try {
+                if (domain === 'diy') writeDiyCloudToLocal(merged);
+                else localStorage.setItem(key, JSON.stringify(merged));
+              } finally { applyingRemote = false; }
               try { window.dispatchEvent(new Event('sp-prefs-pulled')); } catch { /* ignore */ }
             }
             pushing[domain] = false;
@@ -978,7 +1135,10 @@
           }
           // 连续冲突（极少）：最后采纳服务端，避免两端无限互推
           applyingRemote = true;
-          try { localStorage.setItem(key, JSON.stringify(server.payload)); } finally { applyingRemote = false; }
+          try {
+            if (domain === 'diy') writeDiyCloudToLocal(normalizeDiyCloud(server.payload));
+            else localStorage.setItem(key, JSON.stringify(server.payload));
+          } finally { applyingRemote = false; }
           lastSynced[domain] = cloneJson(server.payload);
           localDirty[domain] = false;
           setSyncState('idle');
@@ -998,7 +1158,10 @@
             return;
           }
           applyingRemote = true;
-          try { localStorage.setItem(key, JSON.stringify(server.payload)); } finally { applyingRemote = false; }
+          try {
+            if (domain === 'diy') writeDiyCloudToLocal(normalizeDiyCloud(server.payload));
+            else localStorage.setItem(key, JSON.stringify(server.payload));
+          } finally { applyingRemote = false; }
           lastSynced[domain] = cloneJson(server.payload);
           localDirty[domain] = false;
           setSyncState('idle');
@@ -1027,6 +1190,7 @@
     Storage.prototype.setItem = function (key, value) {
       rawSet.call(this, key, value);
       try {
+        if (typeof key === 'string' && key.startsWith(DIY_PREF_KEY + '.') && !KEY_DOMAIN[key]) KEY_DOMAIN[key] = 'diy';
         const dom = KEY_DOMAIN[key];
         if (!applyingRemote && this === localStorage && dom && state.user) {
           localDirty[dom] = true;
