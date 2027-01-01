@@ -11129,3 +11129,20 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 验证：PowerShell 语法检查通过；`Get-MpPreference` 已列出 34 条排除路径；`sync-nodes` 复检 0 处差异；`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-features` 27/27、`check-repo-split --strict` 通过。
 
 生效：Defender 排除项立即生效；`dashboard` 已重启；`server/match/host/index.js` 已同步，空闲节点重启生效，忙节点待滚动重启。后续观察是否还会出现多节点同时 `version-hang`。
+
+
+### 9.177 修复赛事房 / 全节点每 3 秒周期性卡顿（pageBuildTag 全量读盘，2027-01-01）
+
+玩家反馈赛事房都很卡。排查确认是 2026-12-30 加入的 `/healthz.pageBuild` 触发了全节点同步读盘：
+- `server/http/buildTag.js` 的 `pageBuildTag()` 缓存只有 2 秒，过期后同步遍历 `public/`、`public/i18n`、`server/sim`、`shared` 共 846 个文件（约 14.6 MB），逐个读取并计算 SHA1；
+- `matchmaker/server.js` 的 `refreshNodes` 与 `dashboard/server.js` 的 `refresh` 都每 3 秒请求全部 30 个节点的 `/healthz`，3 秒 > 2 秒缓存，导致 30 个节点每 3 秒同时重算一次 pageBuild；实测一次 130–670 ms，30 个进程同步占满 80–100% CPU，节点事件循环停顿 130–250 ms，所有对局（尤其赛事房）一起卡顿；
+- 与 Defender 无关（排除项已生效，卡顿与 Defender 事件不对齐）。
+
+修复：
+- `server/http/buildTag.js`：为每个文件的内容哈希增加按 `路径 + 大小 + mtimeMs` 的进程内缓存，未变化的文件不再重复读取；修改文件内容 / 大小 / mtime 仍会更新 pageBuild；`resetBuildTag()` 清空缓存。
+- `server/http/routes.js`：`/healthz?probe=1` 跳过 pageBuild 计算（仅给本机探活使用）；普通 `/healthz` 仍返回 pageBuild。
+- `matchmaker/server.js`：节点探活改用 `/healthz?probe=1`；仍返回 pageBuild 的旧代码节点（忽略 probe=1）每节点错开 30–45 秒再探（避免 30 节点同时重算），新代码节点仍按 3 秒探活；`nodeStatus()` 复用 `nodeLoad`，不再因后台刷新重新探测全部节点。
+- `dashboard/server.js`：探活改用 `/healthz?probe=1`；旧代码节点结果按节点错开缓存 30–45 秒，新代码节点保持正常刷新。
+- 生产已同步并重启 `matchmaker`、`dashboard` 立即生效；`server/http/buildTag.js`、`server/http/routes.js` 已同步全部节点（`sync-nodes` 复检 0 处差异），空闲节点已通过 `rolling-restart` 重启；仍有对局的节点（1、2、3、4、5、8、9、10、12、13、15、17、20、21、22、23、24、25、27、30）待空闲后由滚动重启加载。功能快照（`game-core-server` 的 buildTag/routes、`tournament`/`matching-party`/`feedback-board` 的 matchmaker、`deepecho` 私有快照）与 `patcher/features/index.json` 已同步。
+
+验证：修复前 600 次节点探测中 248 次 >80 ms（最高 985 ms），主机 CPU 每 ~2.7 秒出现 80–100% 同步高峰；修复后主机 CPU 平稳在 7–18%，180 次探测仅 1 次 >80 ms（113 ms）；`test/build.test.js` 13 项通过；`check-features` 27/27、`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-repo-split --strict` 通过。

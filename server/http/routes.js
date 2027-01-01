@@ -78,14 +78,15 @@ function contentSets(lobby) {
  *   and their match hosts (DESIGN §35.23)
  * @param {boolean} [withTraffic]
  */
-export function healthReport({ startedAt, network, registry, lobby, content = null, traffic, assetIndex, views, trusted, persistence = null, versions = null, versionHosts = null }, withTraffic = false) {
+export function healthReport({ startedAt, network, registry, lobby, content = null, traffic, assetIndex, views, trusted, persistence = null, versions = null, versionHosts = null }, withTraffic = false, withPageBuild = true) {
   const report = {
     ok: true, version: PROTOCOL_VERSION, app: APP_VERSION, uptimeSec: Math.round((Date.now() - startedAt) / 1000),
     // the runtime the server is serving right now (public/js/ui/buildGuard.js): a page whose own build is
     // older than this reloads itself, so a deploy reaches clients that never reload
     build: buildTag(),
     // 2026-12-30：前端页面（HTML / JS / CSS / 界面语言包）的构建标识；刷新提示只看它，纯后端 / 数据更新不催刷新
-    pageBuild: pageBuildTag(),
+    // 2027-01-01: local probes (matchmaker/dashboard) pass `?probe=1` and skip this disk scan; it is only for pages.
+    ...(withPageBuild ? { pageBuild: pageBuildTag() } : {}),
     // what its rooms play (DESIGN §32): the vanilla content hash, and how many content sets with gameplay plugins rooms
     // hold now (P1c, §32.6 — a room's cosmetic plugins leave its cs the vanilla one, §32.3); how many unofficial plugins
     // it has, when it has some (a page's title screen says so; P1a)
@@ -443,7 +444,8 @@ export function createRequestHandler({ serveStatic, health, log, trustProxy = 'a
     }
     if (parts.rawPath === '/healthz') {
       const withTraffic = wantsTraffic(parts.query) && isLocalIp(clientAddress(req, trustProxy).ip);
-      sendJson(req, res, 200, healthReport(health, withTraffic));
+      const probeOnly = /(?:^|&)probe=(?:1|true|yes)(?:&|$)/i.test(parts.query || '');
+      sendJson(req, res, 200, healthReport(health, withTraffic, !probeOnly));
       return;
     }
     // 「深渊图鉴」（只读，2026-11-06）：GET /api/deepecho/codex

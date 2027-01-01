@@ -213,3 +213,14 @@ test('pageBuildTag: 浏览器运行时直接从磁盘更新，不需要重启节
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('healthReport: probe 探活带 withPageBuild=false 时不计算 pageBuild；普通请求仍带 pageBuild', async () => {
+  const { healthReport } = await import('../server/http/routes.js');
+  const ctx = { startedAt: Date.now(), network: { connectionCount: 0 }, registry: { size: 0 }, lobby: { stats: () => ({ rooms: 0 }) } };
+  const full = healthReport(ctx);
+  assert.match(String(full.pageBuild), /^[0-9a-f]{12}$/);
+  const probe = healthReport(ctx, false, false);
+  assert.equal(Object.prototype.hasOwnProperty.call(probe, 'pageBuild'), false);
+  assert.match(String(probe.build), /^[0-9a-f]{12}$/);
+});

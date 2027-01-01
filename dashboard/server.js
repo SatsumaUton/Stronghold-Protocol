@@ -258,14 +258,24 @@ async function pm2Jlist() {
   return { list: null, error: lastPm2Error, stale: false };
 }
 
+const probeCache = new Map();
 async function probe(n) {
+  const hit = probeCache.get(n);
+  // Legacy nodes (old code ignoring probe=1) still compute pageBuild on every /healthz; cache them
+  // 30-45 s with a per-node offset so all 30 never stall together. Current nodes are probed normally.
+  if (hit && hit.legacy && Date.now() - hit.at < 30_000 + (n % 30) * 500) return hit.res;
   const started = Date.now();
   try {
-    const res = await fetch(`http://127.0.0.1:${nodePort(n)}/healthz`, { signal: AbortSignal.timeout(2000) });
+    const res = await fetch(`http://127.0.0.1:${nodePort(n)}/healthz?probe=1`, { signal: AbortSignal.timeout(2000) });
     const data = await res.json();
-    return { httpOk: res.ok, ms: Date.now() - started, health: data };
+    const legacy = !!data && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, 'pageBuild');
+    const out = { httpOk: res.ok, ms: Date.now() - started, health: data };
+    probeCache.set(n, { at: Date.now(), res: out, legacy });
+    return out;
   } catch (e) {
-    return { httpOk: false, ms: Date.now() - started, health: null, error: String(e && e.message || e) };
+    const out = { httpOk: false, ms: Date.now() - started, health: null, error: String(e && e.message || e) };
+    probeCache.set(n, { at: Date.now(), res: out, legacy: false });
+    return out;
   }
 }
 

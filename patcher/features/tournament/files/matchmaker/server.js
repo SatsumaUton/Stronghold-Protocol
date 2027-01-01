@@ -33,6 +33,7 @@ const diveBoard = require('./diveBoard.cjs');
 const feedback = require('./feedback.cjs');
 const tournament = require('./tournament.cjs');
 const tournamentBoard = require('./tournamentBoard.cjs');
+const recruit = require('./recruit.cjs');
 // 跨节点「公开同盟」的纯筛选逻辑（无 I/O，单测直接 require 它，不用起 HTTP 服务）
 const { collectOpenRooms } = require('./openRooms.cjs');
 const { dirCodes } = require('./roomDir.cjs');
@@ -92,19 +93,42 @@ const nodePort = (n) => 3000 + n;
 
 // ---------------------------------------------------------------- node 状态
 
+/** Nodes whose /healthz?probe=1 still returns pageBuild (old code that ignores probe=1). */
+const legacyProbe = new Map();
+let refreshingNodes = false;
+
 async function probeNode(n) {
   try {
-    const res = await fetch(`http://127.0.0.1:${nodePort(n)}/healthz`, { signal: AbortSignal.timeout(1500) });
+    const res = await fetch(`http://127.0.0.1:${nodePort(n)}/healthz?probe=1`, { signal: AbortSignal.timeout(1500) });
     const j = await res.json();
-    return { humans: Number(j.sockets) || 0, rooms: Number(j.rooms) || 0, bots: Number(j.bots) || 0, ok: res.ok, at: Date.now() };
+    // probe=1 makes a current node skip the expensive pageBuild disk scan; an old node still returns it.
+    legacyProbe.set(n, Object.prototype.hasOwnProperty.call(j || {}, 'pageBuild'));
+    return { humans: Number(j.sockets) || 0, rooms: Number(j.rooms) || 0, bots: Number(j.bots) || 0, matches: Number(j.matches) || 0, ok: res.ok, at: Date.now() };
   } catch {
-    return { humans: 0, rooms: 0, bots: 0, ok: false, at: Date.now() };
+    legacyProbe.set(n, false); // retry on the next tick; a successful old-node reply marks it legacy again
+    return { humans: 0, rooms: 0, bots: 0, matches: 0, ok: false, at: Date.now() };
   }
 }
 
 async function refreshNodes() {
-  const results = await Promise.all(Array.from({ length: NODES }, (_, i) => probeNode(i + 1)));
-  results.forEach((r, i) => nodeLoad.set(i + 1, r));
+  if (refreshingNodes) return;
+  refreshingNodes = true;
+  try {
+    const now = Date.now();
+    // Every 3 s poll current nodes (cheap with probe=1). Older nodes still recompute pageBuild on every
+    // /healthz, so poll them only every 30 s — otherwise all 30 nodes stall together (2027-01-01).
+    const due = [];
+    for (let n = 1; n <= NODES; n++) {
+      const prev = nodeLoad.get(n);
+      const old = legacyProbe.has(n) ? legacyProbe.get(n) : true;
+      if (!prev || !old || now - prev.at >= 30_000 + (n % 30) * 500) due.push(n);
+    }
+    if (!due.length) return;
+    const results = await Promise.all(due.map((n) => probeNode(n)));
+    results.forEach((r, i) => nodeLoad.set(due[i], r));
+  } finally {
+    refreshingNodes = false;
+  }
 }
 
 /** 选人最少、其次房间最少的节点；并列随机，避免总是压同一个。 */
@@ -448,20 +472,15 @@ roomDirRefresh.unref?.();
 /** 所有节点的在线情况（5 秒缓存，玩家端每 15 秒取一次）。 */
 async function nodeStatus() {
   if (nodesCache.data && Date.now() - nodesCache.at < 5000) return nodesCache.data;
-  const nodes = await Promise.all(NODE_NAMES.map(async (name, i) => {
+  if (!nodeLoad.size) await refreshNodes();
+  // Reuse nodeLoad (refreshed every few seconds, or every 30 s for old-code nodes) instead of probing
+  // all 30 nodes on every admin page refresh — that also triggered pageBuild recomputation on every node.
+  const nodes = NODE_NAMES.map((name, i) => {
     const n = i + 1;
-    try {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), 900);
-      const r = await fetch(`http://127.0.0.1:${3000 + n}/healthz`, { signal: ctl.signal });
-      clearTimeout(timer);
-      if (!r.ok) throw new Error('bad');
-      const j = await r.json();
-      return { n, name, ok: true, humans: (j.sockets | 0), rooms: j.rooms | 0, matches: j.matches | 0, bots: (j.bots | 0) };
-    } catch {
-      return { n, name, ok: false, humans: 0, rooms: 0, matches: 0, bots: 0 };
-    }
-  }));
+    const v = nodeLoad.get(n) || {};
+    const ok = !!v.ok;
+    return { n, name, ok, humans: ok ? (v.humans | 0) : 0, rooms: ok ? (v.rooms | 0) : 0, matches: ok ? (v.matches | 0) : 0, bots: ok ? (v.bots | 0) : 0 };
+  });
   const data = { at: Date.now(), online: nodes.filter((x) => x.ok).length, total: nodes.length, nodes };
   nodesCache = { at: Date.now(), data };
   return data;
@@ -967,6 +986,18 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  // ---- 赛事招募（/api/recruit/*）：仅赛事报名期间开放；读公开、写要登录、管理要 admin/owner ----
+  if (pathname.startsWith('/api/recruit')) {
+    try {
+      if (await recruit.handle(req, res, pathname)) return;
+      return json(res, 404, { error: 'NOT_FOUND' });
+    } catch (e) {
+      try { json(res, 500, { error: 'INTERNAL' }); } catch { /* 已发送 */ }
+      console.error('[recruit] unhandled', e && e.message);
+      return;
+    }
+  }
+
   // ---- 玩家反馈板（/api/feedback/*）：读公开、写要登录、管理要 admin/owner ----
   if (pathname.startsWith('/api/feedback')) {
     try {
@@ -1208,6 +1239,8 @@ const server = http.createServer(async (req, res) => {
       gate: gameGate(),
       roomTtl: readJson(path.join('shared', 'data', 'room-ttl.json'), { minutes: 15 }),
       announcement: readJson(path.join('guard', 'announcement.json'), { enabled: false, text: '' }),
+      // 赛事招募是否开放（只在报名期开放；玩家端大厅据此显示「赛事招募」入口）
+      recruit: recruit.lightStatus(),
       // 页面据此判断自己的 client.js 是否已过期（见 clientBuildTag 的注释）
       clientBuild: clientBuildTag(),
     });

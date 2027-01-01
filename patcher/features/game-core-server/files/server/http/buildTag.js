@@ -79,9 +79,24 @@ const isBuildInput = (rel) => !LOCAL_RUNTIME_FILES.has(rel) && !isBackupName(rel
  * 请刷新页面」在代码完全相同时反复误报 —— 2026-11-02 实测：node-1 与其余 29 台
  * 文件逐字节相同，指纹却不同。
  */
-function contentTag(abs) {
-  try { return createHash('sha1').update(fs.readFileSync(abs)).digest('hex').slice(0, 12); }
-  catch { return 'unreadable'; }
+/**
+ * Per-file content hash memo, keyed by absolute path: { size, mtimeMs, tag }.
+ *
+ * 2027-01-01: `/healthz.pageBuild` is computed from disk with only a 2 s cache, and every matchmaker /
+ * dashboard probe of all 30 nodes (every 3 s) asks for `/healthz`. Without this memo every node re-read
+ * and SHA1-hashed all 846 pageBuild files (~15 MB) every 3 s in lockstep, creating a host-wide CPU/disk
+ * stall that made all tournament rooms lag. Reuse each file's hash while its size + mtime are unchanged.
+ */
+const contentTagMemo = new Map();
+function contentTag(abs, stat = null) {
+  try {
+    const s = stat || fs.statSync(abs);
+    const hit = contentTagMemo.get(abs);
+    if (hit && hit.size === s.size && hit.mtimeMs === s.mtimeMs) return hit.tag;
+    const tag = createHash('sha1').update(fs.readFileSync(abs)).digest('hex').slice(0, 12);
+    contentTagMemo.set(abs, { size: s.size, mtimeMs: s.mtimeMs, tag });
+    return tag;
+  } catch { return 'unreadable'; }
 }
 /** @type {{ tag: string|null }|null} */
 let buildCache = null;
@@ -97,7 +112,7 @@ export const PAGE_BUILD_CACHE_MS = 2000;
 function buildEntries(abs, rel, out, served) {
   let stat;
   try { stat = fs.statSync(abs); } catch { return; }
-  if (stat.isFile()) { if (isBuildInput(rel)) out.push([rel, stat.size, contentTag(abs)]); return; }
+  if (stat.isFile()) { if (isBuildInput(rel)) out.push([rel, stat.size, contentTag(abs, stat)]); return; }
   if (!stat.isDirectory()) return;
   let names;
   try { names = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
@@ -111,7 +126,7 @@ function buildEntries(abs, rel, out, served) {
     }
     else if (d.isFile()) {
       if (!isBuildInput(childRel)) continue;
-      try { const s = fs.statSync(child); out.push([childRel, s.size, contentTag(child)]); } catch { /* ignore */ }
+      try { const s = fs.statSync(child); out.push([childRel, s.size, contentTag(child, s)]); } catch { /* ignore */ }
     }
   }
 }
@@ -182,4 +197,4 @@ export function buildTag(root = ROOT, opts = {}) {
 }
 
 /** Drop the cache: the next `buildTag()` / `pageBuildTag()` re-reads the tree (tests, and `startServer`). */
-export function resetBuildTag() { buildCache = null; pageBuildCache = null; }
+export function resetBuildTag() { buildCache = null; pageBuildCache = null; contentTagMemo.clear(); }
