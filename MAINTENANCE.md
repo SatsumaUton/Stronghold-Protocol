@@ -11146,3 +11146,21 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - 生产已同步并重启 `matchmaker`、`dashboard` 立即生效；`server/http/buildTag.js`、`server/http/routes.js` 已同步全部节点（`sync-nodes` 复检 0 处差异），空闲节点已通过 `rolling-restart` 重启；仍有对局的节点（1、2、3、4、5、8、9、10、12、13、15、17、20、21、22、23、24、25、27、30）待空闲后由滚动重启加载。功能快照（`game-core-server` 的 buildTag/routes、`tournament`/`matching-party`/`feedback-board` 的 matchmaker、`deepecho` 私有快照）与 `patcher/features/index.json` 已同步。
 
 验证：修复前 600 次节点探测中 248 次 >80 ms（最高 985 ms），主机 CPU 每 ~2.7 秒出现 80–100% 同步高峰；修复后主机 CPU 平稳在 7–18%，180 次探测仅 1 次 >80 ms（113 ms）；`test/build.test.js` 13 项通过；`check-features` 27/27、`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-repo-split --strict` 通过。
+
+
+### 9.178 修复回合 2/3 全员准备瞬间开战、玩家端仍显示 3/4 且倒计时未完（2027-01-01）
+
+玩家反馈「跨年夜开台个个十三幺」（房间 MYTA，node-21）第 2、3 回合没有 4 个人都准备却开战、且倒计时还有剩余。核对服务端逻辑后确认：**开战时服务端确实要求全员 ready，提前开战是因为 4 人实际都已点击准备**；但最后一名玩家的 ready 状态在广播时被节流吞掉了，客户端画面从「已就绪 3/4 + 倒计时」直接跳到战斗，玩家因此以为「没满 4 人准备就自动开战」。
+
+根因：
+- `MatchPrep.maybeEndPrep` 在全员 ready 后安排 `later(0)` 的 `endPrep()`；
+- 最后一名玩家 ready 发生在 `m.public` 的 100 ms 节流窗口内时（`DELAYS.PUBLIC_THROTTLE = 100`），`_handleSeatIntent` 末尾的 `flush()` 只挂了一个 1–100 ms 后的 `_pubTimer`；
+- `later(0)` 的 `endPrep` 先于节流定时器执行并把阶段切到 COMBAT，最终客户端从未收到 PREP 阶段「4/4 已准备」的那一帧，只看到 3/4 和未完倒计时后突然进战斗。
+- 回合归档也吻合：MYTA 第 2 回合距第 1 回合结束仅 34 s（全员快速准备后提前结束），第 3–5 回合接近完整 prepTime + 战斗时长，并未出现计时器提前触发。
+
+修复：
+- `server/match/match/prep.js`：`maybeEndPrep()` 确认全员 ready 后先 `flush(true)` 强制发送「PREP + 全员 ready」的 m.public；再等待一个 `DELAYS.PUBLIC_THROTTLE`（100 ms）节拍才执行 `endPrep()`，并保留窗口内取消准备则取消开战的判断。这样客户端一定能收到并渲染 4/4 后再进入战斗；玩家在 100 ms 内取消准备仍会取消开战。
+- 新增回归测试 `test/match/prep-ready-broadcast.test.js`（2 项）：验证全员准备时 PREP 4/4 帧先于 COMBAT 帧广播；验证节拍内取消准备会取消开战。
+- 功能快照（`game-core-match` / `game-core-server` / 私有 `deepecho` 的 `server/match/match/prep.js`）与 `patcher/features/index.json` 已同步。
+
+验证：`test/match/prep-ready-broadcast.test.js` 2/2、`combat` / `temp` / `clientCombat` / `echo-pause-vote` / `echo-prep-clock` 共 57 项通过；`check-features` 27/27、`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-repo-split --strict` 通过；`sync-nodes` 复检 0 处差异，空闲节点已通过 `rolling-restart` 重启，忙节点待空闲重启。

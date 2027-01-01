@@ -234,8 +234,14 @@ export class MatchPrep {
     if (!allReady()) return;
     const round = this.round;
     this._prepEndQueued = true;
+    // 2027-01-01: the last Ready often lands inside the 100 ms m.public throttle window. Previously the
+    // 0 ms endPrep callback overtook the throttled flush, so clients jumped from "3/4 ready" (PREP) straight
+    // to COMBAT while the prep countdown still showed time — players read that as "not all 4 ready but it
+    // auto-started". Force the all-ready PREP frame out now and give the page one throttle beat to paint it
+    // before the phase changes; a player who un-readies in that window still cancels the end.
+    try { this.flush(true); } catch (e) { this.reportError('flush', e); }
     // the prep deadline stays armed until the phase really ends: a player may un-ready before this runs
-    this.later(0, () => {
+    this.later(DELAYS.PUBLIC_THROTTLE, () => {
       this._prepEndQueued = false;
       if (this.phase === PHASE.PREP && this.round === round && allReady()) this.endPrep();
     });
