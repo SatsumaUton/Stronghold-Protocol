@@ -120,12 +120,34 @@ async function seedTitles(conn) {
     try { mod = await import(require('node:url').pathToFileURL(require('node:path').join(__dirname, rel)).href); break; } catch { mod = null; }
   }
   const list = (mod && Array.isArray(mod.TITLES)) ? mod.TITLES : [];
+  const inserted = [];
   for (const t of list) {
     try {
-      await conn.query('INSERT IGNORE INTO titles (id, name, descr, tone, builtin) VALUES (?,?,?,?,1)', [t.id, t.name, t.desc || '', t.tone || 'echo']);
+      const [r] = await conn.query('INSERT IGNORE INTO titles (id, name, descr, tone, builtin) VALUES (?,?,?,?,1)', [t.id, t.name, t.desc || '', t.tone || 'echo']);
+      if (r && r.affectedRows > 0) inserted.push(t.id);
     } catch { /* 单条失败不影响启动 */ }
   }
   await loadTitles(true);
+  return inserted;
+}
+
+// 角色称号（2027-01-02）：服主 / 管理员称号随账号角色自动维护——升级到对应角色时放进仓库并（无佩戴时）自动佩戴，
+// 降级为普通玩家 / 另一种角色时收回并卸下。手动在后台收回的称号不会被重启重新发回（只在角色变化 / 新称号播种时同步）。
+const ROLE_TITLE_IDS = Object.freeze(['server_owner', 'server_admin']);
+async function syncRoleTitles(accountId, role, grantedBy = null) {
+  const want = role === 'owner' ? 'server_owner' : role === 'admin' ? 'server_admin' : null;
+  for (const tid of ROLE_TITLE_IDS) {
+    if (tid === want) continue;
+    await db().query('DELETE FROM account_titles WHERE account_id = ? AND title_id = ?', [accountId, tid]);
+    await db().query('UPDATE accounts SET title = NULL WHERE id = ? AND title = ?', [accountId, tid]);
+  }
+  if (!want) return;
+  try {
+    const [tr] = await db().query('SELECT id FROM titles WHERE id = ? AND deleted_at IS NULL', [want]);
+    if (!tr.length) return;
+  } catch { return; }
+  await db().query('INSERT IGNORE INTO account_titles (account_id, title_id, granted_by) VALUES (?,?,?)', [accountId, want, grantedBy || null]);
+  await db().query('UPDATE accounts SET title = ? WHERE id = ? AND (title IS NULL OR title = \'\')', [want, accountId]);
 }
 
 function userTokenFor(u, perms) {
@@ -767,7 +789,8 @@ async function ensureSchema() {
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       deleted_at DATETIME NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-    try { await seedTitles(c); } catch { /* 播种失败不影响登录，后台可以手动加 */ }
+    let seededTitleIds = [];
+    try { seededTitleIds = await seedTitles(c); } catch { /* 播种失败不影响登录，后台可以手动加 */ }
     // 称号仓库（2027-01-02）：账号拥有哪些称号（后台授予 / 收回），佩戴结果仍写 accounts.title。
     // 老数据迁移：以前后台直接设置的 accounts.title 视为已拥有并正在佩戴（INSERT IGNORE 可重复执行）。
     await c.query(`CREATE TABLE IF NOT EXISTS account_titles (
@@ -781,6 +804,15 @@ async function ensureSchema() {
     try {
       await c.query("INSERT IGNORE INTO account_titles (account_id, title_id) SELECT id, title FROM accounts WHERE title IS NOT NULL AND title <> ''");
     } catch { /* 老数据迁移失败不挡启动；后续仍可在后台重新授予 */ }
+    // 新播种的角色称号：现有 owner / admin 账号自动进入称号仓库（不覆盖已佩戴的其他称号）
+    try {
+      if (seededTitleIds.includes('server_owner')) {
+        await c.query("INSERT IGNORE INTO account_titles (account_id, title_id, granted_by) SELECT id, 'server_owner', NULL FROM accounts WHERE role = 'owner' AND deleted_at IS NULL");
+      }
+      if (seededTitleIds.includes('server_admin')) {
+        await c.query("INSERT IGNORE INTO account_titles (account_id, title_id, granted_by) SELECT id, 'server_admin', NULL FROM accounts WHERE role = 'admin' AND deleted_at IS NULL");
+      }
+    } catch { /* 角色称号回填失败不挡启动 */ }
     await c.query(`CREATE TABLE IF NOT EXISTS admin_devices (
       account_id BIGINT UNSIGNED NOT NULL,
       device CHAR(64) NOT NULL,
@@ -2004,6 +2036,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         // 不能授予与自己同级或更高的权限
         if (newRank >= myRank) return sendJson(res, 403, { ok: false, error: 'rank_denied' });
         await db().query('UPDATE accounts SET role = ? WHERE id = ?', [role, id]);
+        try { await syncRoleTitles(id, role, me2.admin_id); } catch { /* 角色称号同步失败不挡改权限 */ }
         if (role === 'player') await db().query('DELETE FROM admin_sessions WHERE admin_id = ?', [id]);
         await audit({ id: me2.admin_id, email: me2.email }, 'set-role', id, role, ipOf(req));
         return sendJson(res, 200, { ok: true, id, role });
@@ -2019,6 +2052,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       if (mr[2] === 'restore') {
         if (!adminCan(me2, 'accounts.delete')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
         await db().query('UPDATE accounts SET deleted_at = NULL WHERE id = ?', [id]);
+        try { await syncRoleTitles(id, target.role, me2.admin_id); } catch { /* 角色称号同步失败不挡恢复 */ }
         await audit({ id: me2.admin_id, email: me2.email }, 'restore-account', id, null, ipOf(req));
         return sendJson(res, 200, { ok: true, id });
       }

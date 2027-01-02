@@ -271,7 +271,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 167915
+        "customBytes": 170339
       },
       {
         "path": "matchmaker/check-mail.mjs",
@@ -701,7 +701,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 167915
+        "customBytes": 170339
       },
       {
         "path": "dashboard/announce.png",
@@ -5101,7 +5101,7 @@
       {
         "path": "shared/titles.js",
         "baseExists": false,
-        "customBytes": 2910
+        "customBytes": 3161
       },
       {
         "path": "shared/uiTheme.js",
@@ -5157,22 +5157,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 357683
+        "customBytes": 357935
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 413350
+        "customBytes": 413615
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 399002
+        "customBytes": 399251
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 341945
+        "customBytes": 342171
       },
       {
         "path": "public/manifest.json",
@@ -7803,22 +7803,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 357683
+        "customBytes": 357935
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 413350
+        "customBytes": 413615
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 399002
+        "customBytes": 399251
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 341945
+        "customBytes": 342171
       }
     ]
   },
@@ -8087,22 +8087,22 @@
       {
         "path": "public/i18n/en.json",
         "baseExists": true,
-        "customBytes": 357683
+        "customBytes": 357935
       },
       {
         "path": "public/i18n/ja.json",
         "baseExists": true,
-        "customBytes": 413350
+        "customBytes": 413615
       },
       {
         "path": "public/i18n/ko.json",
         "baseExists": true,
-        "customBytes": 399002
+        "customBytes": 399251
       },
       {
         "path": "public/i18n/zh-TW.json",
         "baseExists": true,
-        "customBytes": 341945
+        "customBytes": 342171
       },
       {
         "path": "public/download/stronghold-android.apk",

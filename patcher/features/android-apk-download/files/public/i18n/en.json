@@ -4080,5 +4080,9 @@
   "有队友掉线，对局已自动暂停：所有在线队友都点「继续游戏」后恢复": "A teammate disconnected; the match has been paused automatically. It resumes once every online teammate clicks “Continue game”.",
   "有队友掉线，对局已自动暂停。倒计时与战斗都已停下，所有在线队友各点一次「继续游戏」之后，对局会从暂停处接着进行。": "A teammate disconnected, so the match was paused automatically. Timers and battles are stopped; once every online teammate has clicked “Continue game”, it picks up right where it stopped.",
   "客户端版本与服务器不一致，请稍后重试": "Client version does not match the server. Please try again later.",
-  "前端页面已更新，请刷新页面": "The frontend page has been updated. Please refresh the page."
+  "前端页面已更新，请刷新页面": "The frontend page has been updated. Please refresh the page.",
+  "服主": "Server Owner",
+  "管理员": "Administrator",
+  "服务器的所有者与最高管理员": "Owner and highest administrator of the server",
+  "参与服务器日常管理的管理员": "Administrator who helps run the server day to day"
 }

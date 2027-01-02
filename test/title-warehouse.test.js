@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { Lobby } from '../server/lobby.js';
 import { SessionRegistry } from '../server/net.js';
 import { DATA } from './match/harness.js';
+import { TITLES, TITLE_IDS } from '../shared/titles.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
@@ -21,6 +22,19 @@ const ACCOUNT = read('matchmaker/account.cjs');
 const ADMIN = read('matchmaker/public/admin.html');
 const TITLE = read('matchmaker/public/account-title.js');
 const TITLE_CSS = read('public/css/screens/title.css');
+
+test('内置称号包含服主与管理员，角色变更自动维护角色称号', () => {
+  const owner = TITLES.find((t) => t.id === 'server_owner');
+  const admin = TITLES.find((t) => t.id === 'server_admin');
+  assert.equal(owner && owner.name, '服主');
+  assert.equal(admin && admin.name, '管理员');
+  assert.ok(TITLE_IDS.includes('server_owner') && TITLE_IDS.includes('server_admin'));
+  assert.match(ACCOUNT, /async function syncRoleTitles/);
+  assert.match(ACCOUNT, /syncRoleTitles\(id, role, me2\.admin_id\)/, '改角色时要同步角色称号');
+  assert.match(ACCOUNT, /syncRoleTitles\(id, target\.role, me2\.admin_id\)/, '恢复账号时要补回角色称号');
+  assert.match(ACCOUNT, /seededTitleIds\.includes\('server_owner'\)/, '首次播种服主称号要给现有 owner 回填');
+  assert.match(ACCOUNT, /seededTitleIds\.includes\('server_admin'\)/, '首次播种管理员称号要给现有 admin 回填');
+});
 
 test('称号仓库：数据表、老数据迁移与删除联动', () => {
   assert.match(ACCOUNT, /CREATE TABLE IF NOT EXISTS account_titles/, '要有 account_titles 表');

@@ -11244,3 +11244,13 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - `public/css/screens/title.css`：只补充仓库列表的 `.tw-*` 样式（`.modal__box.tw-modal` 宽度、`.tw-row` / `.tw-name--<tone>` / `.tw-desc` / `.tw-rot` / `.tw-msg` 等），全部使用主题变量（`--line`、`--mint-*`、`--text-*`、`--red-premium`）与 `calc(.xx * var(--t))` 字号，和房间座位卡 / 游戏弹窗保持同一套视觉。
 
 **验证**：`test/title-warehouse.test.js` 增加断言（复用 `.modal__box` / `.btn.btn--sm`、列表样式定义在 `title.css`），与 `title-codename-lock` 共 12 项通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过；`sync-nodes --apply` 复检 0 处差异，线上首页注入 `account-title.js?v=20270102-4`，脚本与全部节点 `title.css` 均已确认是新版（CSS no-cache，刷新页面生效）。
+
+
+### 9.184 内置称号新增「服主」与「管理员」，角色称号自动授予 / 收回（2027-01-02）
+
+- **称号目录**：`shared/titles.js` 新增两个内置称号——`server_owner`「服主」（金色，说明「服务器的所有者与最高管理员」）与 `server_admin`「管理员」（蓝色，说明「参与服务器日常管理的管理员」）；四语言包补齐名称与说明翻译。
+- **自动授予 / 收回**：
+  - 首次播种这两个新称号时（`seedTitles` 返回新插入的 id），给现有 `role='owner'` 账号回填 `server_owner`、`role='admin'` 账号回填 `server_admin`（不覆盖已佩戴的其他称号）。
+  - 后台修改账号角色（`POST /api/admin2/accounts/:id/role`）或恢复账号时调用 `syncRoleTitles`：owner → 授予并（无佩戴时）自动佩戴「服主」、收回「管理员」；admin → 授予并（无佩戴时）自动佩戴「管理员」、收回「服主」；player → 两者都收回并卸下。手动在后台收回的角色称号不会被重启重新发回（只在角色变化 / 新称号首次播种时同步）。
+- **上线核对**：生产库已播种 `server_owner` / `server_admin`，现有 2 个 owner 与 2 个 admin 账号全部回填对应称号（缺失 0）；临时账号端到端验证通过：普通玩家 → 提升 admin 自动获得并佩戴「管理员」→ 降回 player 自动收回并卸下；现有 owner 无法通过接口授予 owner 的限级规则保持不变。
+- **验证**：`test/title-warehouse.test.js` 新增角色称号断言，与 `lobby-title` 共 15 项通过；四语言 `i18n check --all --strict` 通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过；`sync-nodes --apply` 复检 0 处差异，生产 `shared/titles.js` 与 `matchmaker/account.cjs` 已更新并重启 matchmaker。

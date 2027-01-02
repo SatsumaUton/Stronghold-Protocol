@@ -64,6 +64,18 @@ export const TITLES = Object.freeze([
     desc: '帮忙排查线上问题、参与维护服务器的博士',
     tone: 'blue',
   },
+  {
+    id: 'server_owner',
+    name: '服主',
+    desc: '服务器的所有者与最高管理员',
+    tone: 'gold',
+  },
+  {
+    id: 'server_admin',
+    name: '管理员',
+    desc: '参与服务器日常管理的管理员',
+    tone: 'blue',
+  },
 ]);
 
 /** 所有合法称号 id（后台校验 / 前端白名单共用）。 */
