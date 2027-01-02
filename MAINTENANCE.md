@@ -11207,3 +11207,18 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - 临时账号端到端验证（测试后已清理）：授予 3 个称号 → 1 个 / 超过 5 个 / 未拥有被拒 → 开启轮换随机佩戴且令牌同步 → 连续 8 次 `rotate` 每次都与上次不同且在池内 → 数据库保存轮换池 → 手动佩戴关闭轮换并清空数据库列 → 关闭后 `rotate` 返回 `rotation_off` → 重新开启 / 空数组关闭保留当前佩戴。
 - 生产库已新增 `title_rotation` 列（`varchar(255)`，当前无账号开启轮换）；`sync-nodes --apply` 后复检 `0 处差异`；空闲节点已通过 `rolling-restart` 重启（14:10–14:11 共重启 8,10,12–17,19,21–23,25,26,28–30 等空闲节点，最终日志无剩余 stale 节点）。
 - 已同步生产 `matchmaker/account.cjs`、`matchmaker/public/account-title.js`、`node-1/server/lobby.js` 并 `pm2 restart matchmaker`；`nginx -t` 通过，`SP-Nginx-Reload` 重载后首页注入 `account-title.js?v=20270102-2` 且脚本含轮换接口。补丁检查 `check-features` / `check-deepecho` / `check-coverage` / `check-repo-split --strict` 全部通过。
+
+
+### 9.181 清理卡住 16 小时的后台测试任务并修复测试挂起（2027-01-02）
+
+**现象**：后台一个 `node --test test/match/p2p-server.test.js test/lobby.test.js test/persist/tournament-match-resume.test.js` 任务从 2027-01-01 21:52 一直运行到 2027-01-02 14:1x（约 16 小时），没有输出、CPU 为 0，但进程常驻（PID 20296 父进程 + PID 29300 子进程跑 `test/lobby.test.js`）。
+
+**原因**：
+- 仓库里的 `data/create-room.json` 默认是 `{"enabled":false}`（公开仓库不默认开放建房），而 `test/lobby.test.js` 顶部没有像其他本服测试那样设置 `process.env.SP_GATE_IGNORE = '1'`；
+- `heartbeat and shutdown` 的 `close() notifies rooms...` 用例在 `createRoom(c)` 处收到 `CREATE_DISABLED` 断言失败，但该用例没有 `try/finally`，`srv.close()` 没有执行，HTTP 服务器与 WebSocket 客户端句柄一直存活，导致 `node --test` 跑完所有用例后永不退出；外层管道 `Select-Object -Last 20` 一直等不到结束，输出文件 0 字节。
+
+**处理**：
+- 结束残留测试进程 PID 20296 / 29300，后台任务已结束，CPU 与内存释放；线上 30 节点 / matchmaker / dashboard / nginx 均不受影响。
+- `test/lobby.test.js`：顶部设置 `process.env.SP_GATE_IGNORE = '1'`；`close() notifies rooms...` 用例补 `try/finally`，无论断言是否失败都会关闭客户端与服务器，避免再次挂住进程。
+- `test/lobby-title.test.js`：同样补 `SP_GATE_IGNORE = '1'`，该文件 5/5 通过。
+- 验证：`test/lobby.test.js` 现在会在约 20 秒内正常退出，不再挂起；其中 `match result replay` 有 3 项既有失败（期望 `room.state` 在重连结果前、实际顺序缺 `room.state`，用改动前的 `server/lobby.js` 复现同样失败，与本次无关，另行排查）。

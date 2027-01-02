@@ -15,6 +15,9 @@ import { Lobby } from '../server/lobby.js';
 import { SessionRegistry } from '../server/net.js';
 import { DATA } from './match/harness.js';
 
+// 仓库里的 data/create-room.json 默认关闭建房，单测需要忽略维护开关（与 test/lobby.test.js 一致）。
+process.env.SP_GATE_IGNORE = '1';
+
 const quiet = { info() {}, warn() {}, error() {}, debug() {} };
 
 /** 令牌里下发的就是这种形状（matchmaker 的 userTokenFor）。 */

@@ -22,6 +22,10 @@ import { TestClient } from './helpers/wsClient.js';
 import { ERR, MAX_SEATS, MAX_SPECTATORS, PHASE, EMOTES } from '../shared/constants.js';
 import { DEFAULT_VERSION, LOBBY_DEFAULT_VERSION, VERSIONS } from '../shared/versions.js';
 
+// 仓库里的 data/create-room.json 是关闭建房的（公开仓库默认不开放），单测必须忽略维护开关，
+// 否则所有 create 相关用例都会返回 CREATE_DISABLED（与本文件其他测试一致，2027-01-02）。
+process.env.SP_GATE_IGNORE = '1';
+
 const CODE_RE = new RegExp(`^[${CODE_ALPHABET}]{4}$`);
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
@@ -2001,16 +2005,23 @@ describe('heartbeat and shutdown', () => {
 
   test('close() notifies rooms (room.closed shutdown) and closes sockets with 1001', async () => {
     const srv = await startServer({ port: 0, host: '127.0.0.1', quiet: true });
-    const c = await TestClient.connect(`ws://127.0.0.1:${srv.port}/ws`);
-    const w = await c.hello('Last');
-    c.id = w.playerId;
-    await createRoom(c);
-    await srv.close();
-    const closed = await c.waitFor('room.closed');
-    assert.equal(closed.reason, 'shutdown');
-    const info = await c.closed;
-    assert.equal(info.code, 1001);
-    await assert.rejects(httpReq(srv.port, '/healthz'));
+    let c;
+    try {
+      c = await TestClient.connect(`ws://127.0.0.1:${srv.port}/ws`);
+      const w = await c.hello('Last');
+      c.id = w.playerId;
+      await createRoom(c);
+      await srv.close();
+      const closed = await c.waitFor('room.closed');
+      assert.equal(closed.reason, 'shutdown');
+      const info = await c.closed;
+      assert.equal(info.code, 1001);
+      await assert.rejects(httpReq(srv.port, '/healthz'));
+    } finally {
+      // 任何断言失败也要关掉客户端与服务器，否则监听句柄会让整个 node --test 进程永不退出（2027-01-02 卡了 16 小时的根因）
+      try { await c?.close?.(); } catch { /* ignore */ }
+      await srv.close();
+    }
   });
 });
 
