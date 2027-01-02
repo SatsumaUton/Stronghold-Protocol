@@ -11276,3 +11276,16 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - **房间座位卡 / 观战席**：`room.css` 对 `.seat__title[data-title="server_owner"]` / `server_admin` 加金色 / 蓝色文字光晕和淡底色（使用双类选择器，深渊房也保留高亮）。
 - **上线**：`matchmaker/public/account-title.js` 注入版本升到 `account-title.js?v=20270102-5` 并重载 nginx；`title.css` / `room.css` 已同步全部节点（`sync-nodes` 复检 0 处差异，CSS no-cache，刷新即生效，无需重启节点）。
 - **验证**：`test/title-warehouse.test.js` 新增高亮断言，与 `lobby-title` 共 16 项通过；补丁 / 边界检查全部通过。
+
+
+### 9.187 服主 / 管理员称号高亮升级为流光 + 扫光 + 呼吸光晕（2027-01-02）
+
+参考常见游戏稀有称号 / 名片的做法（金属渐变流光文字、佩戴行扫光、边框呼吸光晕、皇冠 / 星徽标记），把之前偏静态的描边高亮升级：
+
+- **称号仓库弹窗（title.css）**：
+  - 服主 / 管理员称号名字改为动态金属流光渐变文字（`background-clip: text` + `@keyframes tw-role-foil`），并加 `♛` / `✦` 标记与同色 `drop-shadow`；
+  - 佩戴时整行金色 / 蓝色边框 + 渐变流光底 + 呼吸光晕（`tw-role-pulse`）+ 周期性扫过的高光带（`tw-role-shine`）。
+- **房间座位卡 / 观战席（room.css）**：称号带 `♛` / `✦` 标记、流动高光底色（`seat-role-sheen`）与呼吸光晕（`seat-role-glow`），深渊房同样保留。
+- 两处均加 `@media (prefers-reduced-motion: reduce)` 关闭动画、保留静态渐变与光晕。
+- **上线**：`title.css` / `room.css` 已同步全部节点（`sync-nodes` 复检 0 处差异，CSS no-cache，刷新页面即生效，无需重启节点 / nginx）。
+- **验证**：`test/title-warehouse.test.js` 新增流光 / 扫光 / 呼吸 / 标记 / reduced-motion 断言，11 项通过；补丁 / 边界检查全部通过。

@@ -110,10 +110,19 @@ test('称号仓库：玩家端入口、弹窗与令牌刷新', () => {
 
 test('服主 / 管理员称号佩戴时高亮（称号仓库 + 房间座位卡 / 观战席）', () => {
   assert.match(TITLE, /t\.id === 'server_owner' \? ' is-owner' : t\.id === 'server_admin' \? ' is-admin'/, '称号仓库行要给角色称号加高亮类');
-  assert.match(TITLE_CSS, /\.tw-row\.is-owner\.is-equipped \{[^}]*#ffd899/, '服主称号佩戴时金色高亮');
-  assert.match(TITLE_CSS, /\.tw-row\.is-admin\.is-equipped \{[^}]*#9fc8ff/, '管理员称号佩戴时蓝色高亮');
+  assert.match(TITLE_CSS, /\.tw-row\.is-owner\.is-equipped[^{]*\{[^}]*--role-fg/, '服主称号佩戴时金色高亮');
+  assert.match(TITLE_CSS, /\.tw-row\.is-admin\.is-equipped[^{]*\{[^}]*--role-fg/, '管理员称号佩戴时蓝色高亮');
+  assert.match(TITLE_CSS, /@keyframes tw-role-foil/, '称号仓库文字流光动画');
+  assert.match(TITLE_CSS, /@keyframes tw-role-shine/, '称号仓库佩戴行扫光动画');
+  assert.match(TITLE_CSS, /@keyframes tw-role-pulse/, '称号仓库佩戴行呼吸光晕');
+  assert.match(TITLE_CSS, /\.tw-row\.is-owner \.tw-name::before \{ content: '♛'/, '服主称号皇冠标记');
   assert.match(ROOM_CSS, /\.seat__title\.seat__title\[data-title="server_owner"\]/, '房间座位卡服主称号高亮');
   assert.match(ROOM_CSS, /\.seat__title\.seat__title\[data-title="server_admin"\]/, '房间座位卡管理员称号高亮');
+  assert.match(ROOM_CSS, /@keyframes seat-role-sheen/, '房间称号流光动画');
+  assert.match(ROOM_CSS, /@keyframes seat-role-glow/, '房间称号呼吸光晕');
+  assert.match(ROOM_CSS, /\.seat__title\.seat__title\[data-title="server_owner"\]::before \{ content: '♛'/, '房间服主称号皇冠标记');
+  assert.match(TITLE_CSS, /prefers-reduced-motion: reduce/, '尊重减少动态效果');
+  assert.match(ROOM_CSS, /prefers-reduced-motion: reduce/, '尊重减少动态效果');
 });
 
 test('称号随机轮换：服务端 2–5 个已拥有称号、随机换一个与手动佩戴关闭轮换', () => {

@@ -449,9 +449,32 @@
 .seat__title.is-gold { color: #ffd899; }
 .seat__title.is-mint { color: var(--mint-s4); }
 .seat__title.is-blue { color: #9fc8ff; }
-/* 2027-01-02：服主 / 管理员称号在座位卡与观战席带高亮（光晕 + 淡底色，深渊房同样保留） */
-.seat__title.seat__title[data-title="server_owner"] { color: #ffd899; background: rgba(255, 216, 153, .12); text-shadow: 0 0 .08rem rgba(255, 216, 153, .55); opacity: 1; }
-.seat__title.seat__title[data-title="server_admin"] { color: #9fc8ff; background: rgba(159, 200, 255, .12); text-shadow: 0 0 .08rem rgba(159, 200, 255, .55); opacity: 1; }
+/* 2027-01-02：服主 / 管理员称号在座位卡与观战席带流光 + 呼吸光晕（深渊房同样保留） */
+.seat__title.seat__title[data-title="server_owner"] { --seat-role-fg: #ffe3a8; --seat-role-glow: rgba(255, 216, 153, .75); }
+.seat__title.seat__title[data-title="server_admin"] { --seat-role-fg: #cfe4ff; --seat-role-glow: rgba(159, 200, 255, .75); }
+.seat__title.seat__title[data-title="server_owner"], .seat__title.seat__title[data-title="server_admin"] {
+  position: relative;
+  overflow: hidden;
+  color: var(--seat-role-fg);
+  background: linear-gradient(100deg, rgba(255, 255, 255, .10) 0%, var(--seat-role-glow) 45%, rgba(255, 255, 255, .10) 90%);
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  border-color: currentColor;
+  text-shadow: 0 0 .06rem var(--seat-role-glow);
+  box-shadow: 0 0 .06rem var(--seat-role-glow), inset 0 0 .04rem var(--seat-role-glow);
+  opacity: 1;
+  animation: seat-role-sheen 2.8s linear infinite, seat-role-glow 2.2s ease-in-out infinite;
+}
+.seat__title.seat__title[data-title="server_owner"]::before { content: '♛'; margin-right: .03rem; }
+.seat__title.seat__title[data-title="server_admin"]::before { content: '✦'; margin-right: .03rem; }
+@keyframes seat-role-sheen { 0%, 60% { background-position: 160% 0; } 100% { background-position: -60% 0; } }
+@keyframes seat-role-glow {
+  50% { box-shadow: 0 0 .12rem var(--seat-role-glow), inset 0 0 .06rem var(--seat-role-glow); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .seat__title.seat__title[data-title="server_owner"],
+  .seat__title.seat__title[data-title="server_admin"] { animation: none; }
+}
 .specbar__who .seat__title { margin-left: .04rem; }
 .rseat__doc { font-size: calc(.11 * var(--t)); letter-spacing: .1em; color: #7f8583; }
 .rseat__me { position: absolute; left: -.1rem; top: -.1rem; display: grid; place-items: center; width: max(.26rem, 16px); height: max(.26rem, 16px); color: #08221b; background: var(--mint-s4); border-radius: 3px; }

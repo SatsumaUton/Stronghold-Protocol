@@ -254,13 +254,54 @@
 .tw-row { display: flex; align-items: center; gap: .12rem; padding: .1rem .12rem; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
 .tw-row.is-equipped { border-color: var(--mint-500); background: rgba(var(--mint-500-rgb), .08); box-shadow: inset 0 0 0 1px rgba(var(--mint-500-rgb), .22), 0 0 .12rem rgba(var(--mint-500-rgb), .12); }
 .tw-row.is-equipped .btn:disabled { opacity: 1; }
-/* 服主 / 管理员称号：名字带同色光晕，佩戴时整行金色 / 蓝色高亮 */
-.tw-row.is-owner { border-color: rgba(255, 216, 153, .45); }
-.tw-row.is-admin { border-color: rgba(159, 200, 255, .45); }
-.tw-row.is-owner .tw-name { text-shadow: 0 0 .1rem rgba(255, 216, 153, .45); }
-.tw-row.is-admin .tw-name { text-shadow: 0 0 .1rem rgba(159, 200, 255, .45); }
-.tw-row.is-owner.is-equipped { border-color: #ffd899; background: linear-gradient(90deg, rgba(255, 216, 153, .16), rgba(255, 216, 153, .04)); box-shadow: inset 0 0 0 1px rgba(255, 216, 153, .35), 0 0 .16rem rgba(255, 216, 153, .18); }
-.tw-row.is-admin.is-equipped { border-color: #9fc8ff; background: linear-gradient(90deg, rgba(159, 200, 255, .16), rgba(159, 200, 255, .04)); box-shadow: inset 0 0 0 1px rgba(159, 200, 255, .35), 0 0 .16rem rgba(159, 200, 255, .18); }
+/* 服主 / 管理员称号（2027-01-02）：金属流光文字 + 佩戴时整行扫光 / 呼吸光晕，参考常见游戏稀有称号做法 */
+.tw-row.is-owner { --role-fg: #ffd899; --role-glow: rgba(255, 216, 153, .55); --role-bg: rgba(255, 216, 153, .14); border-color: rgba(255, 216, 153, .45); }
+.tw-row.is-admin { --role-fg: #9fc8ff; --role-glow: rgba(159, 200, 255, .55); --role-bg: rgba(159, 200, 255, .14); border-color: rgba(159, 200, 255, .45); }
+.tw-row.is-owner .tw-name, .tw-row.is-admin .tw-name {
+  background: linear-gradient(90deg, var(--role-fg) 0%, #fff 25%, var(--role-fg) 50%, #fff 75%, var(--role-fg) 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 .05rem var(--role-glow));
+  animation: tw-role-foil 3.6s linear infinite;
+}
+.tw-row.is-owner .tw-name::before { content: '♛'; margin-right: .05rem; }
+.tw-row.is-admin .tw-name::before { content: '✦'; margin-right: .05rem; }
+.tw-row.is-owner.is-equipped, .tw-row.is-admin.is-equipped {
+  position: relative;
+  overflow: hidden;
+  border-color: var(--role-fg);
+  background:
+    linear-gradient(110deg, rgba(0, 0, 0, 0) 0%, var(--role-bg) 30%, rgba(255, 255, 255, .18) 50%, var(--role-bg) 70%, rgba(0, 0, 0, 0) 100%),
+    rgba(8, 12, 11, .9);
+  background-size: 240% 100%;
+  box-shadow: 0 0 .16rem var(--role-glow), inset 0 0 .12rem var(--role-glow);
+  animation: tw-role-foil 3.2s linear infinite, tw-role-pulse 2.4s ease-in-out infinite;
+}
+.tw-row.is-owner.is-equipped::after, .tw-row.is-admin.is-equipped::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -60%;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .42), transparent);
+  transform: skewX(-18deg);
+  animation: tw-role-shine 2.8s ease-in-out infinite;
+}
+@keyframes tw-role-foil { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
+@keyframes tw-role-shine { 0%, 55% { left: -60%; opacity: 0; } 65% { opacity: 1; } 100% { left: 120%; opacity: 0; } }
+@keyframes tw-role-pulse {
+  50% { box-shadow: 0 0 .26rem var(--role-glow), inset 0 0 .18rem var(--role-glow); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tw-row.is-owner .tw-name, .tw-row.is-admin .tw-name,
+  .tw-row.is-owner.is-equipped, .tw-row.is-admin.is-equipped { animation: none; }
+  .tw-row.is-owner.is-equipped::after, .tw-row.is-admin.is-equipped::after { display: none; }
+}
 .tw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .03rem; }
 .tw-name { font-size: calc(.19 * var(--t)); font-weight: 700; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tw-name--echo { color: #c9b4ff; }
