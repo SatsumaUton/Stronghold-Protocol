@@ -11164,3 +11164,25 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - 功能快照（`game-core-match` / `game-core-server` / 私有 `deepecho` 的 `server/match/match/prep.js`）与 `patcher/features/index.json` 已同步。
 
 验证：`test/match/prep-ready-broadcast.test.js` 2/2、`combat` / `temp` / `clientCombat` / `echo-pause-vote` / `echo-prep-clock` 共 57 项通过；`check-features` 27/27、`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-repo-split --strict` 通过；`sync-nodes` 复检 0 处差异，空闲节点已通过 `rolling-restart` 重启，忙节点待空闲重启。
+
+
+### 9.179 称号仓库：管理后台授予 / 玩家自选佩戴（2027-01-02）
+
+原先后台只能给账号设一个称号（`accounts.title`），玩家不能自己更换。现在拆成「目录 / 仓库 / 佩戴」三层：
+
+- **数据模型**：`titles` 仍是称号目录（后台新增 / 软删）；新增 `account_titles(account_id, title_id, granted_by, granted_at, PRIMARY KEY(account_id, title_id)) `记录账号拥有的称号；`accounts.title` 继续表示**当前佩戴**的称号。`ensureSchema` 建表后把已有 `accounts.title` 回填进 `account_titles`（`INSERT IGNORE ... SELECT`，老账号保持已拥有 + 正在佩戴）。
+- **管理后台**：
+  - 「玩家账号」列表每行原来的称号下拉框改为「称号仓库」按钮（有 `accounts.rename` 且等级高于目标账号才显示）；弹窗列出全部称号，勾选 = 授予、取消勾选 = 收回。收回正在佩戴的称号会同时卸下；账号当前没有佩戴任何称号时，授予的第一个称号会自动佩戴。操作写审计日志 `grant-title` / `revoke-title`（旧接口 `POST /api/admin2/accounts/:id/title` 保留兼容，会同时写入仓库）。
+  - 接口：`GET /api/admin2/accounts/:id/titles`（需要 `accounts.view`）、`POST /api/admin2/accounts/:id/titles/grant` / `revoke`（需要 `accounts.rename` + 等级校验）。
+  - 「称号管理」页拆出「持有人数」（`account_titles` 行数）与「佩戴人数」（`accounts.title` 行数）；删除称号时一并收回所有持有记录并清空佩戴。
+- **玩家前端**：标题页账号行的「称号仓库」入口打开弹窗，展示已拥有的称号（名字 / 说明 / 配色），可「佩戴」「更换」或「不佩戴称号」。
+  - 接口：`GET /api/account/titles` 返回自己拥有的称号与当前佩戴；`POST /api/account/titles/equip { titleId }` 校验称号存在且在自己的仓库里（未拥有返回 403 `not_owned`），写回 `accounts.title`，重新签发带 `title` 显示信息的 `userToken` 并返回；前端更新 `window.__SP_ACCOUNT_TOKEN` 后派发 `sp-account-token`，游戏侧重新握手更新 `session.title`，进入房间后座位卡 / 观战席显示新称号。
+  - 频率限制：同一账号 60 秒最多 30 次更换；操作写审计日志 `self-equip-title`。
+
+**改动文件**：`matchmaker/account.cjs`、`matchmaker/public/admin.html`、`matchmaker/public/account-title.js`、`deploy/nginx.conf`（`account-title.js` 注入版本号 `?v=20270102-1`）、`test/title-warehouse.test.js`（新增 5 项源码回归测试）。功能快照（`matching-party`、`account-and-dashboard`、私有 `deepecho` 的 matchmaker 文件）与 `patcher/features/index.json` 已同步；`patcher/README.md` 已登记。
+
+**验证**：
+- `node --test test/title-warehouse.test.js` 5/5 通过；`node --check` 检查 account.cjs / account-title.js / admin.html 内联脚本通过。
+- 生产库核对：`account_titles` 已建表，5 个原有 `accounts.title` 账号全部回填（缺 0）；`check-features` 27/27、`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-repo-split --strict` 通过。
+- 用临时账号走通真实接口（测试后已清理）：未拥有不可佩戴 → 后台授予并自动佩戴 → 再授予不覆盖 → 玩家自行更换且新 `userToken` 带新称号 → 卸下 → 后台收回未佩戴 / 正在佩戴（同时卸下）→ 收回后仓库为空；无效称号被拒。
+- 已同步生产 `matchmaker/` 三个文件并 `pm2 restart matchmaker`（`account schema ready`，新接口 401 鉴权正常）；`nginx -t` 通过，`SP-Nginx-Reload` 重载后首页注入 `account-title.js?v=20270102-1` 且脚本含新入口。仅需重启 matchmaker + 重载 nginx，30 个游戏节点无需重启。

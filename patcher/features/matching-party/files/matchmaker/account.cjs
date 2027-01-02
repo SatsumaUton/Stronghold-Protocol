@@ -743,6 +743,19 @@ async function ensureSchema() {
       deleted_at DATETIME NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
     try { await seedTitles(c); } catch { /* 播种失败不影响登录，后台可以手动加 */ }
+    // 称号仓库（2027-01-02）：账号拥有哪些称号（后台授予 / 收回），佩戴结果仍写 accounts.title。
+    // 老数据迁移：以前后台直接设置的 accounts.title 视为已拥有并正在佩戴（INSERT IGNORE 可重复执行）。
+    await c.query(`CREATE TABLE IF NOT EXISTS account_titles (
+      account_id BIGINT UNSIGNED NOT NULL,
+      title_id VARCHAR(32) NOT NULL,
+      granted_by BIGINT UNSIGNED NULL,
+      granted_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (account_id, title_id),
+      KEY idx_account_titles_title (title_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
+    try {
+      await c.query("INSERT IGNORE INTO account_titles (account_id, title_id) SELECT id, title FROM accounts WHERE title IS NOT NULL AND title <> ''");
+    } catch { /* 老数据迁移失败不挡启动；后续仍可在后台重新授予 */ }
     await c.query(`CREATE TABLE IF NOT EXISTS admin_devices (
       account_id BIGINT UNSIGNED NOT NULL,
       device CHAR(64) NOT NULL,
@@ -1681,13 +1694,18 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
     if (method === 'GET' && pathname === '/api/admin2/titles') {
       await loadTitles(true);
       let used = {};
+      let owned = {};
       try {
         const [rows] = await db().query('SELECT title, COUNT(*) AS n FROM accounts WHERE title IS NOT NULL AND title <> \'\' GROUP BY title');
         for (const r of rows) used[r.title] = Number(r.n) || 0;
       } catch { used = {}; }
+      try {
+        const [rows] = await db().query('SELECT at.title_id AS id, COUNT(*) AS n FROM account_titles at JOIN accounts a ON a.id = at.account_id AND a.deleted_at IS NULL GROUP BY at.title_id');
+        for (const r of rows) owned[r.id] = Number(r.n) || 0;
+      } catch { owned = {}; }
       return sendJson(res, 200, {
         ok: true,
-        titles: _titleRows.rows.map((r) => ({ id: r.id, name: r.name, desc: r.descr || '', tone: r.tone || 'echo', builtin: r.builtin === 1, used: used[r.id] || 0 })),
+        titles: _titleRows.rows.map((r) => ({ id: r.id, name: r.name, desc: r.descr || '', tone: r.tone || 'echo', builtin: r.builtin === 1, used: used[r.id] || 0, owned: owned[r.id] || 0 })),
       });
     }
     // 加一个称号：{ name, desc, tone } → id 自动生成（t_ + 时间戳 36 进制）
@@ -1716,10 +1734,11 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const [rows] = await db().query('SELECT id FROM titles WHERE id = ? AND deleted_at IS NULL', [id]);
       if (!rows.length) return sendJson(res, 404, { ok: false, error: 'not_found' });
       await db().query('UPDATE titles SET deleted_at = NOW() WHERE id = ?', [id]);
+      const [revoked] = await db().query('DELETE FROM account_titles WHERE title_id = ?', [id]);
       const [cleared] = await db().query('UPDATE accounts SET title = NULL WHERE title = ?', [id]);
       await audit({ id: me2.admin_id, email: me2.email }, 'delete-title', null, id, ipOf(req));
       await loadTitles(true);
-      return sendJson(res, 200, { ok: true, id, cleared: cleared.affectedRows || 0 });
+      return sendJson(res, 200, { ok: true, id, cleared: cleared.affectedRows || 0, revoked: revoked.affectedRows || 0 });
     }
     if (method === 'POST' && pathname === '/api/admin2/watch-token') {
       // 独立权限 rooms.watch：隐身观战能看到房间里的一切（包括玩家名字与会话），
@@ -1818,7 +1837,7 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
     if (md && method === 'GET') {
       if (!adminCan(me2, 'accounts.view')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
       const id = Number(md[1]);
-      const [rows] = await db().query('SELECT id, email, nickname, tag, role, disabled, deleted_at, created_at, last_login_at FROM accounts WHERE id = ?', [id]);
+      const [rows] = await db().query('SELECT id, email, nickname, tag, title, role, disabled, deleted_at, created_at, last_login_at FROM accounts WHERE id = ?', [id]);
       const a = rows[0];
       if (!a) return sendJson(res, 404, { ok: false, error: 'not_found' });
       const [pf] = await db().query('SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(payload)),0) AS bytes FROM user_prefs WHERE user_id = ?', [id]);
@@ -1826,7 +1845,12 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const [au] = await db().query('SELECT actor_email, action, target_id, detail, ip, at FROM admin_audit WHERE target_id = ? OR actor_id = ? ORDER BY id DESC LIMIT 10', [id, id]);
       // 设备登录记录：现在所有账号登录都会写 admin_devices；老账号只有之后的新登录。
       const [dev] = await db().query('SELECT device, ua, ip, first_seen, last_ip, last_seen FROM admin_devices WHERE account_id = ? ORDER BY COALESCE(last_seen, first_seen) DESC LIMIT 20', [id]);
-      return sendJson(res, 200, { ok: true, account: a, prefs: { domains: Number(pf[0].n), bytes: Number(pf[0].bytes) }, sessions: Number(ss[0].n), audit: au, devices: dev });
+      let titleRows = [];
+      try {
+        const [tt] = await db().query('SELECT t.id, t.name FROM account_titles at JOIN titles t ON t.id = at.title_id WHERE at.account_id = ? AND t.deleted_at IS NULL ORDER BY t.builtin DESC, t.created_at ASC, t.id ASC', [id]);
+        titleRows = tt;
+      } catch { titleRows = []; }
+      return sendJson(res, 200, { ok: true, account: a, titles: { equipped: a.title || null, owned: titleRows }, prefs: { domains: Number(pf[0].n), bytes: Number(pf[0].bytes) }, sessions: Number(ss[0].n), audit: au, devices: dev });
     }
     if (method === 'GET' && pathname === '/api/admin2/accounts') {
       // 赛事管理也要搜账号来组队：有 tournament.manage 但没有 accounts.view 的 admin 允许只读搜索。
@@ -1840,6 +1864,65 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         ? await db().query('SELECT id, email, nickname, tag, title, role, disabled, deleted_at, created_at, last_login_at FROM accounts WHERE (email LIKE ? OR nickname LIKE ? OR tag LIKE ?)' + (onlyDeleted ? ' AND deleted_at IS NOT NULL' : '') + ' ORDER BY id DESC', [like, like, like])
         : await db().query('SELECT id, email, nickname, tag, title, role, disabled, deleted_at, created_at, last_login_at FROM accounts' + (onlyDeleted ? ' WHERE deleted_at IS NOT NULL' : '') + ' ORDER BY id DESC');
       return sendJson(res, 200, { ok: true, accounts: rows });
+    }
+    // 称号仓库（2027-01-02）：管理后台给账号授予 / 收回称号；玩家在前端「称号仓库」里自己选择佩戴。
+    const tw = /^\/api\/admin2\/accounts\/([0-9]+)\/titles(?:\/(grant|revoke))?$/.exec(pathname);
+    if (tw) {
+      const id = Number(tw[1]);
+      if (method === 'GET' && !tw[2]) {
+        if (!adminCan(me2, 'accounts.view')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
+        const list = await loadTitles(true);
+        const [arows] = await db().query('SELECT id, nickname, tag, title FROM accounts WHERE id = ?', [id]);
+        const acc = arows[0];
+        if (!acc) return sendJson(res, 404, { ok: false, error: 'not_found' });
+        let owned = new Set();
+        try {
+          const [orows] = await db().query('SELECT title_id FROM account_titles WHERE account_id = ?', [id]);
+          owned = new Set(orows.map((r) => String(r.title_id)));
+        } catch { owned = new Set(); }
+        return sendJson(res, 200, {
+          ok: true,
+          account: { id: acc.id, nickname: acc.nickname, tag: acc.tag, title: acc.title || null },
+          titles: list.map((r) => ({
+            id: r.id, name: r.name, desc: r.descr || '', tone: r.tone || 'echo', builtin: r.builtin === 1,
+            owned: owned.has(String(r.id)), equipped: (acc.title || null) === r.id,
+          })),
+        });
+      }
+      if (method === 'POST' && tw[2]) {
+        if (!adminCan(me2, 'accounts.rename')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
+        const RANK = { player: 0, moderator: 2, admin: 2, owner: 3 };
+        const myRank = RANK[me2.role] || 0;
+        const [tgt] = await db().query('SELECT id, role, nickname, tag, title FROM accounts WHERE id = ?', [id]);
+        const target = tgt[0];
+        if (!target) return sendJson(res, 404, { ok: false, error: 'not_found' });
+        if ((RANK[target.role] || 0) >= myRank) return sendJson(res, 403, { ok: false, error: 'rank_denied' });
+        const body = await readBody(req, 8 * 1024);
+        const titleId = String((body && body.titleId) || '').trim();
+        if (!titleId) return sendJson(res, 400, { ok: false, error: 'title_required' });
+        const list = await loadTitles(true);
+        const rec = list.find((t) => t.id === titleId);
+        if (!rec) return sendJson(res, 400, { ok: false, error: 'invalid_title' });
+        if (tw[2] === 'grant') {
+          await db().query('INSERT IGNORE INTO account_titles (account_id, title_id, granted_by) VALUES (?,?,?)', [id, titleId, me2.admin_id]);
+          let equipped = target.title || null;
+          // 账号还没有佩戴任何称号时，自动佩戴刚授予的第一个称号（与旧版后台直接设置称号的体验保持一致）
+          if (!equipped) {
+            await db().query('UPDATE accounts SET title = ? WHERE id = ?', [titleId, id]);
+            equipped = titleId;
+          }
+          await audit({ id: me2.admin_id, email: me2.email }, 'grant-title', id, titleId + ' ' + rec.name, ipOf(req));
+          return sendJson(res, 200, { ok: true, id, titleId, equipped });
+        }
+        await db().query('DELETE FROM account_titles WHERE account_id = ? AND title_id = ?', [id, titleId]);
+        let unequipped = false;
+        if ((target.title || null) === titleId) {
+          await db().query('UPDATE accounts SET title = NULL WHERE id = ?', [id]);
+          unequipped = true;
+        }
+        await audit({ id: me2.admin_id, email: me2.email }, 'revoke-title', id, titleId + ' ' + rec.name, ipOf(req));
+        return sendJson(res, 200, { ok: true, id, titleId, unequipped });
+      }
     }
     const mr = /^\/api\/admin2\/accounts\/([0-9]+)\/(role|disabled|password|delete|restore|nickname|title)$/.exec(pathname);
     if (mr && method === 'POST') {
@@ -1881,6 +1964,10 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         const rawTitle = String(body.title || '').trim();
         const titleId = rawTitle === '' || rawTitle === 'none' ? null : rawTitle;
         if (titleId && !list.some((t) => t.id === titleId)) return sendJson(res, 400, { ok: false, error: 'invalid_title' });
+        // 旧接口保留兼容：直接设置称号时也写入称号仓库（授予 + 佩戴）；传空只卸下，不收回仓库。
+        if (titleId) {
+          await db().query('INSERT IGNORE INTO account_titles (account_id, title_id, granted_by) VALUES (?,?,?)', [id, titleId, me2.admin_id]);
+        }
         await db().query('UPDATE accounts SET title = ? WHERE id = ?', [titleId, id]);
         await audit({ id: me2.admin_id, email: me2.email }, 'set-title', id, titleId, ipOf(req));
         return sendJson(res, 200, { ok: true, id, title: titleId });
@@ -2206,6 +2293,55 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       res.writeHead(r.status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
       return res.end(text);
     } catch { return sendJson(res, 502, { ok: false, error: 'dashboard_unavailable' }); }
+  }
+  // 称号仓库（2027-01-02）：玩家查看自己拥有的称号并自行佩戴 / 卸下。
+  // 管理后台负责授予 / 收回（/api/admin2/accounts/:id/titles/...）；佩戴结果写回 accounts.title，
+  // 并重新签发 userToken 里的显示信息 { id, name, tone, desc }，房间座位卡 / 观战席随令牌显示。
+  if (method === 'GET' && pathname === '/api/account/titles') {
+    const u = await currentUser(req);
+    if (!u) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    const list = await loadTitles(true);
+    let ownedIds = new Set();
+    try {
+      const [rows] = await db().query('SELECT title_id FROM account_titles WHERE account_id = ?', [u.id]);
+      ownedIds = new Set(rows.map((r) => String(r.title_id)));
+    } catch { ownedIds = new Set(); }
+    const owned = list.filter((t) => ownedIds.has(String(t.id)));
+    const equipped = owned.some((t) => t.id === u.title) ? u.title : null;
+    return sendJson(res, 200, {
+      ok: true,
+      equipped,
+      titles: owned.map((t) => ({ id: t.id, name: t.name, desc: t.descr || '', tone: t.tone || 'echo', equipped: t.id === equipped })),
+    });
+  }
+  if (method === 'POST' && pathname === '/api/account/titles/equip') {
+    const u = await currentUser(req);
+    if (!u) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    if (limited('title-equip:' + u.id, 30, 60_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });
+    const body = await readBody(req, 8 * 1024);
+    const raw = String((body && body.titleId) || '').trim();
+    const list = await loadTitles(true);
+    let titleId = null;
+    let rec = null;
+    if (raw && raw !== 'none') {
+      rec = list.find((t) => t.id === raw) || null;
+      if (!rec) return sendJson(res, 400, { ok: false, error: 'invalid_title' });
+      const [own] = await db().query('SELECT 1 FROM account_titles WHERE account_id = ? AND title_id = ?', [u.id, raw]);
+      if (!own.length) return sendJson(res, 403, { ok: false, error: 'not_owned' });
+      titleId = raw;
+    }
+    await db().query('UPDATE accounts SET title = ? WHERE id = ?', [titleId, u.id]);
+    const next = { ...u, title: titleId };
+    const gameToolN = await gameToolAllowed(next);
+    await audit({ id: u.id, email: u.email }, 'self-equip-title', u.id, titleId || 'none', ipOf(req));
+    return sendJson(res, 200, {
+      ok: true,
+      equipped: titleId,
+      title: rec ? { id: rec.id, name: rec.name, tone: rec.tone || 'echo', desc: rec.descr || '' } : null,
+      user: next,
+      gameTool: gameToolN,
+      userToken: userTokenFor(next, { toolsGame: gameToolN }),
+    });
   }
   // 一键重置账号云端数据
   if (method === 'POST' && pathname === '/api/prefs/reset') {

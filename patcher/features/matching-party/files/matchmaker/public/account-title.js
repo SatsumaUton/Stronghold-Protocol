@@ -69,6 +69,101 @@
   const inputStyle = 'background:#0a1114;border:1px solid #27393b;color:#dfe;border-radius:6px;padding:6px 10px;font-size:12px;width:100%;box-sizing:border-box';
   const btnStyle = 'flex:1;background:#1b2a2e;border:1px solid #2f4a4f;color:#7ff0cf;border-radius:6px;padding:6px 0;font-size:12px';
 
+  // ---------------------------------------------------------------- 称号仓库（2027-01-02）
+  // 后台授予的称号进入账号仓库；玩家在这里自己选择佩戴 / 卸下。佩戴结果由服务端写回账号，
+  // 并随 /api/account/titles/equip 返回新的 userToken（房间座位卡 / 观战席靠令牌里的称号显示）。
+  const TITLE_TONE_COLOR = { echo: '#c9b4ff', gold: '#ffd899', mint: '#7ff0cf', blue: '#9fc8ff' };
+  const twEsc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let twData = { equipped: null, titles: [] };
+  function ensureTitleWarehouse() {
+    let mask = document.getElementById('mm-tw-mask');
+    if (mask) return mask;
+    mask = document.createElement('div');
+    mask.id = 'mm-tw-mask';
+    mask.style.cssText = 'position:fixed;inset:0;z-index:100000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(4,10,11,.74);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)';
+    mask.innerHTML = '<div role="dialog" aria-modal="true" aria-label="称号仓库" style="width:min(440px,100%);max-height:84vh;display:flex;flex-direction:column;background:#0d181b;border:1px solid #2f4a4f;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.55);color:#e6f5f2;font-size:13px;overflow:hidden">'
+      + '<div style="display:flex;align-items:center;gap:10px;padding:14px 16px 10px;border-bottom:1px solid #1c2c2f">'
+      + '<b style="font-size:15px;letter-spacing:1px">称号仓库</b><span style="flex:1"></span>'
+      + '<button type="button" id="mm-tw-x" style="background:none;border:1px solid #2f4a4f;border-radius:999px;color:#9fb4b8;font-size:12px;padding:3px 12px;cursor:pointer">关闭</button></div>'
+      + '<div style="padding:10px 16px 4px;color:#9fb4b8;font-size:12px;line-height:1.6">已拥有的称号可以在这里佩戴或更换；佩戴后会显示在房间座位卡 / 观战席的名字后面。</div>'
+      + '<div id="mm-tw-list" style="padding:4px 16px 8px;overflow:auto;min-height:90px"></div>'
+      + '<div id="mm-tw-foot" style="display:flex;gap:8px;justify-content:flex-end;padding:10px 16px 14px;border-top:1px solid #1c2c2f"></div>'
+      + '</div>';
+    document.body.appendChild(mask);
+    mask.addEventListener('click', (e) => { if (e.target === mask) closeTitleWarehouse(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTitleWarehouse(); });
+    const x = mask.querySelector('#mm-tw-x');
+    if (x) x.onclick = closeTitleWarehouse;
+    return mask;
+  }
+  function closeTitleWarehouse() {
+    const mask = document.getElementById('mm-tw-mask');
+    if (mask) mask.style.display = 'none';
+  }
+  function renderTitleWarehouse() {
+    const listEl = document.getElementById('mm-tw-list');
+    const footEl = document.getElementById('mm-tw-foot');
+    if (!listEl || !footEl) return;
+    const list = Array.isArray(twData.titles) ? twData.titles : [];
+    if (!list.length) {
+      listEl.innerHTML = '<div style="padding:16px 0;color:#9fb4b8;text-align:center;line-height:1.7">还没有获得称号。<br>管理员授予后会出现在这里。</div>';
+      footEl.innerHTML = '';
+      return;
+    }
+    listEl.innerHTML = list.map((t) => {
+      const tone = TITLE_TONE_COLOR[t.tone] || TITLE_TONE_COLOR.echo;
+      const on = !!t.equipped;
+      return '<div style="display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #1c2c2f">'
+        + '<span style="flex:none;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:' + tone + '" title="' + twEsc(t.desc || '') + '">' + twEsc(t.name || '') + '</span>'
+        + '<span style="flex:1;min-width:0;color:#9fb4b8;font-size:12px;line-height:1.55;word-break:break-word">' + twEsc(t.desc || '') + '</span>'
+        + '<button type="button" data-mm-tw-equip="' + twEsc(t.id) + '"' + (on ? ' disabled' : '') + ' style="flex:none;min-width:62px;border-radius:999px;padding:4px 12px;font-size:12px;cursor:' + (on ? 'default' : 'pointer') + ';border:1px solid ' + (on ? '#2f4a4f' : '#5ee0b9') + ';background:' + (on ? 'rgba(19,28,31,.9)' : 'rgba(94,224,185,.14)') + ';color:' + (on ? '#7f9a95' : '#9ff0d8') + '">' + (on ? '佩戴中' : '佩戴') + '</button>'
+        + '</div>';
+    }).join('');
+    footEl.innerHTML = (twData.equipped ? '<button type="button" id="mm-tw-none" style="border:1px solid #4a3a2f;border-radius:999px;background:rgba(31,24,19,.9);color:#f0c674;font-size:12px;padding:5px 14px;cursor:pointer">不佩戴称号</button>' : '')
+      + '<button type="button" id="mm-tw-done" style="border:1px solid #2f4a4f;border-radius:999px;background:#1b2a2e;color:#c9dbe0;font-size:12px;padding:5px 14px;cursor:pointer">完成</button>';
+    listEl.querySelectorAll('[data-mm-tw-equip]').forEach((b) => { b.onclick = () => equipTitle(b.dataset.mmTwEquip); });
+    const none = document.getElementById('mm-tw-none');
+    if (none) none.onclick = () => equipTitle('');
+    const done = document.getElementById('mm-tw-done');
+    if (done) done.onclick = closeTitleWarehouse;
+  }
+  async function loadTitleWarehouse() {
+    const listEl = document.getElementById('mm-tw-list');
+    const footEl = document.getElementById('mm-tw-foot');
+    if (listEl) listEl.innerHTML = '<div style="padding:16px 0;color:#9fb4b8;text-align:center">加载中…</div>';
+    if (footEl) footEl.innerHTML = '';
+    const r = await api('/api/account/titles');
+    if (!r.body || !r.body.ok) {
+      if (listEl) listEl.innerHTML = '<div style="padding:16px 0;color:#ffb4a8;text-align:center">' + (r.status === 401 ? '请先登录账号' : '加载失败，请稍后重试') + '</div>';
+      return;
+    }
+    twData = { equipped: r.body.equipped || null, titles: Array.isArray(r.body.titles) ? r.body.titles : [] };
+    renderTitleWarehouse();
+  }
+  async function equipTitle(titleId) {
+    const listEl = document.getElementById('mm-tw-list');
+    const r = await api('/api/account/titles/equip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ titleId: titleId || '' }) });
+    if (!r.body || !r.body.ok) {
+      const why = { not_owned: '你还没有获得这个称号', invalid_title: '称号不存在或已下架', too_many_requests: '操作太频繁，请稍后再试', unauthorized: '请先登录账号' }[(r.body && r.body.error) || ''] || '操作失败，请稍后重试';
+      if (listEl) listEl.insertAdjacentHTML('afterbegin', '<div style="padding:6px 0;color:#ffb4a8;font-size:12px">' + why + '</div>');
+      return;
+    }
+    if (r.body.userToken) window.__SP_ACCOUNT_TOKEN = r.body.userToken;
+    if (r.body.user) state.user = { ...state.user, ...r.body.user };
+    else state.user = { ...state.user, title: r.body.equipped || null };
+    // 让游戏侧重新握手：服务端 session.title 随新令牌更新，进入房间 / 座位卡即显示新称号
+    try { window.dispatchEvent(new Event('sp-account-token')); } catch { /* ignore */ }
+    twData = {
+      equipped: r.body.equipped || null,
+      titles: (twData.titles || []).map((t) => ({ ...t, equipped: t.id === r.body.equipped })),
+    };
+    renderTitleWarehouse();
+  }
+  async function openTitleWarehouse() {
+    ensureTitleWarehouse().style.display = 'flex';
+    await loadTitleWarehouse();
+  }
+
   async function loadCaptcha() {
     try {
       const r = await api('/api/auth/captcha');
@@ -205,6 +300,7 @@
     logged.innerHTML = '<span id="mm-acc-who"></span>'
       + '<a href="#" id="mm-acc-rename" style="display:inline-block;padding:3px 12px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;text-decoration:none;font-size:11px;line-height:16px">修改博士代号</a>'
       + '<a href="#" id="mm-acc-passwd" style="display:inline-block;padding:3px 12px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;text-decoration:none;font-size:11px;line-height:16px">修改密码</a>'
+      + '<a href="#" id="mm-acc-titles" style="display:inline-block;padding:3px 12px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;text-decoration:none;font-size:11px;line-height:16px">称号仓库</a>'
       + '<a href="#" id="mm-acc-reset" style="display:inline-block;padding:3px 12px;border:1px solid #4a3a2f;border-radius:999px;background:rgba(31,24,19,.9);color:#f0c674;text-decoration:none;font-size:11px;line-height:16px">重置云端数据</a>'
       + '<a href="/mm/admin.html" target="_blank" id="mm-acc-admin" style="display:none;padding:3px 14px;border:1px solid #2f4a4f;border-radius:999px;'
       + 'background:rgba(19,28,31,.9);color:#f0c674;text-decoration:none;font-size:11px;line-height:16px;letter-spacing:.5px">管理后台</a>'
@@ -280,6 +376,10 @@
         return;
       }
       alert('密码已修改成功，其他设备上的登录已失效。');
+    };
+    logged.querySelector('#mm-acc-titles').onclick = (e) => {
+      e.preventDefault();
+      openTitleWarehouse();
     };
     logged.querySelector('#mm-acc-reset').onclick = async (e) => {
       e.preventDefault();
@@ -629,6 +729,10 @@
   // 主动退出登录时不保留，避免下一个账号继承上一个账号的已读。
   function clearAccountCache({ keepAnnRead = false } = {}) {
     window.__SP_ACCOUNT_TOKEN = null;
+    try {
+      const tm = document.getElementById('mm-tw-mask');
+      if (tm) tm.style.display = 'none';
+    } catch { /* ignore */ }
     try {
       const n = localStorage.getItem('sp.name');
       if (n && isAccountName(n)) localStorage.removeItem('sp.name');
