@@ -11289,3 +11289,12 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - 两处均加 `@media (prefers-reduced-motion: reduce)` 关闭动画、保留静态渐变与光晕。
 - **上线**：`title.css` / `room.css` 已同步全部节点（`sync-nodes` 复检 0 处差异，CSS no-cache，刷新页面即生效，无需重启节点 / nginx）。
 - **验证**：`test/title-warehouse.test.js` 新增流光 / 扫光 / 呼吸 / 标记 / reduced-motion 断言，11 项通过；补丁 / 边界检查全部通过。
+
+
+### 9.188 修复称号仓库列表过长时佩戴中的角色称号行被压扁（2027-01-02）
+
+**现象**：截图里称号仓库的「服主」行被压成一条细条、文字上下被裁切，其他行正常。
+
+**原因**：`.tw-list` 是纵向 flex（`max-height: 52vh; overflow: auto`），`.tw-row` 默认 `flex-shrink: 1`；佩戴中的角色称号行又设了 `overflow: hidden`（给扫光带裁边），于是内容超出 `max-height` 时只有这一行能被压到低于内容高度，被压成一条；其他行因 `overflow: visible` 保持最小内容高度。
+
+**修复**：`.tw-row` 加 `flex: 0 0 auto`，列表超出高度时由 `.tw-list` 正常滚动，所有称号行保持完整高度。已同步全部节点（`sync-nodes` 复检 0 处差异，CSS no-cache，刷新页面即生效）；`title-warehouse` 11 项测试通过，补丁检查通过。

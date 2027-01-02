@@ -251,7 +251,9 @@
 .modal__box.tw-modal { width: min(7.4rem, 94vw); }
 .tw-intro { margin: 0 0 .14rem; font-size: calc(.16 * var(--t)); line-height: 1.65; color: var(--text-lo); }
 .tw-list { display: flex; flex-direction: column; gap: .08rem; max-height: 52vh; overflow: auto; }
-.tw-row { display: flex; align-items: center; gap: .12rem; padding: .1rem .12rem; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
+/* flex: 0 0 auto：列表超过 max-height 时靠 .tw-list 滚动，绝不能让 flex 子项被压缩——
+   之前佩戴中的角色称号行有 overflow: hidden，会成为唯一被压扁到只剩一条的行（2027-01-02 修复）。 */
+.tw-row { flex: 0 0 auto; display: flex; align-items: center; gap: .12rem; padding: .1rem .12rem; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
 .tw-row.is-equipped { border-color: var(--mint-500); background: rgba(var(--mint-500-rgb), .08); box-shadow: inset 0 0 0 1px rgba(var(--mint-500-rgb), .22), 0 0 .12rem rgba(var(--mint-500-rgb), .12); }
 .tw-row.is-equipped .btn:disabled { opacity: 1; }
 /* 服主 / 管理员称号（2027-01-02）：金属流光文字 + 佩戴时整行扫光 / 呼吸光晕，参考常见游戏稀有称号做法 */
