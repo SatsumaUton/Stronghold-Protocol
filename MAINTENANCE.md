@@ -11254,3 +11254,17 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
   - 后台修改账号角色（`POST /api/admin2/accounts/:id/role`）或恢复账号时调用 `syncRoleTitles`：owner → 授予并（无佩戴时）自动佩戴「服主」、收回「管理员」；admin → 授予并（无佩戴时）自动佩戴「管理员」、收回「服主」；player → 两者都收回并卸下。手动在后台收回的角色称号不会被重启重新发回（只在角色变化 / 新称号首次播种时同步）。
 - **上线核对**：生产库已播种 `server_owner` / `server_admin`，现有 2 个 owner 与 2 个 admin 账号全部回填对应称号（缺失 0）；临时账号端到端验证通过：普通玩家 → 提升 admin 自动获得并佩戴「管理员」→ 降回 player 自动收回并卸下；现有 owner 无法通过接口授予 owner 的限级规则保持不变。
 - **验证**：`test/title-warehouse.test.js` 新增角色称号断言，与 `lobby-title` 共 15 项通过；四语言 `i18n check --all --strict` 通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过；`sync-nodes --apply` 复检 0 处差异，生产 `shared/titles.js` 与 `matchmaker/account.cjs` 已更新并重启 matchmaker。
+
+
+### 9.185 称号仓库允许服主 / 管理员管理自己与同等级账号的称号（2027-01-02）
+
+**反馈**：服主和管理员无法给自己或同等级账号设置 / 修改称号——称号仓库接口和后台按钮都沿用了「必须严格高于目标等级」的规则。
+
+**修复**：
+- `matchmaker/account.cjs`：
+  - `/api/admin2/accounts/:id/titles/grant|revoke` 的等级校验由 `>=` 改为 `>`：服主可管理 owner（含自己）及以下，管理员可管理 admin（含自己）及以下，管理员仍不能操作 owner；封禁 / 改名 / 改角色 / 删号等其他操作保持原严格 `>=` 校验。
+  - 旧版 `POST /api/admin2/accounts/:id/title` 同样对称号操作放开同等级，其他操作不变。
+- `matchmaker/public/admin.html`：玩家账号列表新增 `canTitle = canPerm('accounts.rename') && myRank >= (RANK[a.role] || 0)`，服主 / 管理员在自己和同等级账号行也能看到「称号仓库」按钮（其他操作按钮仍用 `canRank` 严格高于）。
+- 角色称号自动授予 / 收回逻辑不变；自己 / 同等级授予或收回照常写审计日志 `grant-title` / `revoke-title`。
+
+**验证**：临时账号端到端验证 13 项全部通过——服主给自己 / 同等级 owner 授予与收回、旧接口设置自己；管理员给自己 / 同等级 admin 授予与收回、旧接口设置自己；管理员给服主授予 / 收回被 `rank_denied`；管理员改同等级 admin 角色仍被 `rank_denied`。`test/title-warehouse.test.js` 增加权限断言，与 `lobby-title` 共 15 项通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过。生产 `matchmaker/account.cjs`、`matchmaker/public/admin.html` 已同步并重启 matchmaker。

@@ -271,7 +271,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 170339
+        "customBytes": 170718
       },
       {
         "path": "matchmaker/check-mail.mjs",
@@ -316,7 +316,7 @@
       {
         "path": "matchmaker/public/admin.html",
         "baseExists": false,
-        "customBytes": 129646
+        "customBytes": 129836
       },
       {
         "path": "matchmaker/public/client.js",
@@ -701,7 +701,7 @@
       {
         "path": "matchmaker/account.cjs",
         "baseExists": false,
-        "customBytes": 170339
+        "customBytes": 170718
       },
       {
         "path": "dashboard/announce.png",

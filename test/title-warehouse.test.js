@@ -74,6 +74,10 @@ test('称号仓库：玩家端只允许佩戴自己拥有的称号，并重新�
 
 test('称号仓库：后台页面入口与弹窗', () => {
   assert.match(ADMIN, /data-titles="/, '玩家账号列表要有称号仓库入口');
+  assert.match(ADMIN, /const canTitle = canPerm\('accounts\.rename'\) && myRank >= \(RANK\[a\.role\] \|\| 0\)/, '自己与同等级账号也要显示称号仓库按钮');
+  assert.match(ADMIN, /if \(canTitle\) bits\.push\('<button class="ghost" data-titles="/, '称号按钮使用 canTitle 条件');
+  assert.match(ACCOUNT, /if \(\(RANK\[target\.role\] \|\| 0\) > myRank\) return sendJson\(res, 403, \{ ok: false, error: 'rank_denied' \}\)/, '称号仓库接口允许自己与同等级（仅拒绝更高等级）');
+  assert.match(ACCOUNT, /mr\[2\] === 'title' \? tgtRank > myRank : tgtRank >= myRank/, '旧称号接口允许同等级，其他操作仍要求严格高于');
   assert.match(ADMIN, /id="titleGrantMask"/, '要有称号仓库弹窗');
   assert.match(ADMIN, /\/titles\/grant/, '弹窗要能调用授予接口');
   assert.match(ADMIN, /\/titles\/revoke/, '弹窗要能调用收回接口');

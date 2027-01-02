@@ -1953,7 +1953,9 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
         const [tgt] = await db().query('SELECT id, role, nickname, tag, title FROM accounts WHERE id = ?', [id]);
         const target = tgt[0];
         if (!target) return sendJson(res, 404, { ok: false, error: 'not_found' });
-        if ((RANK[target.role] || 0) >= myRank) return sendJson(res, 403, { ok: false, error: 'rank_denied' });
+        // 称号仓库允许管理自己与同等级账号（服主可管理 owner/自己，管理员可管理 admin/自己；管理员仍不能动 owner）；
+        // 封禁 / 改名 / 改角色 / 删号等其他操作继续要求严格高于目标等级。
+        if ((RANK[target.role] || 0) > myRank) return sendJson(res, 403, { ok: false, error: 'rank_denied' });
         const body = await readBody(req, 8 * 1024);
         const titleId = String((body && body.titleId) || '').trim();
         if (!titleId) return sendJson(res, 400, { ok: false, error: 'title_required' });
@@ -1991,8 +1993,8 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       const target = tgt[0];
       if (!target) return sendJson(res, 404, { ok: false, error: 'not_found' });
       const tgtRank = RANK[target.role] || 0;
-      // 只能操作比自己等级低的账号；同级或更高一律拒绝
-      if (tgtRank >= myRank) return sendJson(res, 403, { ok: false, error: 'rank_denied' });
+      // 只能操作比自己等级低的账号；同级或更高一律拒绝（称号接口例外：允许自己 / 同等级，见上方 title 分支）
+      if (mr[2] === 'title' ? tgtRank > myRank : tgtRank >= myRank) return sendJson(res, 403, { ok: false, error: 'rank_denied' });
       if (mr[2] === 'nickname') {
         if (!adminCan(me2, 'accounts.rename')) return sendJson(res, 403, { ok: false, error: 'forbidden' });
         const nick = String(body.nickname || '').trim();
