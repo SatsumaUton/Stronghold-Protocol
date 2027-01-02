@@ -140,7 +140,9 @@
       const on = !!t.equipped;
       const checked = twSelected.has(t.id);
       const rotDisabled = !checked && twSelected.size >= max;
-      return '<div class="tw-row' + (on ? ' is-equipped' : '') + '">'
+      // 服主 / 管理员称号：佩戴时整行金色 / 蓝色高亮（title.css 的 .is-owner / .is-admin）
+      const roleCls = t.id === 'server_owner' ? ' is-owner' : t.id === 'server_admin' ? ' is-admin' : '';
+      return '<div class="tw-row' + (on ? ' is-equipped' : '') + roleCls + '">'
         + '<div class="tw-main">'
         + '<div class="tw-name tw-name--' + tone + '" title="' + twEsc(t.desc || '') + '">' + twEsc(t.name || '') + '</div>'
         + '<div class="tw-desc">' + twEsc(t.desc || '') + '</div>'

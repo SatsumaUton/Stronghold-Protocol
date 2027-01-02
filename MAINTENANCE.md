@@ -11268,3 +11268,11 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - 角色称号自动授予 / 收回逻辑不变；自己 / 同等级授予或收回照常写审计日志 `grant-title` / `revoke-title`。
 
 **验证**：临时账号端到端验证 13 项全部通过——服主给自己 / 同等级 owner 授予与收回、旧接口设置自己；管理员给自己 / 同等级 admin 授予与收回、旧接口设置自己；管理员给服主授予 / 收回被 `rank_denied`；管理员改同等级 admin 角色仍被 `rank_denied`。`test/title-warehouse.test.js` 增加权限断言，与 `lobby-title` 共 15 项通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过。生产 `matchmaker/account.cjs`、`matchmaker/public/admin.html` 已同步并重启 matchmaker。
+
+
+### 9.186 服主 / 管理员称号佩戴时的高亮效果（2027-01-02）
+
+- **称号仓库弹窗**：`server_owner` / `server_admin` 称号行加 `is-owner` / `is-admin` 类；名字带同色光晕，**佩戴时整行高亮**——服主为金色边框 + 金色渐变底 + 外发光，管理员为蓝色边框 + 蓝色渐变底 + 外发光；普通称号佩戴时也加强了主题绿描边（`.tw-row.is-equipped`），佩戴中的按钮不再发灰。
+- **房间座位卡 / 观战席**：`room.css` 对 `.seat__title[data-title="server_owner"]` / `server_admin` 加金色 / 蓝色文字光晕和淡底色（使用双类选择器，深渊房也保留高亮）。
+- **上线**：`matchmaker/public/account-title.js` 注入版本升到 `account-title.js?v=20270102-5` 并重载 nginx；`title.css` / `room.css` 已同步全部节点（`sync-nodes` 复检 0 处差异，CSS no-cache，刷新即生效，无需重启节点）。
+- **验证**：`test/title-warehouse.test.js` 新增高亮断言，与 `lobby-title` 共 16 项通过；补丁 / 边界检查全部通过。

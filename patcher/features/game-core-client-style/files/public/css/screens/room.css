@@ -449,6 +449,9 @@
 .seat__title.is-gold { color: #ffd899; }
 .seat__title.is-mint { color: var(--mint-s4); }
 .seat__title.is-blue { color: #9fc8ff; }
+/* 2027-01-02：服主 / 管理员称号在座位卡与观战席带高亮（光晕 + 淡底色，深渊房同样保留） */
+.seat__title.seat__title[data-title="server_owner"] { color: #ffd899; background: rgba(255, 216, 153, .12); text-shadow: 0 0 .08rem rgba(255, 216, 153, .55); opacity: 1; }
+.seat__title.seat__title[data-title="server_admin"] { color: #9fc8ff; background: rgba(159, 200, 255, .12); text-shadow: 0 0 .08rem rgba(159, 200, 255, .55); opacity: 1; }
 .specbar__who .seat__title { margin-left: .04rem; }
 .rseat__doc { font-size: calc(.11 * var(--t)); letter-spacing: .1em; color: #7f8583; }
 .rseat__me { position: absolute; left: -.1rem; top: -.1rem; display: grid; place-items: center; width: max(.26rem, 16px); height: max(.26rem, 16px); color: #08221b; background: var(--mint-s4); border-radius: 3px; }

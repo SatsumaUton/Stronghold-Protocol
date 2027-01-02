@@ -252,7 +252,15 @@
 .tw-intro { margin: 0 0 .14rem; font-size: calc(.16 * var(--t)); line-height: 1.65; color: var(--text-lo); }
 .tw-list { display: flex; flex-direction: column; gap: .08rem; max-height: 52vh; overflow: auto; }
 .tw-row { display: flex; align-items: center; gap: .12rem; padding: .1rem .12rem; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
-.tw-row.is-equipped { border-color: var(--mint-700); background: rgba(var(--mint-500-rgb), .06); }
+.tw-row.is-equipped { border-color: var(--mint-500); background: rgba(var(--mint-500-rgb), .08); box-shadow: inset 0 0 0 1px rgba(var(--mint-500-rgb), .22), 0 0 .12rem rgba(var(--mint-500-rgb), .12); }
+.tw-row.is-equipped .btn:disabled { opacity: 1; }
+/* 服主 / 管理员称号：名字带同色光晕，佩戴时整行金色 / 蓝色高亮 */
+.tw-row.is-owner { border-color: rgba(255, 216, 153, .45); }
+.tw-row.is-admin { border-color: rgba(159, 200, 255, .45); }
+.tw-row.is-owner .tw-name { text-shadow: 0 0 .1rem rgba(255, 216, 153, .45); }
+.tw-row.is-admin .tw-name { text-shadow: 0 0 .1rem rgba(159, 200, 255, .45); }
+.tw-row.is-owner.is-equipped { border-color: #ffd899; background: linear-gradient(90deg, rgba(255, 216, 153, .16), rgba(255, 216, 153, .04)); box-shadow: inset 0 0 0 1px rgba(255, 216, 153, .35), 0 0 .16rem rgba(255, 216, 153, .18); }
+.tw-row.is-admin.is-equipped { border-color: #9fc8ff; background: linear-gradient(90deg, rgba(159, 200, 255, .16), rgba(159, 200, 255, .04)); box-shadow: inset 0 0 0 1px rgba(159, 200, 255, .35), 0 0 .16rem rgba(159, 200, 255, .18); }
 .tw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .03rem; }
 .tw-name { font-size: calc(.19 * var(--t)); font-weight: 700; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tw-name--echo { color: #c9b4ff; }

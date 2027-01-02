@@ -22,6 +22,7 @@ const ACCOUNT = read('matchmaker/account.cjs');
 const ADMIN = read('matchmaker/public/admin.html');
 const TITLE = read('matchmaker/public/account-title.js');
 const TITLE_CSS = read('public/css/screens/title.css');
+const ROOM_CSS = read('public/css/screens/room.css');
 
 test('内置称号包含服主与管理员，角色变更自动维护角色称号', () => {
   const owner = TITLES.find((t) => t.id === 'server_owner');
@@ -105,6 +106,14 @@ test('称号仓库：玩家端入口、弹窗与令牌刷新', () => {
   assert.match(TITLE, /dispatchEvent\(new Event\('sp-account-token'\)\)/,
     '更换后要通知游戏侧重新握手');
   assert.match(TITLE, /不佩戴称号/, '要支持不佩戴');
+});
+
+test('服主 / 管理员称号佩戴时高亮（称号仓库 + 房间座位卡 / 观战席）', () => {
+  assert.match(TITLE, /t\.id === 'server_owner' \? ' is-owner' : t\.id === 'server_admin' \? ' is-admin'/, '称号仓库行要给角色称号加高亮类');
+  assert.match(TITLE_CSS, /\.tw-row\.is-owner\.is-equipped \{[^}]*#ffd899/, '服主称号佩戴时金色高亮');
+  assert.match(TITLE_CSS, /\.tw-row\.is-admin\.is-equipped \{[^}]*#9fc8ff/, '管理员称号佩戴时蓝色高亮');
+  assert.match(ROOM_CSS, /\.seat__title\.seat__title\[data-title="server_owner"\]/, '房间座位卡服主称号高亮');
+  assert.match(ROOM_CSS, /\.seat__title\.seat__title\[data-title="server_admin"\]/, '房间座位卡管理员称号高亮');
 });
 
 test('称号随机轮换：服务端 2–5 个已拥有称号、随机换一个与手动佩戴关闭轮换', () => {
