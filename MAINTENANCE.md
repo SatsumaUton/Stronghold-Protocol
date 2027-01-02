@@ -11222,3 +11222,14 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - `test/lobby.test.js`：顶部设置 `process.env.SP_GATE_IGNORE = '1'`；`close() notifies rooms...` 用例补 `try/finally`，无论断言是否失败都会关闭客户端与服务器，避免再次挂住进程。
 - `test/lobby-title.test.js`：同样补 `SP_GATE_IGNORE = '1'`，该文件 5/5 通过。
 - 验证：`test/lobby.test.js` 现在会在约 20 秒内正常退出，不再挂起；其中 `match result replay` 有 3 项既有失败（期望 `room.state` 在重连结果前、实际顺序缺 `room.state`，用改动前的 `server/lobby.js` 复现同样失败，与本次无关，另行排查）。
+
+
+### 9.182 标题页账号行按钮挤压与底部法务行被「下载资源管理」按钮遮挡（2027-01-02）
+
+**现象**：标题页登录框里的账号操作胶囊（修改博士代号 / 修改密码 / 称号仓库 / 重置云端数据 / 管理后台 / 登出）在窄列里被 flex 压缩，文字折成两行竖排、互相挤压；同时登录框变高后，下面的「下载资源管理」按钮压住了页脚备案号 / 版权法务行。
+
+**修复**：
+- `matchmaker/public/account-title.js`：账号行容器改为 `flex-wrap: wrap; gap: 6px; max-width: 100%`；每个胶囊按钮改为 `inline-flex; flex: 0 0 auto; white-space: nowrap; box-sizing: border-box; padding: 3px 8px`（并隐藏空的 `mm-acc-who` 占位），一行放得下时保持单行、放不下时整颗按钮换行，不再把文字挤成竖排。注入版本号升到 `account-title.js?v=20270102-3`。
+- `public/css/screens/title.css`：`.title-screen` 增加 `padding-bottom: 1.05rem; box-sizing: border-box` 为绝对定位的页脚预留高度；同时略收紧 `.title-login` 的 gap / 上下 padding 与 `.title-assets` 按钮的 margin-top / min-height，整体上移后「下载资源管理」不再压住页脚法务行。
+
+**验证**：`test/title-warehouse.test.js` 新增布局回归断言，与 `test/ui/title-codename-lock.test.js` 共 12 项通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过；`sync-nodes --apply` 后复检 0 处差异，线上首页注入 `account-title.js?v=20270102-3`、脚本与 `/css/screens/title.css` 均已确认是新版（CSS no-cache 刷新即生效，节点无需重启）。

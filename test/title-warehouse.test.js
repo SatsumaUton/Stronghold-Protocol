@@ -20,6 +20,7 @@ const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
 const ACCOUNT = read('matchmaker/account.cjs');
 const ADMIN = read('matchmaker/public/admin.html');
 const TITLE = read('matchmaker/public/account-title.js');
+const TITLE_CSS = read('public/css/screens/title.css');
 
 test('称号仓库：数据表、老数据迁移与删除联动', () => {
   assert.match(ACCOUNT, /CREATE TABLE IF NOT EXISTS account_titles/, '要有 account_titles 表');
@@ -65,6 +66,13 @@ test('称号仓库：后台页面入口与弹窗', () => {
   assert.match(ADMIN, /'grant-title': '授予称号'/, '审计动作要有中文名');
   assert.match(ADMIN, /'revoke-title': '收回称号'/, '审计动作要有中文名');
   assert.match(ADMIN, /持有人数<\/th><th>佩戴人数/, '称号管理要区分持有人数与佩戴人数');
+});
+
+test('标题页账号行与页脚布局：按钮不挤压换行、底部法务行不被资源按钮遮挡', () => {
+  assert.match(TITLE, /flex-wrap:wrap;gap:6px/, '账号行放不下时整颗按钮换到下一行');
+  assert.match(TITLE, /white-space:nowrap;box-sizing:border-box/, '账号按钮文字不折行');
+  assert.match(TITLE, /flex:0 0 auto/, '账号按钮不被压缩');
+  assert.match(TITLE_CSS, /\.title-screen \{[^}]*padding-bottom: 1\.05rem/, '标题页为底部页脚预留空间');
 });
 
 test('称号仓库：玩家端入口、弹窗与令牌刷新', () => {

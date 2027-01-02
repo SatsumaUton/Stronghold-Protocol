@@ -3,7 +3,10 @@
    nickname console. Pure CSS/SVG art; an optional backdrop image fades in underneath.
    ========================================================================================== */
 
-.title-screen { align-items: center; justify-content: center; }
+/* 2027-01-02：底部 .title-foot 是绝对定位的（法务行 + 右侧 meta 约 1rem 高），
+   给屏幕留出同样的底部内边距，居中列就会整体上移，登录框下面的「下载资源管理」按钮
+   不会再压住备案号 / 版权文字。 */
+.title-screen { align-items: center; justify-content: center; padding-bottom: 1.05rem; box-sizing: border-box; }
 
 /* ---- backdrop ----------------------------------------------------------------------------------- */
 .title-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
@@ -220,8 +223,8 @@
   margin-top: .42rem;
   display: flex;
   flex-direction: column;
-  gap: .16rem;
-  padding: .24rem .28rem .2rem;
+  gap: .12rem;
+  padding: .2rem .28rem .16rem;
   background: linear-gradient(180deg, rgba(20, 25, 23, .82), rgba(10, 13, 12, .88));
   border: 1px solid var(--line-2);
   box-shadow: 0 .2rem .5rem rgba(0, 0, 0, .5), 0 0 .5rem rgba(var(--mint-rgb), .06);
@@ -240,8 +243,8 @@
 }
 .title-login .btn--xl { letter-spacing: .6em; padding-left: calc(.48rem + .3em); }
 /* One entry opens the resource manager; section controls remain inside the modal. */
-.title-assets { width: 4.9rem; margin-top: .12rem; }
-.title-assets > .btn { width: 100%; height: auto; min-height: .36rem; padding-top: .04rem; padding-bottom: .04rem; white-space: normal; line-height: 1.15; }
+.title-assets { width: 4.9rem; margin-top: .08rem; }
+.title-assets > .btn { width: 100%; height: auto; min-height: .32rem; padding-top: .03rem; padding-bottom: .03rem; white-space: normal; line-height: 1.1; }
 .modal__box.resource-manager { width: min(11rem, 94vw); text-align: left; }
 .resource-manager__nav, .resource-manager__actions { display: flex; flex-wrap: wrap; gap: .12rem; margin-bottom: .16rem; }
 .resource-manager__nav { padding-bottom: .16rem; border-bottom: 1px solid var(--line-2); }

@@ -410,16 +410,22 @@
 
     const logged = document.createElement('div');
     logged.id = 'mm-acc-logged';
-    logged.style.cssText = 'display:none;align-items:center;justify-content:center;gap:10px;font-size:12px;color:#9fb4b8;margin-top:2px';
-    logged.innerHTML = '<span id="mm-acc-who"></span>'
-      + '<a href="#" id="mm-acc-rename" style="display:inline-block;padding:3px 12px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;text-decoration:none;font-size:11px;line-height:16px">修改博士代号</a>'
-      + '<a href="#" id="mm-acc-passwd" style="display:inline-block;padding:3px 12px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;text-decoration:none;font-size:11px;line-height:16px">修改密码</a>'
-      + '<a href="#" id="mm-acc-titles" style="display:inline-block;padding:3px 12px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;text-decoration:none;font-size:11px;line-height:16px">称号仓库</a>'
-      + '<a href="#" id="mm-acc-reset" style="display:inline-block;padding:3px 12px;border:1px solid #4a3a2f;border-radius:999px;background:rgba(31,24,19,.9);color:#f0c674;text-decoration:none;font-size:11px;line-height:16px">重置云端数据</a>'
-      + '<a href="/mm/admin.html" target="_blank" id="mm-acc-admin" style="display:none;padding:3px 14px;border:1px solid #2f4a4f;border-radius:999px;'
-      + 'background:rgba(19,28,31,.9);color:#f0c674;text-decoration:none;font-size:11px;line-height:16px;letter-spacing:.5px">管理后台</a>'
-      + '<a href="#" id="mm-acc-out" style="display:inline-block;padding:3px 14px;border:1px solid #2f4a4f;border-radius:999px;'
-      + 'background:rgba(19,28,31,.9);color:#7ff0cf;text-decoration:none;font-size:11px;line-height:16px;letter-spacing:.5px">登出</a>';
+    // 2027-01-02：账号行放进标题页登录框的窄列里。每个胶囊按钮必须单行不换字、不可被压缩，
+    // 放不下时整颗按钮换到下一行（flex-wrap），而不是把「修改博士代号」挤成两行竖排。
+    const accPill = 'display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;white-space:nowrap;box-sizing:border-box;'
+      + 'padding:3px 8px;border:1px solid #2f4a4f;border-radius:999px;background:rgba(19,28,31,.9);color:#c9dbe0;'
+      + 'text-decoration:none;font-size:11px;line-height:16px';
+    const accPillReset = accPill.replace('#2f4a4f', '#4a3a2f').replace('rgba(19,28,31,.9)', 'rgba(31,24,19,.9)').replace('#c9dbe0', '#f0c674');
+    const accPillAdmin = accPill.replace('#c9dbe0', '#f0c674') + ';letter-spacing:.5px';
+    const accPillOut = accPill.replace('#c9dbe0', '#7ff0cf') + ';letter-spacing:.5px';
+    logged.style.cssText = 'display:none;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px;font-size:12px;color:#9fb4b8;margin-top:2px;max-width:100%';
+    logged.innerHTML = '<span id="mm-acc-who" style="display:none"></span>'
+      + '<a href="#" id="mm-acc-rename" style="' + accPill + '">修改博士代号</a>'
+      + '<a href="#" id="mm-acc-passwd" style="' + accPill + '">修改密码</a>'
+      + '<a href="#" id="mm-acc-titles" style="' + accPill + '">称号仓库</a>'
+      + '<a href="#" id="mm-acc-reset" style="' + accPillReset + '">重置云端数据</a>'
+      + '<a href="/mm/admin.html" target="_blank" id="mm-acc-admin" style="display:none;' + accPillAdmin + '">管理后台</a>'
+      + '<a href="#" id="mm-acc-out" style="' + accPillOut + '">登出</a>';
 
     const hint = document.createElement('div');
     hint.id = 'mm-acc-guest-hint';
