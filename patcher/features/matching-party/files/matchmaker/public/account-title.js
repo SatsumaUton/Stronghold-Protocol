@@ -70,24 +70,37 @@
   const btnStyle = 'flex:1;background:#1b2a2e;border:1px solid #2f4a4f;color:#7ff0cf;border-radius:6px;padding:6px 0;font-size:12px';
 
   // ---------------------------------------------------------------- 称号仓库（2027-01-02）
-  // 后台授予的称号进入账号仓库；玩家在这里自己选择佩戴 / 卸下。佩戴结果由服务端写回账号，
-  // 并随 /api/account/titles/equip 返回新的 userToken（房间座位卡 / 观战席靠令牌里的称号显示）。
+  // 后台授予的称号进入账号仓库；玩家在这里自己选择佩戴 / 卸下，或选择最多 5 个称号开启随机轮换。
+  // 佩戴结果由服务端写回账号，并随接口返回新的 userToken（房间座位卡 / 观战席靠令牌里的称号显示）。
   const TITLE_TONE_COLOR = { echo: '#c9b4ff', gold: '#ffd899', mint: '#7ff0cf', blue: '#9fc8ff' };
+  const TITLE_ROTATE_INTERVAL_MS = 10 * 60 * 1000; // 自动随机轮换间隔（刷新页面 / 点按钮时也会换）
   const twEsc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  let twData = { equipped: null, titles: [] };
+  let twData = { equipped: null, titles: [], rotation: [], rotationMax: 5 };
+  let twSelected = new Set();
+  let twMsg = '';
+  let twMsgTone = 'ok';
+  function setTwMsg(text, tone) { twMsg = text || ''; twMsgTone = tone || 'ok'; }
+  function applyTitleAuth(body) {
+    if (body && body.userToken) window.__SP_ACCOUNT_TOKEN = body.userToken;
+    if (body && body.user) state.user = { ...state.user, ...body.user };
+    else if (body) state.user = { ...state.user, title: body.equipped || null };
+    // 让游戏侧重新握手：服务端 session.title 随新令牌更新，房间座位卡 / 观战席显示新称号
+    try { window.dispatchEvent(new Event('sp-account-token')); } catch { /* ignore */ }
+  }
   function ensureTitleWarehouse() {
     let mask = document.getElementById('mm-tw-mask');
     if (mask) return mask;
     mask = document.createElement('div');
     mask.id = 'mm-tw-mask';
     mask.style.cssText = 'position:fixed;inset:0;z-index:100000;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(4,10,11,.74);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)';
-    mask.innerHTML = '<div role="dialog" aria-modal="true" aria-label="称号仓库" style="width:min(440px,100%);max-height:84vh;display:flex;flex-direction:column;background:#0d181b;border:1px solid #2f4a4f;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.55);color:#e6f5f2;font-size:13px;overflow:hidden">'
+    mask.innerHTML = '<div role="dialog" aria-modal="true" aria-label="称号仓库" style="width:min(460px,100%);max-height:86vh;display:flex;flex-direction:column;background:#0d181b;border:1px solid #2f4a4f;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,.55);color:#e6f5f2;font-size:13px;overflow:hidden">'
       + '<div style="display:flex;align-items:center;gap:10px;padding:14px 16px 10px;border-bottom:1px solid #1c2c2f">'
       + '<b style="font-size:15px;letter-spacing:1px">称号仓库</b><span style="flex:1"></span>'
       + '<button type="button" id="mm-tw-x" style="background:none;border:1px solid #2f4a4f;border-radius:999px;color:#9fb4b8;font-size:12px;padding:3px 12px;cursor:pointer">关闭</button></div>'
-      + '<div style="padding:10px 16px 4px;color:#9fb4b8;font-size:12px;line-height:1.6">已拥有的称号可以在这里佩戴或更换；佩戴后会显示在房间座位卡 / 观战席的名字后面。</div>'
+      + '<div style="padding:10px 16px 4px;color:#9fb4b8;font-size:12px;line-height:1.6">已拥有的称号可以在这里佩戴或更换；也可以勾选 2–5 个称号开启随机轮换（刷新页面、每 10 分钟或点「随机换一个」时随机佩戴其中一个）。手动佩戴 / 卸下会关闭随机轮换。</div>'
       + '<div id="mm-tw-list" style="padding:4px 16px 8px;overflow:auto;min-height:90px"></div>'
-      + '<div id="mm-tw-foot" style="display:flex;gap:8px;justify-content:flex-end;padding:10px 16px 14px;border-top:1px solid #1c2c2f"></div>'
+      + '<div id="mm-tw-msg" style="padding:0 16px;min-height:18px;font-size:12px;line-height:1.5"></div>'
+      + '<div id="mm-tw-foot" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;padding:8px 16px 14px;border-top:1px solid #1c2c2f"></div>'
       + '</div>';
     document.body.appendChild(mask);
     mask.addEventListener('click', (e) => { if (e.target === mask) closeTitleWarehouse(); });
@@ -103,8 +116,15 @@
   function renderTitleWarehouse() {
     const listEl = document.getElementById('mm-tw-list');
     const footEl = document.getElementById('mm-tw-foot');
+    const msgEl = document.getElementById('mm-tw-msg');
     if (!listEl || !footEl) return;
     const list = Array.isArray(twData.titles) ? twData.titles : [];
+    const max = Number(twData.rotationMax) || 5;
+    const sc = listEl.scrollTop || 0;
+    if (msgEl) {
+      msgEl.textContent = twMsg || '';
+      msgEl.style.color = twMsgTone === 'err' ? '#ffb4a8' : '#9ff0d8';
+    }
     if (!list.length) {
       listEl.innerHTML = '<div style="padding:16px 0;color:#9fb4b8;text-align:center;line-height:1.7">还没有获得称号。<br>管理员授予后会出现在这里。</div>';
       footEl.innerHTML = '';
@@ -113,15 +133,39 @@
     listEl.innerHTML = list.map((t) => {
       const tone = TITLE_TONE_COLOR[t.tone] || TITLE_TONE_COLOR.echo;
       const on = !!t.equipped;
-      return '<div style="display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #1c2c2f">'
+      const checked = twSelected.has(t.id);
+      const rotDisabled = !checked && twSelected.size >= max;
+      return '<div style="display:flex;gap:8px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #1c2c2f">'
         + '<span style="flex:none;max-width:7.5em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;color:' + tone + '" title="' + twEsc(t.desc || '') + '">' + twEsc(t.name || '') + '</span>'
         + '<span style="flex:1;min-width:0;color:#9fb4b8;font-size:12px;line-height:1.55;word-break:break-word">' + twEsc(t.desc || '') + '</span>'
+        + '<label style="flex:none;display:flex;align-items:center;gap:4px;font-size:12px;color:' + (rotDisabled ? '#5f7477' : '#9fb4b8') + ';cursor:' + (rotDisabled ? 'not-allowed' : 'pointer') + ';user-select:none;white-space:nowrap" title="加入随机轮换（最多 ' + max + ' 个）"><input type="checkbox" data-mm-tw-rot="' + twEsc(t.id) + '"' + (checked ? ' checked' : '') + (rotDisabled ? ' disabled' : '') + ' style="accent-color:#7ff0cf;margin:0" />轮换</label>'
         + '<button type="button" data-mm-tw-equip="' + twEsc(t.id) + '"' + (on ? ' disabled' : '') + ' style="flex:none;min-width:62px;border-radius:999px;padding:4px 12px;font-size:12px;cursor:' + (on ? 'default' : 'pointer') + ';border:1px solid ' + (on ? '#2f4a4f' : '#5ee0b9') + ';background:' + (on ? 'rgba(19,28,31,.9)' : 'rgba(94,224,185,.14)') + ';color:' + (on ? '#7f9a95' : '#9ff0d8') + '">' + (on ? '佩戴中' : '佩戴') + '</button>'
         + '</div>';
     }).join('');
-    footEl.innerHTML = (twData.equipped ? '<button type="button" id="mm-tw-none" style="border:1px solid #4a3a2f;border-radius:999px;background:rgba(31,24,19,.9);color:#f0c674;font-size:12px;padding:5px 14px;cursor:pointer">不佩戴称号</button>' : '')
+    listEl.scrollTop = sc;
+    const rotOn = Array.isArray(twData.rotation) && twData.rotation.length >= 2;
+    const saveRotLabel = '保存轮换（' + twSelected.size + '/' + max + '）';
+    const saveRotDisabled = twSelected.size === 1;
+    footEl.innerHTML = (rotOn ? '<button type="button" id="mm-tw-rotate" style="border:1px solid #5ee0b9;border-radius:999px;background:rgba(94,224,185,.12);color:#9ff0d8;font-size:12px;padding:5px 14px;cursor:pointer">随机换一个</button>' : '')
+      + '<button type="button" id="mm-tw-save-rot"' + (saveRotDisabled ? ' disabled' : '') + ' style="border:1px solid ' + (saveRotDisabled ? '#2f4a4f' : '#4a6f7a') + ';border-radius:999px;background:#16262a;color:' + (saveRotDisabled ? '#6d8285' : '#c9dbe0') + ';font-size:12px;padding:5px 14px;cursor:' + (saveRotDisabled ? 'default' : 'pointer') + '">' + saveRotLabel + '</button>'
+      + (twData.equipped ? '<button type="button" id="mm-tw-none" style="border:1px solid #4a3a2f;border-radius:999px;background:rgba(31,24,19,.9);color:#f0c674;font-size:12px;padding:5px 14px;cursor:pointer">不佩戴称号</button>' : '')
       + '<button type="button" id="mm-tw-done" style="border:1px solid #2f4a4f;border-radius:999px;background:#1b2a2e;color:#c9dbe0;font-size:12px;padding:5px 14px;cursor:pointer">完成</button>';
+    listEl.querySelectorAll('[data-mm-tw-rot]').forEach((c) => {
+      c.onchange = () => {
+        const id = c.dataset.mmTwRot;
+        if (c.checked) {
+          if (twSelected.size >= max) { c.checked = false; setTwMsg('随机轮换最多选择 ' + max + ' 个称号', 'err'); renderTitleWarehouse(); return; }
+          twSelected.add(id);
+        } else twSelected.delete(id);
+        setTwMsg(twSelected.size === 1 ? '再勾选 1 个称号即可开启随机轮换（至少 2 个）' : '');
+        renderTitleWarehouse();
+      };
+    });
     listEl.querySelectorAll('[data-mm-tw-equip]').forEach((b) => { b.onclick = () => equipTitle(b.dataset.mmTwEquip); });
+    const saveRot = document.getElementById('mm-tw-save-rot');
+    if (saveRot) saveRot.onclick = () => saveTitleRotation();
+    const rot = document.getElementById('mm-tw-rotate');
+    if (rot) rot.onclick = () => rotateTitleNow();
     const none = document.getElementById('mm-tw-none');
     if (none) none.onclick = () => equipTitle('');
     const done = document.getElementById('mm-tw-done');
@@ -137,30 +181,100 @@
       if (listEl) listEl.innerHTML = '<div style="padding:16px 0;color:#ffb4a8;text-align:center">' + (r.status === 401 ? '请先登录账号' : '加载失败，请稍后重试') + '</div>';
       return;
     }
-    twData = { equipped: r.body.equipped || null, titles: Array.isArray(r.body.titles) ? r.body.titles : [] };
+    const rotation = Array.isArray(r.body.rotation) ? r.body.rotation : [];
+    twData = { equipped: r.body.equipped || null, titles: Array.isArray(r.body.titles) ? r.body.titles : [], rotation, rotationMax: Number(r.body.rotationMax) || 5 };
+    twSelected = new Set(rotation);
     renderTitleWarehouse();
   }
   async function equipTitle(titleId) {
-    const listEl = document.getElementById('mm-tw-list');
     const r = await api('/api/account/titles/equip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ titleId: titleId || '' }) });
     if (!r.body || !r.body.ok) {
       const why = { not_owned: '你还没有获得这个称号', invalid_title: '称号不存在或已下架', too_many_requests: '操作太频繁，请稍后再试', unauthorized: '请先登录账号' }[(r.body && r.body.error) || ''] || '操作失败，请稍后重试';
-      if (listEl) listEl.insertAdjacentHTML('afterbegin', '<div style="padding:6px 0;color:#ffb4a8;font-size:12px">' + why + '</div>');
+      setTwMsg(why, 'err');
+      renderTitleWarehouse();
       return;
     }
-    if (r.body.userToken) window.__SP_ACCOUNT_TOKEN = r.body.userToken;
-    if (r.body.user) state.user = { ...state.user, ...r.body.user };
-    else state.user = { ...state.user, title: r.body.equipped || null };
-    // 让游戏侧重新握手：服务端 session.title 随新令牌更新，进入房间 / 座位卡即显示新称号
-    try { window.dispatchEvent(new Event('sp-account-token')); } catch { /* ignore */ }
+    applyTitleAuth(r.body);
+    const eq = r.body.equipped || null;
     twData = {
-      equipped: r.body.equipped || null,
-      titles: (twData.titles || []).map((t) => ({ ...t, equipped: t.id === r.body.equipped })),
+      ...twData,
+      equipped: eq,
+      rotation: [],
+      titles: (twData.titles || []).map((t) => ({ ...t, equipped: t.id === eq })),
     };
+    twSelected = new Set();
+    setTwMsg(eq ? '已佩戴「' + ((r.body.title && r.body.title.name) || eq) + '」，随机轮换已关闭' : '已不佩戴称号，随机轮换已关闭');
     renderTitleWarehouse();
+  }
+  async function saveTitleRotation() {
+    if (twSelected.size === 1) { setTwMsg('至少选择 2 个称号才能开启随机轮换', 'err'); renderTitleWarehouse(); return; }
+    const ids = [...twSelected];
+    const r = await api('/api/account/titles/rotation', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ titleIds: ids }) });
+    if (!r.body || !r.body.ok) {
+      const why = { too_many_titles: '随机轮换最多选择 ' + (twData.rotationMax || 5) + ' 个称号', rotation_need_two: '至少选择 2 个称号才能开启随机轮换', not_owned: '你还没有获得这个称号', invalid_title: '称号不存在或已下架', too_many_requests: '操作太频繁，请稍后再试', unauthorized: '请先登录账号' }[(r.body && r.body.error) || ''] || '操作失败，请稍后重试';
+      setTwMsg(why, 'err');
+      renderTitleWarehouse();
+      return;
+    }
+    if (r.body.rotated) applyTitleAuth(r.body);
+    const rotation = Array.isArray(r.body.rotation) ? r.body.rotation : [];
+    const eq = r.body.equipped || null;
+    twData = {
+      ...twData,
+      equipped: eq,
+      rotation,
+      rotationMax: Number(r.body.rotationMax) || twData.rotationMax || 5,
+      titles: (twData.titles || []).map((t) => ({ ...t, equipped: t.id === eq })),
+    };
+    twSelected = new Set(rotation);
+    setTwMsg(rotation.length >= 2 ? '已开启随机轮换：当前佩戴「' + ((r.body.title && r.body.title.name) || eq || '') + '」' : '已关闭随机轮换');
+    renderTitleWarehouse();
+  }
+  async function rotateTitleNow() {
+    const r = await api('/api/account/titles/rotate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+    if (!r.body || !r.body.ok) {
+      const why = { too_many_requests: '操作太频繁，请稍后再试', unauthorized: '请先登录账号' }[(r.body && r.body.error) || ''] || '操作失败，请稍后重试';
+      setTwMsg(why, 'err');
+      renderTitleWarehouse();
+      return;
+    }
+    if (!r.body.rotated) {
+      setTwMsg(r.body.reason === 'not_enough_titles' ? '轮换里的称号已不足 2 个（可能被收回了），请重新选择' : '还没有开启随机轮换', 'err');
+      await loadTitleWarehouse();
+      return;
+    }
+    applyTitleAuth(r.body);
+    const eq = r.body.equipped || null;
+    twData = {
+      ...twData,
+      equipped: eq,
+      rotation: Array.isArray(r.body.rotation) ? r.body.rotation : twData.rotation,
+      titles: (twData.titles || []).map((t) => ({ ...t, equipped: t.id === eq })),
+    };
+    setTwMsg('随机换成了「' + ((r.body.title && r.body.title.name) || eq || '') + '」');
+    renderTitleWarehouse();
+  }
+  async function autoRotateTitle() {
+    if (!state.user || !window.__SP_ACCOUNT_TOKEN) return;
+    try { if (document.visibilityState && document.visibilityState !== 'visible') return; } catch { /* ignore */ }
+    try {
+      const r = await api('/api/account/titles/rotate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      if (!r.body || !r.body.ok || !r.body.rotated) return;
+      applyTitleAuth(r.body);
+      const eq = r.body.equipped || null;
+      twData = {
+        ...twData,
+        equipped: eq,
+        rotation: Array.isArray(r.body.rotation) ? r.body.rotation : twData.rotation,
+        titles: (twData.titles || []).map((t) => ({ ...t, equipped: t.id === eq })),
+      };
+      const mask = document.getElementById('mm-tw-mask');
+      if (mask && mask.style.display !== 'none') loadTitleWarehouse();
+    } catch { /* 轮换失败不影响正常游戏 */ }
   }
   async function openTitleWarehouse() {
     ensureTitleWarehouse().style.display = 'flex';
+    setTwMsg('');
     await loadTitleWarehouse();
   }
 
@@ -603,6 +717,7 @@
       try { window.dispatchEvent(new Event('sp-account-token')); } catch { /* ignore */ }
       try { if (r.body.token) localStorage.setItem('mm.sid', r.body.token); } catch { /* 忽略 */ }
       pullPrefs();
+      void autoRotateTitle();
       msg.textContent = '';
       render();
     } catch {
@@ -1365,6 +1480,7 @@
         window.__SP_ACCOUNT_TOKEN = r.body.userToken || null;
         try { window.dispatchEvent(new Event('sp-account-token')); } catch { /* ignore */ }
         pullPrefs();
+        void autoRotateTitle();
         // 账号代码持久化：大厅/房间的 DOCTOR # 直接读它
         try {
           if (state.user.tag) localStorage.setItem('mm.tag', String(state.user.tag));
@@ -1399,6 +1515,7 @@
             try { if (state.user.tag) localStorage.setItem('mm.tag', String(state.user.tag)); } catch { /* 隐私模式 */ }
             pullPrefs();
             render();
+            void autoRotateTitle();
           }
         } catch { /* 忽略：下一次事件/刷新还有机会 */ }
       })();
@@ -1419,7 +1536,7 @@
           void (async () => {
             try {
               const r = await api('/api/auth/me');
-              if (r.status === 200 && r.body && r.body.user) { state.user = r.body.user; render(); }
+              if (r.status === 200 && r.body && r.body.user) { state.user = r.body.user; render(); void autoRotateTitle(); }
             } catch { /* ignore */ }
           })();
         } else render();
@@ -1484,6 +1601,7 @@
       if (a2 && !document.getElementById('mm-acc-wrap')) { build(a2); render(); }
       else render();
     }, 1500);
+    setInterval(() => { void autoRotateTitle(); }, TITLE_ROTATE_INTERVAL_MS);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);

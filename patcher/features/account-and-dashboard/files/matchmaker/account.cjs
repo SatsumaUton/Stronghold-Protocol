@@ -88,6 +88,30 @@ function titleRowSync(id) {
   return _titleRows.rows.find((r) => r.id === String(id)) || null;
 }
 
+// 称号随机轮换（2027-01-02）：玩家在称号仓库里勾选 2–5 个已拥有的称号，服务端随机轮换佩戴。
+const TITLE_ROTATION_MAX = 5;
+function parseTitleRotation(raw) {
+  if (!raw) return [];
+  try {
+    const v = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(v)) return [];
+    const out = [];
+    for (const x of v) {
+      const id = String(x || '').trim();
+      if (id && !out.includes(id)) out.push(id);
+    }
+    return out.slice(0, TITLE_ROTATION_MAX);
+  } catch { return []; }
+}
+function pickRotatedTitle(pool, current) {
+  const list = Array.isArray(pool) ? pool.filter((x) => typeof x === 'string' && x) : [];
+  if (!list.length) return null;
+  const cur = typeof current === 'string' ? current : null;
+  const choices = list.length > 1 && cur ? list.filter((x) => x !== cur) : list;
+  const from = choices.length ? choices : list;
+  return from[crypto.randomInt(0, from.length)];
+}
+
 /** 把 shared/titles.js 的内置称号播种进表（已存在的不动 → 删掉的不会复活）。 */
 async function seedTitles(conn) {
   let mod = null;
@@ -719,6 +743,7 @@ async function ensureSchema() {
       tag CHAR(4) NULL,
       name VARCHAR(40) NULL,
       title VARCHAR(32) NULL,
+      title_rotation VARCHAR(255) NULL,
       pass_hash VARCHAR(255) NOT NULL,
       disabled TINYINT NOT NULL DEFAULT 0,
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -726,7 +751,7 @@ async function ensureSchema() {
       UNIQUE KEY uk_email (email),
       KEY idx_nick_tag (nickname, tag)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`);
-    for (const [col, ddl] of [['email', 'VARCHAR(120) NULL'], ['nickname', 'VARCHAR(32) NULL'], ['tag', 'CHAR(4) NULL'], ['title', 'VARCHAR(32) NULL']]) {
+    for (const [col, ddl] of [['email', 'VARCHAR(120) NULL'], ['nickname', 'VARCHAR(32) NULL'], ['tag', 'CHAR(4) NULL'], ['title', 'VARCHAR(32) NULL'], ['title_rotation', 'VARCHAR(255) NULL']]) {
       try { await c.query(`ALTER TABLE accounts ADD COLUMN ${col} ${ddl}`); } catch { /* 已有 */ }
     }
     try { await c.query('ALTER TABLE accounts ADD UNIQUE KEY uk_email (email)'); } catch { /* 已有 */ }
@@ -2302,15 +2327,22 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
     if (!u) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
     const list = await loadTitles(true);
     let ownedIds = new Set();
+    let rotationRaw = null;
     try {
       const [rows] = await db().query('SELECT title_id FROM account_titles WHERE account_id = ?', [u.id]);
       ownedIds = new Set(rows.map((r) => String(r.title_id)));
+      const [ar] = await db().query('SELECT title_rotation FROM accounts WHERE id = ?', [u.id]);
+      rotationRaw = ar[0] ? ar[0].title_rotation : null;
     } catch { ownedIds = new Set(); }
     const owned = list.filter((t) => ownedIds.has(String(t.id)));
-    const equipped = owned.some((t) => t.id === u.title) ? u.title : null;
+    const activeIds = new Set(owned.map((t) => t.id));
+    const rotation = parseTitleRotation(rotationRaw).filter((id) => activeIds.has(id));
+    const equipped = activeIds.has(u.title) ? u.title : null;
     return sendJson(res, 200, {
       ok: true,
       equipped,
+      rotation,
+      rotationMax: TITLE_ROTATION_MAX,
       titles: owned.map((t) => ({ id: t.id, name: t.name, desc: t.descr || '', tone: t.tone || 'echo', equipped: t.id === equipped })),
     });
   }
@@ -2330,13 +2362,99 @@ if (method === 'GET' && pathname === '/api/admin2/whoami') {
       if (!own.length) return sendJson(res, 403, { ok: false, error: 'not_owned' });
       titleId = raw;
     }
-    await db().query('UPDATE accounts SET title = ? WHERE id = ?', [titleId, u.id]);
+    // 手动佩戴 / 卸下会关闭随机轮换（玩家明确选了哪一个，就不要被自动轮换覆盖）
+    await db().query('UPDATE accounts SET title = ?, title_rotation = NULL WHERE id = ?', [titleId, u.id]);
     const next = { ...u, title: titleId };
     const gameToolN = await gameToolAllowed(next);
     await audit({ id: u.id, email: u.email }, 'self-equip-title', u.id, titleId || 'none', ipOf(req));
     return sendJson(res, 200, {
       ok: true,
       equipped: titleId,
+      rotation: [],
+      rotationMax: TITLE_ROTATION_MAX,
+      title: rec ? { id: rec.id, name: rec.name, tone: rec.tone || 'echo', desc: rec.descr || '' } : null,
+      user: next,
+      gameTool: gameToolN,
+      userToken: userTokenFor(next, { toolsGame: gameToolN }),
+    });
+  }
+  // 保存随机轮换池：titleIds 为已拥有的 2–5 个称号；空数组 = 关闭轮换（保留当前佩戴）。
+  if (method === 'POST' && pathname === '/api/account/titles/rotation') {
+    const u = await currentUser(req);
+    if (!u) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    if (limited('title-rotation:' + u.id, 60, 60_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });
+    const body = await readBody(req, 8 * 1024);
+    const raw = Array.isArray(body && body.titleIds) ? body.titleIds : [];
+    const ids = [];
+    for (const x of raw) {
+      const id = String(x || '').trim();
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    if (ids.length > TITLE_ROTATION_MAX) return sendJson(res, 400, { ok: false, error: 'too_many_titles', max: TITLE_ROTATION_MAX });
+    if (ids.length === 1) return sendJson(res, 400, { ok: false, error: 'rotation_need_two' });
+    const list = await loadTitles(true);
+    const active = new Map(list.map((t) => [t.id, t]));
+    if (ids.length === 0) {
+      await db().query('UPDATE accounts SET title_rotation = NULL WHERE id = ?', [u.id]);
+      await audit({ id: u.id, email: u.email }, 'self-title-rotation', u.id, 'off', ipOf(req));
+      return sendJson(res, 200, { ok: true, rotation: [], rotationMax: TITLE_ROTATION_MAX, rotated: false, equipped: u.title || null });
+    }
+    const [ownedRows] = await db().query('SELECT title_id FROM account_titles WHERE account_id = ?', [u.id]);
+    const ownedIds = new Set(ownedRows.map((r) => String(r.title_id)));
+    for (const id of ids) {
+      if (!active.has(id)) return sendJson(res, 400, { ok: false, error: 'invalid_title' });
+      if (!ownedIds.has(id)) return sendJson(res, 403, { ok: false, error: 'not_owned' });
+    }
+    const pick = pickRotatedTitle(ids, u.title);
+    await db().query('UPDATE accounts SET title = ?, title_rotation = ? WHERE id = ?', [pick, JSON.stringify(ids), u.id]);
+    const next = { ...u, title: pick };
+    const gameToolN = await gameToolAllowed(next);
+    await audit({ id: u.id, email: u.email }, 'self-title-rotation', u.id, JSON.stringify(ids), ipOf(req));
+    const rec = active.get(pick);
+    return sendJson(res, 200, {
+      ok: true,
+      rotation: ids,
+      rotationMax: TITLE_ROTATION_MAX,
+      rotated: true,
+      equipped: pick,
+      title: rec ? { id: rec.id, name: rec.name, tone: rec.tone || 'echo', desc: rec.descr || '' } : null,
+      user: next,
+      gameTool: gameToolN,
+      userToken: userTokenFor(next, { toolsGame: gameToolN }),
+    });
+  }
+  // 随机换一个：从已保存的轮换池里随机挑一个与当前不同的称号（自动轮换 / 页面加载 / 手动按钮共用）。
+  if (method === 'POST' && pathname === '/api/account/titles/rotate') {
+    const u = await currentUser(req);
+    if (!u) return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    if (limited('title-rotate:' + u.id, 60, 60_000)) return sendJson(res, 429, { ok: false, error: 'too_many_requests' });
+    const [ar] = await db().query('SELECT title_rotation FROM accounts WHERE id = ?', [u.id]);
+    const saved = parseTitleRotation(ar[0] && ar[0].title_rotation);
+    if (saved.length < 2) {
+      return sendJson(res, 200, { ok: true, rotated: false, rotation: saved, rotationMax: TITLE_ROTATION_MAX, equipped: u.title || null, reason: 'rotation_off' });
+    }
+    const list = await loadTitles(true);
+    const active = new Map(list.map((t) => [t.id, t]));
+    let ownedIds = new Set();
+    try {
+      const [ownedRows] = await db().query('SELECT title_id FROM account_titles WHERE account_id = ?', [u.id]);
+      ownedIds = new Set(ownedRows.map((r) => String(r.title_id)));
+    } catch { ownedIds = new Set(); }
+    const pool = saved.filter((id) => active.has(id) && ownedIds.has(id));
+    if (pool.length < 2) {
+      return sendJson(res, 200, { ok: true, rotated: false, rotation: pool, rotationMax: TITLE_ROTATION_MAX, equipped: u.title || null, reason: 'not_enough_titles' });
+    }
+    const pick = pickRotatedTitle(pool, u.title);
+    await db().query('UPDATE accounts SET title = ? WHERE id = ?', [pick, u.id]);
+    const next = { ...u, title: pick };
+    const gameToolN = await gameToolAllowed(next);
+    const rec = active.get(pick);
+    return sendJson(res, 200, {
+      ok: true,
+      rotated: true,
+      rotation: pool,
+      rotationMax: TITLE_ROTATION_MAX,
+      equipped: pick,
       title: rec ? { id: rec.id, name: rec.name, tone: rec.tone || 'echo', desc: rec.descr || '' } : null,
       user: next,
       gameTool: gameToolN,

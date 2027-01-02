@@ -1615,6 +1615,19 @@ export class Lobby {
       changed = true;
     }
     if (session.tag && seat.tag !== session.tag) { seat.tag = session.tag; changed = true; }
+    // 称号（2027-01-02）：玩家在称号仓库更换 / 随机轮换后重签令牌并重新握手，座位 / 观战席同步新称号。
+    {
+      const nextTitle = (session.title && typeof session.title === 'object' && session.title.name) ? session.title : null;
+      const curTitle = (seat.title && typeof seat.title === 'object' && seat.title.name) ? seat.title : null;
+      const sameTitle = (!nextTitle && !curTitle)
+        || (nextTitle && curTitle && nextTitle.id === curTitle.id && nextTitle.name === curTitle.name
+          && nextTitle.tone === curTitle.tone && nextTitle.desc === curTitle.desc);
+      if (!sameTitle) {
+        if (nextTitle) seat.title = nextTitle;
+        else delete seat.title;
+        changed = true;
+      }
+    }
     // 有人回来了：卡死对局的回收计时作废（房间重新有活人，sweepOldRooms 不会再碰它）
     if (room.lastHumanLeftAt) room.lastHumanLeftAt = 0;
     // 管理员房主回来了：恢复「永久保留」，管理员房重新不计时

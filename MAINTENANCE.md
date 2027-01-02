@@ -11186,3 +11186,24 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - 生产库核对：`account_titles` 已建表，5 个原有 `accounts.title` 账号全部回填（缺 0）；`check-features` 27/27、`check-deepecho` 166/166、`check-coverage` 未进补丁 0、`check-repo-split --strict` 通过。
 - 用临时账号走通真实接口（测试后已清理）：未拥有不可佩戴 → 后台授予并自动佩戴 → 再授予不覆盖 → 玩家自行更换且新 `userToken` 带新称号 → 卸下 → 后台收回未佩戴 / 正在佩戴（同时卸下）→ 收回后仓库为空；无效称号被拒。
 - 已同步生产 `matchmaker/` 三个文件并 `pm2 restart matchmaker`（`account schema ready`，新接口 401 鉴权正常）；`nginx -t` 通过，`SP-Nginx-Reload` 重载后首页注入 `account-title.js?v=20270102-1` 且脚本含新入口。仅需重启 matchmaker + 重载 nginx，30 个游戏节点无需重启。
+
+
+### 9.180 称号随机轮换（最多 5 个）（2027-01-02）
+
+在称号仓库基础上新增玩家自选「随机轮换」：
+
+- **数据**：`accounts` 新增 `title_rotation VARCHAR(255) NULL`，保存轮换池 JSON 数组（最多 5 个已拥有的称号 id）；`accounts.title` 仍是当前佩戴的称号。
+- **玩家端**：
+  - 称号仓库弹窗里每个称号新增「轮换」勾选框，可勾选 2–5 个已拥有称号后点「保存轮换（n/5）」；勾选 1 个时保存按钮禁用并提示至少 2 个；超过 5 个禁止勾选。
+  - 开启后服务端从轮换池随机挑一个与当前不同的称号佩戴；**页面加载 / 登录后**、**每 10 分钟**（`TITLE_ROTATE_INTERVAL_MS = 600000`，仅在页面可见时）自动轮换，弹窗里也可点「随机换一个」立即更换。
+  - **手动佩戴 / 卸下 / 不佩戴会关闭随机轮换**（清空 `title_rotation`），避免自动轮换覆盖玩家的明确选择。
+  - 接口：`POST /api/account/titles/rotation { titleIds }`（`[]` 关闭轮换并保留当前佩戴；`1` 个返回 400 `rotation_need_two`；超过 5 个返回 400 `too_many_titles`；未拥有返回 403 `not_owned`）、`POST /api/account/titles/rotate`（轮换池不足 2 个时返回 `rotated:false` + `reason`，不报错）。两者均重签带新称号的 `userToken` 并触发前端 `sp-account-token` 重新握手。
+  - `GET /api/account/titles` 额外返回 `rotation` 与 `rotationMax: 5`（轮换池会过滤掉已收回 / 已下架的称号）。
+- **节点实时同步**：`server/lobby.js` 的 `onHello` 在重复握手时把 `session.title` 同步到座位 / 观战席（不同则更新并广播 `room.state`），因此在房间 / 大厅里轮换后其他人也能看到新称号，不再需要重新进房。
+- **改动文件**：`matchmaker/account.cjs`、`matchmaker/public/account-title.js`、`server/lobby.js`、`deploy/nginx.conf`（注入版本号 `?v=20270102-2`）、`test/title-warehouse.test.js`（新增 3 项轮换测试，共 8 项）。
+
+**验证**：
+- `node --test test/title-warehouse.test.js` 8/8 通过（含房间重新握手同步座位称号的运行测试）；`node --check` 检查 account.cjs / account-title.js / lobby.js 通过。
+- 临时账号端到端验证（测试后已清理）：授予 3 个称号 → 1 个 / 超过 5 个 / 未拥有被拒 → 开启轮换随机佩戴且令牌同步 → 连续 8 次 `rotate` 每次都与上次不同且在池内 → 数据库保存轮换池 → 手动佩戴关闭轮换并清空数据库列 → 关闭后 `rotate` 返回 `rotation_off` → 重新开启 / 空数组关闭保留当前佩戴。
+- 生产库已新增 `title_rotation` 列（`varchar(255)`，当前无账号开启轮换）；`sync-nodes --apply` 后复检 `0 处差异`；空闲节点已通过 `rolling-restart` 重启（14:10–14:11 共重启 8,10,12–17,19,21–23,25,26,28–30 等空闲节点，最终日志无剩余 stale 节点）。
+- 已同步生产 `matchmaker/account.cjs`、`matchmaker/public/account-title.js`、`node-1/server/lobby.js` 并 `pm2 restart matchmaker`；`nginx -t` 通过，`SP-Nginx-Reload` 重载后首页注入 `account-title.js?v=20270102-2` 且脚本含轮换接口。补丁检查 `check-features` / `check-deepecho` / `check-coverage` / `check-repo-split --strict` 全部通过。

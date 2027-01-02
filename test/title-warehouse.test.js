@@ -11,6 +11,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Lobby } from '../server/lobby.js';
+import { SessionRegistry } from '../server/net.js';
+import { DATA } from './match/harness.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(path.join(ROOT, p), 'utf8');
@@ -72,4 +75,53 @@ test('称号仓库：玩家端入口、弹窗与令牌刷新', () => {
   assert.match(TITLE, /dispatchEvent\(new Event\('sp-account-token'\)\)/,
     '更换后要通知游戏侧重新握手');
   assert.match(TITLE, /不佩戴称号/, '要支持不佩戴');
+});
+
+test('称号随机轮换：服务端 2–5 个已拥有称号、随机换一个与手动佩戴关闭轮换', () => {
+  assert.match(ACCOUNT, /const TITLE_ROTATION_MAX = 5/, '轮换池上限 5 个');
+  assert.match(ACCOUNT, /title_rotation VARCHAR\(255\) NULL/, 'accounts 要存轮换池');
+  assert.match(ACCOUNT, /pathname === '\/api\/account\/titles\/rotation'/, '要有保存轮换池接口');
+  assert.match(ACCOUNT, /pathname === '\/api\/account\/titles\/rotate'/, '要有随机换一个接口');
+  assert.match(ACCOUNT, /error: 'rotation_need_two'/, '只选 1 个不能开启轮换');
+  assert.match(ACCOUNT, /error: 'too_many_titles'/, '超过上限要拒绝');
+  assert.match(ACCOUNT, /pickRotatedTitle\(pool, u\.title\)/, '轮换要尽量避开当前称号');
+  assert.match(ACCOUNT, /title = \?, title_rotation = NULL WHERE id = \?/, '手动佩戴 / 卸下要关闭随机轮换');
+});
+
+test('称号随机轮换：玩家端勾选、保存、手动随机换与自动轮换', () => {
+  assert.match(TITLE, /TITLE_ROTATE_INTERVAL_MS = 10 \* 60 \* 1000/, '每 10 分钟自动轮换一次');
+  assert.match(TITLE, /data-mm-tw-rot=/, '称号列表要有轮换勾选框');
+  assert.match(TITLE, /api\/account\/titles\/rotation/, '要能保存轮换池');
+  assert.match(TITLE, /api\/account\/titles\/rotate/, '要能随机换一个 / 自动轮换');
+  assert.match(TITLE, /随机换一个/, '要有手动随机换一个按钮');
+  assert.match(TITLE, /setInterval\(\(\) => \{ void autoRotateTitle\(\); \}, TITLE_ROTATE_INTERVAL_MS\)/, '要挂自动轮换定时器');
+  assert.match(TITLE, /void autoRotateTitle\(\)/, '登录 / 刷新后也要触发一次随机轮换');
+});
+
+test('称号随机轮换：房间重新握手时座位 / 观战席同步新称号', () => {
+  const prev = process.env.SP_GATE_IGNORE;
+  process.env.SP_GATE_IGNORE = '1';
+  try {
+    const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+    const host = {
+      playerId: 'p_h', name: 'H', connected: true, roomCode: null, ws: null,
+      guest: false, accountId: null, adminId: true, tag: '1234', title: null,
+    };
+    const registry = new SessionRegistry();
+    const lobby = new Lobby({ registry, MatchClass: class { constructor() {} start() {} dispose() {} }, getData: () => DATA, log: quiet });
+    registry.byPlayerId.set(host.playerId, host);
+    assert.equal(lobby.create(host, { mode: 'coop', difficulty: 'NORMAL' }).ok, true);
+    const room = lobby.roomOf(host);
+    host.title = { id: 'firstecho', name: '初响见证者', tone: 'echo', desc: '' };
+    lobby.onHello(host, { resumed: true, repeat: true });
+    const seat = room.toState(Date.now(), host.playerId).seats.find((s) => s && s.playerId === 'p_h');
+    assert.equal(seat.title && seat.title.id, 'firstecho', '重新握手后座位要显示新称号');
+    host.title = null;
+    lobby.onHello(host, { resumed: true, repeat: true });
+    const seat2 = room.toState(Date.now(), host.playerId).seats.find((s) => s && s.playerId === 'p_h');
+    assert.equal(Object.hasOwn(seat2, 'title'), false, '卸下称号后座位不再带 title 键');
+  } finally {
+    if (prev === undefined) delete process.env.SP_GATE_IGNORE;
+    else process.env.SP_GATE_IGNORE = prev;
+  }
 });
