@@ -246,6 +246,27 @@
 .title-assets { width: 4.9rem; margin-top: .08rem; }
 .title-assets > .btn { width: 100%; height: auto; min-height: .32rem; padding-top: .03rem; padding-bottom: .03rem; white-space: normal; line-height: 1.1; }
 .modal__box.resource-manager { width: min(11rem, 94vw); text-align: left; }
+/* 称号仓库弹窗（2027-01-02）：外框 / 标题 / 按钮全部复用 components.css 的 .modal 与 .btn，
+   这里只用主题变量补仓库列表行，保证和游戏本体弹窗同一套视觉。 */
+.modal__box.tw-modal { width: min(7.4rem, 94vw); }
+.tw-intro { margin: 0 0 .14rem; font-size: calc(.16 * var(--t)); line-height: 1.65; color: var(--text-lo); }
+.tw-list { display: flex; flex-direction: column; gap: .08rem; max-height: 52vh; overflow: auto; }
+.tw-row { display: flex; align-items: center; gap: .12rem; padding: .1rem .12rem; border: 1px solid var(--line); background: rgba(255, 255, 255, .025); }
+.tw-row.is-equipped { border-color: var(--mint-700); background: rgba(var(--mint-500-rgb), .06); }
+.tw-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .03rem; }
+.tw-name { font-size: calc(.19 * var(--t)); font-weight: 700; letter-spacing: .04em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tw-name--echo { color: #c9b4ff; }
+.tw-name--gold { color: #ffd899; }
+.tw-name--mint { color: var(--mint-400); }
+.tw-name--blue { color: #9fc8ff; }
+.tw-desc { font-size: calc(.14 * var(--t)); line-height: 1.5; color: var(--text-lo); overflow-wrap: anywhere; }
+.tw-rot { display: inline-flex; align-items: center; gap: .06rem; flex: none; font-size: calc(.14 * var(--t)); color: var(--text-lo); cursor: pointer; white-space: nowrap; }
+.tw-rot.is-disabled { opacity: .45; cursor: not-allowed; }
+.tw-rot input { width: max(.18rem, 15px); height: max(.18rem, 15px); margin: 0; accent-color: var(--mint-500); }
+.tw-empty { padding: .3rem .1rem; text-align: center; font-size: calc(.16 * var(--t)); line-height: 1.7; color: var(--text-lo); }
+.tw-empty.is-err { color: var(--red-premium); }
+.tw-msg { min-height: .24rem; margin-top: .1rem; font-size: calc(.14 * var(--t)); line-height: 1.5; color: var(--mint-400); }
+.tw-msg.is-err { color: var(--red-premium); }
 .resource-manager__nav, .resource-manager__actions { display: flex; flex-wrap: wrap; gap: .12rem; margin-bottom: .16rem; }
 .resource-manager__nav { padding-bottom: .16rem; border-bottom: 1px solid var(--line-2); }
 .asset-download, .asset-import-dialog { text-align: left; }

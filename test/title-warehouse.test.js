@@ -78,6 +78,10 @@ test('标题页账号行与页脚布局：按钮不挤压换行、底部法务�
 test('称号仓库：玩家端入口、弹窗与令牌刷新', () => {
   assert.match(TITLE, /id="mm-acc-titles"/, '标题页账号行要有称号仓库入口');
   assert.match(TITLE, /称号仓库/, '要有称号仓库文案');
+  assert.match(TITLE, /modal__box[^"]*tw-modal/, '称号仓库弹窗要复用游戏 .modal__box 样式');
+  assert.match(TITLE, /class="btn btn--sm/, '称号仓库按钮要复用游戏 .btn 样式');
+  assert.match(TITLE_CSS, /\.modal__box\.tw-modal/, '仓库列表样式使用主题变量');
+  assert.match(TITLE_CSS, /\.tw-row \{/, '仓库列表行样式定义在 title.css');
   assert.match(TITLE, /api\/account\/titles'/, '要读取玩家仓库');
   assert.match(TITLE, /api\/account\/titles\/equip/, '要能佩戴 / 卸下称号');
   assert.match(TITLE, /dispatchEvent\(new Event\('sp-account-token'\)\)/,

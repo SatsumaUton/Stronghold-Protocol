@@ -11233,3 +11233,14 @@ shared/assets/char/skin_avatar/<model>.png   # 180×180
 - `public/css/screens/title.css`：`.title-screen` 增加 `padding-bottom: 1.05rem; box-sizing: border-box` 为绝对定位的页脚预留高度；同时略收紧 `.title-login` 的 gap / 上下 padding 与 `.title-assets` 按钮的 margin-top / min-height，整体上移后「下载资源管理」不再压住页脚法务行。
 
 **验证**：`test/title-warehouse.test.js` 新增布局回归断言，与 `test/ui/title-codename-lock.test.js` 共 12 项通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过；`sync-nodes --apply` 后复检 0 处差异，线上首页注入 `account-title.js?v=20270102-3`、脚本与 `/css/screens/title.css` 均已确认是新版（CSS no-cache 刷新即生效，节点无需重启）。
+
+
+### 9.183 称号仓库弹窗改用游戏本体一致的弹窗 / 按钮样式（2027-01-02）
+
+**反馈**：玩家端称号仓库弹窗之前是注入脚本里自己写的一套内联样式（自定圆角、深色背景、固定 px 字号与配色），和游戏本体的弹窗 / 按钮风格不一致。
+
+**修复**：
+- `matchmaker/public/account-title.js`：弹窗结构改为复用 `components.css` 的游戏通用类：`.modal` 遮罩、`.modal__box.brackets.modal__box--mint`、`.modal__stripe`、`.modal__x` 关闭按钮、`.modal__head` + `.micro` + `.modal__title`、`.modal__body` + `.modal__text`、`.modal__actions` 以及 `.btn.btn--sm`（主操作 `btn--primary`、次操作 `btn--secondary`、不佩戴 `btn--ghost`）；去掉原来的全部内联颜色 / 圆角 / px 字号。注入版本号升到 `account-title.js?v=20270102-4`。
+- `public/css/screens/title.css`：只补充仓库列表的 `.tw-*` 样式（`.modal__box.tw-modal` 宽度、`.tw-row` / `.tw-name--<tone>` / `.tw-desc` / `.tw-rot` / `.tw-msg` 等），全部使用主题变量（`--line`、`--mint-*`、`--text-*`、`--red-premium`）与 `calc(.xx * var(--t))` 字号，和房间座位卡 / 游戏弹窗保持同一套视觉。
+
+**验证**：`test/title-warehouse.test.js` 增加断言（复用 `.modal__box` / `.btn.btn--sm`、列表样式定义在 `title.css`），与 `title-codename-lock` 共 12 项通过；`check-features` 27/27、`check-coverage` 未进补丁 0、`check-deepecho` 166/166、`check-repo-split --strict` 通过；`sync-nodes --apply` 复检 0 处差异，线上首页注入 `account-title.js?v=20270102-4`，脚本与全部节点 `title.css` 均已确认是新版（CSS no-cache，刷新页面生效）。
